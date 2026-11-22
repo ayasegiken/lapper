@@ -1,14 +1,15 @@
 <!--
-  計時担当の画面。手動の通過（計測ボックスや光電管の不具合のときに、ボタンを押した瞬間をそのゲートの通過として記録する）と、
-  コース上の車のコースアウトの報告。
+  計時担当の画面。手動の通過（計測ボックスや光電管の不具合のときに、ボタンを押した瞬間をそのゲートの通過として記録する）、
+  コース上の車のコースアウトの報告、ペナルティ（パイロンタッチなど）の入力。
   どの車の通過になるかは、光電管の通過と同じく計測ロジックが順番で決める（ボタンには、次に通過すると見込まれる車を出す）。
 -->
 <script lang="ts">
   import type { Run } from './bindings/Run'
   import type { SessionInfo } from './bindings/SessionInfo'
   import type { Snapshot } from './bindings/Snapshot'
-  import { formatClock, positionName } from './format'
+  import { formatClock, formatTime, positionName } from './format'
   import { outbox } from './outbox.svelte'
+  import PenaltyEditor from './PenaltyEditor.svelte'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
@@ -29,6 +30,13 @@
 
   let strict = $derived(session.config.mode === 'Strict')
   let running = $derived(snapshot.outcome.runs.filter((r) => r.status.type === 'Running'))
+  // ゴールした走行（新しいものから 5 件）。ゴールの後にペナルティを入れる用
+  let finished = $derived(
+    snapshot.outcome.runs
+      .filter((r) => r.status.type === 'Finished')
+      .toReversed()
+      .slice(0, 5),
+  )
   // 報告済みの走行（新しいものから 5 件）。報告の取り消し用
   let reported = $derived(
     snapshot.outcome.runs
@@ -48,14 +56,29 @@
   function expected(position: number): string {
     if (position === 0) {
       const next = snapshot.outcome.queue[0]
-      return next == null ? '列が空（車なしで記録）' : `#${next}`
+      return next == null ? '列が空（車なしで記録）' : `#${next} の通過待機中`
     }
     // 走行はスタートの時刻順なので、最初に見つかったものがいちばん先にスタートした車
     const run = snapshot.outcome.runs.find(
       (r) =>
         r.status.type === 'Running' && r.passes.slice(position).every((slot) => slot.type !== 'Passed'),
     )
-    return run ? carName(run) : 'コース上に車なし'
+    if (!run) return position === positions - 1 ? 'コース上に車なし' : '区間上に車なし'
+    return run.car == null ? '車番なしの走行の通過待機中' : `#${run.car} の通過待機中`
+  }
+
+  /** ゴールした走行の結果（ペナルティ込みのタイム、MC、DNF）。 */
+  function result(run: Run): string {
+    switch (run.result.type) {
+      case 'Time':
+        return formatTime(run.result.time)
+      case 'MissCourse':
+        return 'MC'
+      case 'Dnf':
+        return 'DNF'
+      case 'Running':
+        return ''
+    }
   }
 
   function carName(run: Run): string {
@@ -133,7 +156,23 @@
         <span class="where">
           {formatClock(run.start_time)} スタート、{positionName(lastPosition(run), positions)}まで通過
         </span>
+        <PenaltyEditor session={session.id} {run} />
         <button type="button" onclick={() => reportOff(run)}>コースアウト</button>
+      </li>
+    {/each}
+  </ul>
+{/if}
+
+<h2>最近ゴールした車</h2>
+{#if finished.length === 0}
+  <p class="help">ゴールした車はまだありません。</p>
+{:else}
+  <ul class="runs">
+    {#each finished as run (run.id)}
+      <li>
+        <span class="car">{carName(run)}</span>
+        <span class="where">{result(run)}</span>
+        <PenaltyEditor session={session.id} {run} />
       </li>
     {/each}
   </ul>

@@ -6,9 +6,11 @@
   import QueueView from './lib/QueueView.svelte'
   import PassagesView from './lib/PassagesView.svelte'
   import ManualView from './lib/ManualView.svelte'
+  import TimesView from './lib/TimesView.svelte'
 
   const views = [
     { hash: '#queue', label: '出走待ち' },
+    { hash: '#times', label: 'タイム表' },
     { hash: '#passages', label: '通過記録' },
   ]
   // 「操作する」のときだけ出す
@@ -122,6 +124,8 @@
     <p class="message">セッションがありません。</p>
   {:else if !session || !snapshot}
     <p class="message">読み込んでいます…</p>
+  {:else if hash === '#times'}
+    <TimesView {session} {snapshot} {operating} />
   {:else if hash === '#passages'}
     <PassagesView {session} {snapshot} {operating} />
   {:else if hash === '#manual'}
@@ -189,9 +193,11 @@
     gap: 0.25rem;
     padding: 0.5rem 1rem 0;
     border-bottom: 1px solid var(--line);
+    overflow-x: auto;
   }
   nav a {
-    padding: 0.5rem 1rem;
+    padding: 0.5rem 0.75rem;
+    white-space: nowrap;
     border-radius: 0.375rem 0.375rem 0 0;
     color: inherit;
     text-decoration: none;

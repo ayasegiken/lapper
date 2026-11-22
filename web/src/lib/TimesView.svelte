@@ -1,0 +1,210 @@
+<!-- タイム表。走行ごとに、区間タイム、タイム、ペナルティ、結果、状態を表示する（新しい順）。 -->
+<script lang="ts">
+  import type { Run } from './bindings/Run'
+  import type { RunFlag } from './bindings/RunFlag'
+  import type { SessionInfo } from './bindings/SessionInfo'
+  import type { Snapshot } from './bindings/Snapshot'
+  import { formatClock, formatTime, positionName } from './format'
+  import { describePenalty } from './penalty.svelte'
+  import PenaltyEditor from './PenaltyEditor.svelte'
+
+  let {
+    session,
+    snapshot,
+    operating,
+  }: { session: SessionInfo; snapshot: Snapshot; operating: boolean } = $props()
+
+  let course = $derived(session.config.course)
+  let positions = $derived(course.length)
+  let segments = $derived(course.slice(1).map((gate, i) => `${gateName(course[i])}–${gateName(gate)}`))
+
+  /** 走行と、その車の何本目か（スタートの順）。 */
+  let rows = $derived.by(() => {
+    const counts = new Map<number, number>()
+    return snapshot.outcome.runs
+      .map((run) => {
+        if (run.car == null) return { run, heat: null }
+        const heat = (counts.get(run.car) ?? 0) + 1
+        counts.set(run.car, heat)
+        return { run, heat }
+      })
+      .toReversed()
+  })
+
+  function gateName(gate: number): string {
+    return session.gate_names[gate] ?? `ゲート ${gate}`
+  }
+
+  /** 区間 `segment` のタイム（両端を通過していなければ `null`）。 */
+  function segmentTime(run: Run, segment: number): number | null {
+    const from = run.passes[segment]
+    const to = run.passes[segment + 1]
+    return from?.type === 'Passed' && to?.type === 'Passed' ? to.time - from.time : null
+  }
+
+  /** ペナルティなしのタイム（ゴールしていなければ `null`）。 */
+  function total(run: Run): number | null {
+    const finish = run.passes[positions - 1]
+    return run.status.type === 'Finished' && finish?.type === 'Passed' ? finish.time - run.start_time : null
+  }
+
+  function result(run: Run): string {
+    switch (run.result.type) {
+      case 'Running':
+        return ''
+      case 'Time':
+        return formatTime(run.result.time)
+      case 'MissCourse':
+        return 'MC'
+      case 'Dnf':
+        return 'DNF'
+    }
+  }
+
+  function status(run: Run): string {
+    const s = run.status
+    switch (s.type) {
+      case 'Running':
+        return '走行中'
+      case 'Finished':
+        return 'ゴール'
+      case 'Off':
+        switch (s.cause.type) {
+          case 'Reported':
+            return 'コースアウト'
+          case 'PushedOut':
+            return 'コースアウト（推定: 次の車がスタート）'
+          case 'TimedOut':
+            return '時間切れ（推定）'
+        }
+    }
+  }
+
+  function describeFlag(flag: RunFlag): string {
+    switch (flag.type) {
+      case 'MissingPass':
+        return `${positionName(flag.position, positions)}の通過記録なし`
+      case 'SlowSegment':
+        return `${segments[flag.segment]} が遅い（中央値 ${formatTime(flag.median)}）`
+      case 'FastSegment':
+        return `${segments[flag.segment]} が速い（中央値 ${formatTime(flag.median)}）`
+      case 'Reassigned':
+        return `${positionName(flag.position, positions)}の割り当てを付け替えた`
+      case 'NoCar':
+        return '車番なし'
+    }
+  }
+
+  /** 確認が必要な走行か（推定による状態、または目印がある）。Rust の `Run::needs_review` と同じ。 */
+  function needsReview(run: Run): boolean {
+    return (run.status.type === 'Off' && run.status.cause.type !== 'Reported') || run.flags.length > 0
+  }
+</script>
+
+<p class="help">
+  タイムはスタートからゴールまで、結果はペナルティ込み（パイロンタッチ 1 回 {session.config.pylon_penalty / 1_000_000}
+  秒）です。{#if operating}ペナルティは走行中にも入れられます。{/if}
+</p>
+
+{#if rows.length === 0}
+  <p class="empty">走行はまだありません。</p>
+{:else}
+  <!-- 区間とペナルティの列で幅が足りない画面では、表だけを横にスクロールさせる -->
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>No.</th>
+          <th>車番</th>
+          <th>本目</th>
+          <th>スタート</th>
+          {#each segments as name, i (i)}
+            <th class="num">{name}</th>
+          {/each}
+          <th class="num">タイム</th>
+          <th>ペナルティ</th>
+          <th class="num">結果</th>
+          <th>状態</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each rows as { run, heat } (run.id)}
+          <tr class={run.status.type}>
+            <td class="num">{run.id}</td>
+            <td class="car">{run.car == null ? '—' : `#${run.car}`}</td>
+            <td class="num">{heat ?? '—'}</td>
+            <td class="num">{formatClock(run.start_time)}</td>
+            {#each segments as _, i (i)}
+              {@const time = segmentTime(run, i)}
+              <td class="num">{time == null ? '' : formatTime(time)}</td>
+            {/each}
+            <td class="num">{total(run) == null ? '' : formatTime(total(run)!)}</td>
+            <td>
+              {#if operating}
+                <PenaltyEditor session={session.id} {run} />
+              {:else}
+                {describePenalty(run.penalty)}
+              {/if}
+            </td>
+            <td class="num result">{result(run)}</td>
+            <td class:review={needsReview(run)}>
+              {status(run)}
+              {#each run.flags as flag, i (i)}
+                <small>{describeFlag(flag)}</small>
+              {/each}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+{/if}
+
+<style>
+  .help {
+    margin-top: 0;
+    color: var(--muted);
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  th,
+  td {
+    padding: 0.375rem 0.5rem;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    white-space: nowrap;
+  }
+  th {
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .car {
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+  }
+  .result {
+    font-weight: bold;
+  }
+  tr.Off {
+    color: var(--muted);
+  }
+  td.review {
+    background: var(--warn-surface);
+  }
+  small {
+    display: block;
+    color: var(--muted);
+  }
+  .empty {
+    color: var(--muted);
+  }
+</style>

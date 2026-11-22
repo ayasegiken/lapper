@@ -17,13 +17,25 @@
     operating,
   }: { session: SessionInfo; snapshot: Snapshot; operating: boolean } = $props()
 
-  /** 車を直している通過記録（その通過が割り当てられた走行の車を直す）。 */
+  /** 修正している通過記録（その通過が割り当てられた走行の車番を直す）。 */
   let editing = $state<{ passage: number; run: RunId } | null>(null)
   let carInput = $state<number | null>(null)
 
-  let passages = $derived(snapshot.outcome.passages.toReversed())
+  /** 表示するゲート。空ならすべてのゲートを表示する。 */
+  let shown = $state<number[]>([])
+  /** このセッションのコースのゲート（コースの順、重複なし）。 */
+  let gates = $derived([...new Set(session.config.course)])
+  let passages = $derived(
+    snapshot.outcome.passages
+      .filter((p) => shown.length === 0 || shown.includes(p.gate))
+      .toReversed(),
+  )
   let runs = $derived(new Map<RunId, Run>(snapshot.outcome.runs.map((r) => [r.id, r])))
   let positions = $derived(session.config.course.length)
+
+  function toggle(gate: number) {
+    shown = shown.includes(gate) ? shown.filter((g) => g !== gate) : [...shown, gate]
+  }
 
   function gateName(gate: number): string {
     return session.gate_names[gate] ?? `ゲート ${gate}`
@@ -80,8 +92,20 @@
   }
 </script>
 
-{#if passages.length === 0}
+<div class="filter" role="group" aria-label="表示するゲート">
+  <span>ゲート</span>
+  <button type="button" aria-pressed={shown.length === 0} onclick={() => (shown = [])}>すべて</button>
+  {#each gates as gate (gate)}
+    <button type="button" aria-pressed={shown.includes(gate)} onclick={() => toggle(gate)}>
+      {gateName(gate)}
+    </button>
+  {/each}
+</div>
+
+{#if snapshot.outcome.passages.length === 0}
   <p class="empty">通過記録はまだありません。</p>
+{:else if passages.length === 0}
+  <p class="empty">選んだゲートの通過記録はありません。</p>
 {:else}
   <!-- 操作の列で幅が足りない画面では、表だけを横にスクロールさせる -->
   <div class="scroll">
@@ -119,7 +143,7 @@
                   <button type="button" onclick={() => setVoid(p, true)}>無効にする</button>
                 {/if}
                 {#if d.type === 'Assigned'}
-                  <button type="button" onclick={() => edit(p, d.run)}>車を直す</button>
+                  <button type="button" onclick={() => edit(p, d.run)}>修正</button>
                 {/if}
               </td>
             {/if}
@@ -129,7 +153,7 @@
             <tr class="editor">
               <td colspan="5">
                 <form onsubmit={setCarFromInput}>
-                  <span>走行 No.{editing.run} の車（いま: {run ? describeCar(run) : '不明'}）</span>
+                  <span>走行 No.{editing.run} の車番（いま: {run ? describeCar(run) : '不明'}）</span>
                   <input
                     type="number"
                     inputmode="numeric"
@@ -140,7 +164,7 @@
                   />
                   <button disabled={parseCar(carInput) === null}>この車にする</button>
                   <button type="button" onclick={() => setCar({ type: 'NoCar' })}>車なし</button>
-                  <button type="button" onclick={() => setCar({ type: 'Auto' })}>列からの割り当てに戻す</button>
+                  <button type="button" onclick={() => setCar({ type: 'Auto' })}>自動割当てに戻す</button>
                   <button type="button" onclick={() => (editing = null)}>やめる</button>
                 </form>
               </td>
@@ -153,6 +177,22 @@
 {/if}
 
 <style>
+  .filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    margin-bottom: 0.75rem;
+  }
+  .filter span {
+    margin-right: 0.25rem;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+  .filter button[aria-pressed='true'] {
+    border-color: var(--text);
+    font-weight: bold;
+  }
   .scroll {
     overflow-x: auto;
   }
