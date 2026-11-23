@@ -102,7 +102,9 @@
     </select>
   {/if}
   {#if session?.config.mode === 'Strict'}
-    <span class="strict" title="推定をせず、通過を届いた順にそのまま割り当てるモード">そのまま記録</span>
+    <span class="mode strict" title="推定をせず、通過を届いた順にそのまま割り当てるモード">大会モード</span>
+  {:else if session}
+    <span class="mode" title="反応の抜けや誤反応、コースアウトを自動で推定するモード">練習会モード</span>
   {/if}
   <label class="operating">
     <input type="checkbox" bind:checked={operating} />
@@ -177,10 +179,13 @@
     max-width: 100%;
     font: inherit;
   }
-  .strict {
+  .mode {
     padding: 0 0.5rem;
     border-radius: 0.25rem;
     font-size: 0.875rem;
+    background: var(--surface);
+  }
+  .mode.strict {
     background: var(--warn-surface);
   }
   .operating {

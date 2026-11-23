@@ -23,8 +23,8 @@ new session (inputs: 0 start, 1-2 intermediates, 3 finish):
   --intermediates N      intermediate timing points, 0-2 (default: 2;
                          with --simulate: the preset's)
   --same-gate            start and finish on the same gate (input 0)
-  --strict               record passages in order without inference
-                         (also with --simulate)
+  --strict               competition mode: record passages in order
+                         without inference (also with --simulate)
   --min-segment S[,S..]  minimum segment times in seconds: one for all
                          segments or one per segment (default: none)
   --max-on-course N      cars allowed on course at once (default: no limit)
@@ -273,7 +273,7 @@ fn scenario(args: &Args, preset: &str, faults: Faults) -> Result<Scenario, Strin
     })
 }
 
-/// セッションの名前。中間の数を変えたときや、そのまま記録するモードなら、それと分かるようにする。
+/// セッションの名前。中間の数を変えたときや、大会モードなら、それと分かるようにする。
 fn session_name(name: &str, args: &Args) -> String {
     let mut name = name.to_string();
     match args.intermediates {
@@ -287,7 +287,7 @@ fn session_name(name: &str, args: &Args) -> String {
     name
 }
 
-/// セッションの設定。`strict` なら、推定をせずそのまま記録するモードにする。
+/// セッションの設定。`strict` なら大会モード（推定をせずそのまま記録する）にする。
 fn config(mut config: Config, strict: bool) -> Config {
     if strict {
         config.mode = Mode::Strict;

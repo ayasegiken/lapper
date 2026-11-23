@@ -689,7 +689,7 @@ fn strict_mode_assigns_in_order_without_inference() {
     log.pass(I2, 14.0);
     log.pass(G, 30.0);
 
-    // 推定ありでは、速すぎる中間は割り当てず、2 台目のスタートで 1 台目を押し出す
+    // 練習会モードでは、速すぎる中間は割り当てず、2 台目のスタートで 1 台目を押し出す
     let auto = compute(&config, &log.events, Some(s(100.0)));
     assert_eq!(auto.passages[1].disposition, Disposition::Orphan);
     assert!(matches!(
@@ -700,7 +700,7 @@ fn strict_mode_assigns_in_order_without_inference() {
         }
     ));
 
-    // そのまま記録では、届いた順にいちばん古い走行へ割り当て、時間切れにもしない
+    // 大会モードでは、届いた順にいちばん古い走行へ割り当て、時間切れにもしない
     config.mode = Mode::Strict;
     let strict = compute(&config, &log.events, Some(s(100.0)));
     let run_a = run_of(&strict, a);
