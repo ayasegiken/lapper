@@ -54,7 +54,7 @@ cd web && pnpm install && pnpm build && cd ..
 cargo run --release -p lapper-server -- --simulate busy --speed 5
 ```
 
-ブラウザーで http://localhost:3000 を開きます。詳しくは [docs/server.md](docs/server.md) を参照してください。
+ブラウザーで http://localhost:3000 を開きます（運営の画面は http://localhost:3000/#operate）。詳しくは [docs/server.md](docs/server.md) を参照してください。
 
 ### 仮想の計測ボックス
 
@@ -77,10 +77,10 @@ cargo run --release -p lapper-vbox -- --server 127.0.0.1:4000
 | `d` | 切断 / 再接続（切断中の通過は溜めておき、再接続したら送り直す） |
 | `q`、`Esc`、`Ctrl-C` | 終了 |
 
-計測ボックスがなくても、画面の「計時」（ヘッダーの「操作する」を入れると出る）から、ボタンで通過を記録できます。
+計測ボックスがなくても、運営の画面（http://localhost:3000/#operate）の下の帯のボタンで、通過を記録できます。
 
 計時担当が張り付く大会では、`--strict` を付けて**大会モード**のセッションを作ると、推定をせずに通過を届いた順にそのまま割り当てます
-（誤反応は無効に、コースアウトは「計時」の画面で報告して直します。詳しくは [docs/timing-logic.md](docs/timing-logic.md) の「割り当て方」）。
+（誤反応は無効に、コースアウトは運営の画面の「コース上の車」で報告して直します。詳しくは [docs/timing-logic.md](docs/timing-logic.md) の「割り当て方」）。
 
 ```bash
 cargo run --release -p lapper-server -- --box 127.0.0.1:4000 --new-session 大会 --strict

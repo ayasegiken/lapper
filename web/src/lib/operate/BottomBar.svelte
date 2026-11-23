@@ -1,0 +1,244 @@
+<!--
+  運営の画面の下の帯。中央に手動の通過のボタン（押した瞬間をそのゲートの通過として記録する）と直前の通過の取り消し、
+  左に設定を開くボタンとモード・接続の状態。
+  タブレットを持ったときに親指が来る左右の角を避けて、通過のボタンは中央に寄せる。
+-->
+<script lang="ts">
+  import type { ConnectionState } from '../api'
+  import type { SessionInfo } from '../bindings/SessionInfo'
+  import type { Snapshot } from '../bindings/Snapshot'
+  import { positionName } from '../format'
+  import { outbox } from '../outbox.svelte'
+  import { expectedAt } from '../run'
+
+  let {
+    session,
+    snapshot,
+    connection,
+    onSettings,
+  }: {
+    session: SessionInfo
+    snapshot: Snapshot | null
+    connection: ConnectionState
+    onSettings: () => void
+  } = $props()
+
+  /** 直前の通過を取り消せる時間（ミリ秒）。 */
+  const UNDO_FOR = 10_000
+
+  /** ゲートと、そのゲートのポジション（コースの順）。スタートとゴールが同じゲートなら、1 つのゲートに 2 つのポジション。 */
+  let gates = $derived.by(() => {
+    const result: { gate: number; positions: number[] }[] = []
+    session.config.course.forEach((gate, position) => {
+      const entry = result.find((g) => g.gate === gate)
+      if (entry) {
+        entry.positions.push(position)
+      } else {
+        result.push({ gate, positions: [position] })
+      }
+    })
+    return result
+  })
+  let positions = $derived(session.config.course.length)
+
+  /**
+   * 直前に押した手動の通過。通過記録の ID はサーバーが付けるので、押した時点で知っていた手動の通過の ID を覚えておき、
+   * 結果に新しく現れた、そのゲートの手動の通過を取り消しの対象にする。
+   */
+  let last = $state<{ gate: number; known: Set<number>; at: Date } | null>(null)
+  let undone = $state<string | null>(null)
+  let target = $derived.by(() => {
+    if (!last || !snapshot) return null
+    const { gate, known } = last
+    return (
+      snapshot.outcome.passages.findLast((p) => p.source === 'Manual' && p.gate === gate && !known.has(p.id)) ??
+      null
+    )
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  function gateName(gate: number): string {
+    return session.gate_names[gate] ?? `ゲート ${gate}`
+  }
+
+  function pass(gate: number) {
+    outbox.send(session.id, [
+      {
+        event: { type: 'Passage', id: 0, gate, time: 0, source: 'Manual' },
+        atNow: true,
+        newId: true,
+      },
+    ])
+    const known = new Set(snapshot?.outcome.passages.filter((p) => p.source === 'Manual').map((p) => p.id))
+    last = { gate, known, at: new Date() }
+    undone = null
+    clearTimeout(timer)
+    timer = setTimeout(() => (last = null), UNDO_FOR)
+  }
+
+  function undo() {
+    if (!last || !target) return
+    outbox.send(session.id, [{ event: { type: 'SetVoid', passage: target.id, void: true } }])
+    undone = `${gateName(last.gate)} の通過（${last.at.toLocaleTimeString()}）を取り消しました`
+    last = null
+    clearTimeout(timer)
+    timer = setTimeout(() => (undone = null), UNDO_FOR)
+  }
+
+  $effect(() => () => clearTimeout(timer))
+</script>
+
+<footer>
+  <div class="side">
+    <button type="button" class="settings" onclick={onSettings}>設定</button>
+    <div class="status">
+      {#if session.config.mode === 'Strict'}
+        <span class="mode strict" title="推定をせず、通過を届いた順にそのまま割り当てるモード">大会モード</span>
+      {:else}
+        <span class="mode" title="反応の抜けや誤反応、コースアウトを自動で推定するモード">練習会モード</span>
+      {/if}
+      <span class="connection {connection}">
+        {connection === 'open' ? '接続中' : connection === 'connecting' ? '接続しています' : '再接続しています'}
+      </span>
+      {#if outbox.pending > 0}
+        <span class="sending" class:retrying={outbox.retrying}>
+          {outbox.retrying ? '送り直しています' : '送信中'}（{outbox.pending}）
+        </span>
+      {/if}
+    </div>
+  </div>
+
+  <div class="center">
+    <div class="gates" role="group" aria-label="手動の通過">
+      {#each gates as { gate, positions: at } (gate)}
+        <button type="button" class="gate" onclick={() => pass(gate)}>
+          <span class="name">{gateName(gate)}</span>
+          {#if snapshot}
+            {#each at as position (position)}
+              <span class="expected">
+                {#if at.length > 1}{positionName(position, positions)}: {/if}{expectedAt(snapshot, position, positions)}
+              </span>
+            {/each}
+          {/if}
+        </button>
+      {/each}
+    </div>
+    <div class="last" role="status">
+      {#if last}
+        <span>{gateName(last.gate)} の通過を記録（{last.at.toLocaleTimeString()}）</span>
+        <button type="button" class="undo" disabled={!target} onclick={undo}>
+          {target ? '直前の通過を取り消す' : '送信中…'}
+        </button>
+      {:else if undone}
+        <span>{undone}</span>
+      {:else}
+        <span class="hint">ゲートのボタンを押した瞬間を、その通過として記録します</span>
+      {/if}
+    </div>
+  </div>
+
+  <!-- 左の列と同じ幅を取って、通過のボタンを中央に置く -->
+  <div class="side" aria-hidden="true"></div>
+</footer>
+
+<style>
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding: 0.5rem 1rem calc(0.5rem + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--background);
+  }
+  .side {
+    flex: 1 1 0;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+  .settings {
+    min-height: 2.75rem;
+  }
+  .status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.5rem;
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .mode {
+    padding: 0 0.375rem;
+    border-radius: 0.25rem;
+    color: var(--text);
+    background: var(--surface);
+  }
+  .mode.strict {
+    background: var(--warn-surface);
+  }
+  .connection.reconnecting,
+  .sending.retrying {
+    color: var(--warn);
+    font-weight: bold;
+  }
+  .center {
+    flex: 0 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .gates {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem;
+  }
+  .gate {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 7rem;
+    min-height: 3.5rem;
+    padding: 0.25rem 0.75rem;
+    border-radius: 0.5rem;
+  }
+  .gate:active {
+    background: var(--line);
+  }
+  .name {
+    font-size: 1.5rem;
+    font-weight: bold;
+    line-height: 1.1;
+  }
+  .expected {
+    font-size: 0.75rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .last {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .undo {
+    min-height: 2.75rem;
+  }
+  .hint {
+    color: var(--muted);
+  }
+  @media (max-width: 900px) {
+    /* 狭い画面では、通過のボタンを先頭の行に、設定と状態を次の行に置く */
+    .center {
+      order: -1;
+      flex-basis: 100%;
+    }
+    .side[aria-hidden='true'] {
+      display: none;
+    }
+  }
+</style>

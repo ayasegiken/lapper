@@ -89,7 +89,8 @@
     color: var(--muted);
   }
   .car {
-    font-size: clamp(4rem, 20vw, 10rem);
+    /* 運営の画面では列の幅に合わせる（コンテナーがなければ画面の幅） */
+    font-size: clamp(3rem, 20cqi, 10rem);
     font-weight: bold;
     line-height: 1;
     font-variant-numeric: tabular-nums;

@@ -23,3 +23,9 @@ export function positionName(position: number, positions: number): string {
   if (position === positions - 1) return 'ゴール'
   return `中間 ${position}`
 }
+
+/** 時間を 0.1 秒単位の `秒.1`（例: `63.0`）にする（切り捨て）。走行中のタイムが進む表示用。 */
+export function formatTenths(micros: number): string {
+  const tenths = Math.floor(Math.max(0, micros) / 100_000)
+  return `${Math.floor(tenths / 10)}.${tenths % 10}`
+}

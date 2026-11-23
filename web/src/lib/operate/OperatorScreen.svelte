@@ -1,0 +1,203 @@
+<!--
+  運営の画面（`#operate`）。タブを切り替えずに、列に並べたもの（コース上の車、出走待ち、タイム表など）を見ながら操作する。
+  操作の帯は下に置く（上に置くと、手を伸ばしたときに手のひらで列の中を触りかねないため）。
+-->
+<script lang="ts">
+  import type { ConnectionState } from '../api'
+  import type { SessionInfo } from '../bindings/SessionInfo'
+  import type { Snapshot } from '../bindings/Snapshot'
+  import { outbox } from '../outbox.svelte'
+  import PassagesView from '../PassagesView.svelte'
+  import QueueView from '../QueueView.svelte'
+  import TimesView from '../TimesView.svelte'
+  import BottomBar from './BottomBar.svelte'
+  import CoursePanel from './CoursePanel.svelte'
+  import { layout, panels, type PanelId } from './layout.svelte'
+  import RecentPanel from './RecentPanel.svelte'
+  import SettingsDialog from './SettingsDialog.svelte'
+  import TimesCompactPanel from './TimesCompactPanel.svelte'
+
+  let {
+    sessions,
+    selectedId = $bindable(),
+    session,
+    snapshot,
+    connection,
+    lostAt,
+    loadError,
+  }: {
+    sessions: SessionInfo[]
+    selectedId: number | null
+    session: SessionInfo | null
+    snapshot: Snapshot | null
+    connection: ConnectionState
+    lostAt: Date | null
+    loadError: string | null
+  } = $props()
+
+  /** いちばん狭い列がこれより狭くなるなら、列を減らして縦に並べる（ピクセル）。 */
+  const MIN_COLUMN = 280
+  /** 縦に並べるときの、1 列の目安の幅（ピクセル）。 */
+  const STACKED_COLUMN = 360
+
+  let settingsOpen = $state(false)
+  let width = $state(0)
+
+  let columns = $derived(layout.current.columns)
+  let fits = $derived.by(() => {
+    const total = columns.reduce((sum, c) => sum + c.width, 0)
+    const narrowest = Math.min(...columns.map((c) => c.width))
+    return width === 0 || (width * narrowest) / total >= MIN_COLUMN
+  })
+  let template = $derived(
+    fits
+      ? columns.map((c) => `${c.width}fr`).join(' ')
+      : `repeat(${Math.max(1, Math.min(columns.length, Math.floor(width / STACKED_COLUMN)))}, minmax(0, 1fr))`,
+  )
+</script>
+
+{#snippet panel(id: PanelId, session: SessionInfo, snapshot: Snapshot)}
+  <section class="panel" aria-label={panels[id]}>
+    <h2>{panels[id]}</h2>
+    <div class="body">
+      {#if id === 'course'}
+        <CoursePanel {session} {snapshot} />
+      {:else if id === 'queue'}
+        <QueueView {session} {snapshot} operating={true} />
+      {:else if id === 'recent'}
+        <RecentPanel {session} {snapshot} />
+      {:else if id === 'times-compact'}
+        <TimesCompactPanel {snapshot} positions={session.config.course.length} />
+      {:else if id === 'times'}
+        <TimesView {session} {snapshot} operating={true} />
+      {:else if id === 'passages'}
+        <PassagesView {session} {snapshot} operating={true} />
+      {/if}
+    </div>
+  </section>
+{/snippet}
+
+<div class="screen">
+  {#if lostAt}
+    <p class="alert lost" role="alert">
+      サーバーとつながっていません（{lostAt.toLocaleTimeString()} から）。表示は古いままです。
+      押した操作は、つながったら送り直します。
+    </p>
+  {/if}
+  {#if outbox.error}
+    <p class="alert" role="alert">
+      操作を受け付けられませんでした（{outbox.error}）
+      <button type="button" onclick={() => outbox.dismissError()}>閉じる</button>
+    </p>
+  {/if}
+
+  <main bind:clientWidth={width} class:fits style:grid-template-columns={template}>
+    {#if loadError}
+      <p class="message">サーバーに接続できません（{loadError}）</p>
+    {:else if sessions.length === 0}
+      <p class="message">セッションがありません。</p>
+    {:else if !session || !snapshot}
+      <p class="message">読み込んでいます…</p>
+    {:else}
+      {#each columns as column, i (i)}
+        <div class="column">
+          {#each column.panels as id, j (j)}
+            {@render panel(id, session, snapshot)}
+          {/each}
+        </div>
+      {/each}
+    {/if}
+  </main>
+
+  {#if session}
+    <BottomBar {session} {snapshot} {connection} onSettings={() => (settingsOpen = true)} />
+  {:else}
+    <footer class="bare">
+      <button type="button" onclick={() => (settingsOpen = true)}>設定</button>
+    </footer>
+  {/if}
+</div>
+
+<SettingsDialog bind:open={settingsOpen} {sessions} bind:selectedId />
+
+<style>
+  .screen {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+  .alert {
+    margin: 0;
+    padding: 0.5rem 1rem;
+    background: var(--warn-surface);
+  }
+  .alert.lost {
+    font-weight: bold;
+    color: var(--warn);
+  }
+  main {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    overflow-y: auto;
+    align-content: start;
+  }
+  /* 列が収まるときは、画面の高さに合わせて、それぞれの中で縦にスクロールする */
+  main.fits {
+    align-content: stretch;
+    overflow: hidden;
+  }
+  .column {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+    min-height: 0;
+  }
+  .panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    /* 出走待ちの先頭の車番など、列の幅に合わせて大きさを決めるため */
+    container-type: inline-size;
+  }
+  main.fits .panel {
+    flex: 1 1 0;
+  }
+  /* 縦に並べるときは、中身の高さのまま並べて画面ごとスクロールする */
+  main:not(.fits) .column,
+  main:not(.fits) .panel {
+    min-height: auto;
+  }
+  h2 {
+    margin: 0;
+    padding: 0.25rem 0.75rem;
+    border-bottom: 1px solid var(--line);
+    font-size: 0.875rem;
+    color: var(--muted);
+    background: var(--surface);
+    border-radius: 0.5rem 0.5rem 0 0;
+  }
+  .body {
+    padding: 0.5rem 0.75rem;
+  }
+  main.fits .body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+  .message {
+    color: var(--muted);
+  }
+  .bare {
+    padding: 0.5rem 1rem;
+    border-top: 1px solid var(--line);
+  }
+  .bare button {
+    min-height: 2.75rem;
+  }
+</style>

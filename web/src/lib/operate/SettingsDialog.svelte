@@ -1,0 +1,194 @@
+<!--
+  運営の画面の設定。セッションの選択と、列の配置（列の数、各列に出すもの、幅の比、ひな形）。
+  列の配置は、この端末（ブラウザー）に覚える。
+-->
+<script lang="ts">
+  import type { SessionInfo } from '../bindings/SessionInfo'
+  import { layout, MAX_COLUMNS, MAX_PANELS, MAX_WIDTH, panels, templates, type PanelId } from './layout.svelte'
+
+  let {
+    open = $bindable(),
+    sessions,
+    selectedId = $bindable(),
+  }: { open: boolean; sessions: SessionInfo[]; selectedId: number | null } = $props()
+
+  let dialog: HTMLDialogElement
+
+  $effect(() => {
+    if (open && !dialog.open) dialog.showModal()
+    if (!open && dialog.open) dialog.close()
+  })
+
+  const panelIds = Object.keys(panels) as PanelId[]
+
+  function setPanel(column: number, slot: number, value: string) {
+    const target = layout.current.columns[column]
+    if (value === '') {
+      target.panels.splice(slot, 1)
+    } else {
+      target.panels[slot] = value as PanelId
+    }
+    layout.save()
+  }
+</script>
+
+<dialog bind:this={dialog} onclose={() => (open = false)} aria-labelledby="settings-title">
+  <form method="dialog" class="top">
+    <h2 id="settings-title">設定</h2>
+    <button>閉じる</button>
+  </form>
+
+  <section>
+    <h3>セッション</h3>
+    {#if sessions.length === 0}
+      <p class="muted">セッションがありません。</p>
+    {:else}
+      <select bind:value={selectedId} aria-label="セッション">
+        {#each sessions as s (s.id)}
+          <option value={s.id}>{s.id}. {s.name}</option>
+        {/each}
+      </select>
+    {/if}
+  </section>
+
+  <section>
+    <h3>列の配置</h3>
+    <p class="muted">この端末に覚えます。画面の幅が足りないときは、列を減らして縦に並べます。</p>
+
+    <div class="templates" role="group" aria-label="ひな形">
+      {#each templates as t (t.name)}
+        <button type="button" onclick={() => layout.apply(t.layout)}>{t.name}</button>
+      {/each}
+    </div>
+
+    <label class="count">
+      列の数
+      <select
+        value={layout.current.columns.length}
+        onchange={(e) => layout.setColumnCount(Number(e.currentTarget.value))}
+      >
+        {#each Array.from({ length: MAX_COLUMNS }, (_, i) => i + 1) as n (n)}
+          <option value={n}>{n}</option>
+        {/each}
+      </select>
+    </label>
+
+    <div class="columns">
+      {#each layout.current.columns as column, c (c)}
+        <fieldset>
+          <legend>{c + 1} 列目</legend>
+          {#each Array.from({ length: MAX_PANELS }, (_, i) => i) as slot (slot)}
+            <!-- 2 つ目は、1 つ目があるときだけ選べる -->
+            {#if slot <= column.panels.length && slot < MAX_PANELS}
+              <label>
+                {slot === 0 ? '上' : '下'}
+                <select value={column.panels[slot] ?? ''} onchange={(e) => setPanel(c, slot, e.currentTarget.value)}>
+                  {#if slot > 0}
+                    <option value="">なし</option>
+                  {/if}
+                  {#each panelIds as id (id)}
+                    <option value={id}>{panels[id]}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
+          {/each}
+          <label>
+            幅
+            <select
+              value={column.width}
+              onchange={(e) => {
+                column.width = Number(e.currentTarget.value)
+                layout.save()
+              }}
+            >
+              {#each Array.from({ length: MAX_WIDTH }, (_, i) => i + 1) as w (w)}
+                <option value={w}>{w}</option>
+              {/each}
+            </select>
+          </label>
+        </fieldset>
+      {/each}
+    </div>
+  </section>
+
+  <section>
+    <h3>ほかの画面</h3>
+    <p><a href="#queue">見る人向けの画面（出走待ち、タイム表）</a></p>
+  </section>
+</dialog>
+
+<style>
+  dialog {
+    width: min(48rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    color: var(--text);
+    background: var(--background);
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.4);
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  h2 {
+    margin: 0;
+    font-size: 1.25rem;
+  }
+  h3 {
+    margin: 1.25rem 0 0.5rem;
+    font-size: 1rem;
+  }
+  button,
+  select {
+    min-height: 2.75rem;
+    font: inherit;
+  }
+  .muted {
+    margin: 0 0 0.5rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+  .templates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+  }
+  .count {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+  }
+  .columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    gap: 0.75rem;
+  }
+  fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+  }
+  fieldset label {
+    display: flex;
+    flex-direction: column;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+  fieldset select {
+    color: var(--text);
+  }
+  a {
+    color: inherit;
+  }
+</style>
