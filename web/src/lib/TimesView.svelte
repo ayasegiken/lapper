@@ -80,14 +80,21 @@
     }
   }
 
-  function describeFlag(flag: RunFlag): string {
+  /** 区間タイムの速い・遅い以外の目印。 */
+  type ShownFlag = Exclude<RunFlag, { type: 'SlowSegment' | 'FastSegment' }>
+
+  /**
+   * 表に出す目印。区間タイムの速い・遅い（`SlowSegment` / `FastSegment`）は、区間タイムの列を見れば分かり、
+   * 速い車や遅い車でも付くので出さない。
+   */
+  function shownFlags(run: Run): ShownFlag[] {
+    return run.flags.filter((flag): flag is ShownFlag => flag.type !== 'SlowSegment' && flag.type !== 'FastSegment')
+  }
+
+  function describeFlag(flag: ShownFlag): string {
     switch (flag.type) {
       case 'MissingPass':
         return `${positionName(flag.position, positions)}の通過記録なし`
-      case 'SlowSegment':
-        return `${segments[flag.segment]} が遅い（中央値 ${formatTime(flag.median)}）`
-      case 'FastSegment':
-        return `${segments[flag.segment]} が速い（中央値 ${formatTime(flag.median)}）`
       case 'Reassigned':
         return `${positionName(flag.position, positions)}の割り当てを付け替えた`
       case 'NoCar':
@@ -95,9 +102,9 @@
     }
   }
 
-  /** 確認が必要な走行か（推定による状態、または目印がある）。Rust の `Run::needs_review` と同じ。 */
+  /** 確認が必要な走行か（推定による状態、または表に出す目印がある）。 */
   function needsReview(run: Run): boolean {
-    return (run.status.type === 'Off' && run.status.cause.type !== 'Reported') || run.flags.length > 0
+    return (run.status.type === 'Off' && run.status.cause.type !== 'Reported') || shownFlags(run).length > 0
   }
 </script>
 
@@ -149,7 +156,7 @@
             <td class="num result">{result(run)}</td>
             <td class:review={needsReview(run)}>
               {status(run)}
-              {#each run.flags as flag, i (i)}
+              {#each shownFlags(run) as flag, i (i)}
                 <small>{describeFlag(flag)}</small>
               {/each}
             </td>
