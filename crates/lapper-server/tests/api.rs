@@ -6,7 +6,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use lapper_core::*;
-use lapper_server::types::{Appended, SessionInfo, Snapshot};
+use lapper_server::types::{Appended, Heartbeat, SessionInfo, Snapshot};
 use lapper_server::{Hub, Store, api};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -124,4 +124,32 @@ async fn stream_sends_the_current_snapshot_first() {
     let frame = body.frame().await.unwrap().unwrap().into_data().unwrap();
     let text = String::from_utf8(frame.to_vec()).unwrap();
     assert!(text.starts_with("event: snapshot\ndata: "), "{text}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn stream_sends_heartbeats_with_the_course_clock() {
+    let app = app();
+    let (_, body) = send(&app, "POST", "/api/sessions", Some(session_body())).await;
+    let session: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let uri = format!("/api/sessions/{}/clock", session.id);
+    send(&app, "POST", &uri, Some(json!({ "time": 5_000_000 }))).await;
+
+    let request = Request::get(format!("/api/sessions/{}/stream", session.id))
+        .body(Body::empty())
+        .unwrap();
+    let mut body = app.oneshot(request).await.unwrap().into_body();
+    let mut next = async || {
+        let frame = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        String::from_utf8(frame.to_vec()).unwrap()
+    };
+    assert!(next().await.starts_with("event: snapshot\n"));
+    // tokio の時間を止めているので、待たずに次の合図が届く
+    let text = next().await;
+    let data = text
+        .strip_prefix("event: heartbeat\ndata: ")
+        .unwrap_or_else(|| panic!("{text}"));
+    let heartbeat: Heartbeat = serde_json::from_str(data.trim()).unwrap();
+    // コースの時刻は、知らせた時刻からサーバーの時計（止めていない）で進めたもの
+    let clock = heartbeat.clock.unwrap();
+    assert!((5_000_000..6_000_000).contains(&clock), "{clock}");
 }

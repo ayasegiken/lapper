@@ -21,6 +21,8 @@
   // 結果は丸ごと差し替えるだけなので、中身まで追跡しない $state.raw にする
   let snapshot = $state.raw<Snapshot | null>(null)
   let connection = $state<ConnectionState>('connecting')
+  /** サーバーとつながらなくなった時刻。つながっていれば `null`。 */
+  let lostAt = $state<Date | null>(null)
   let loadError = $state<string | null>(null)
   let hash = $state(location.hash || '#queue')
   // 運営の操作のボタンを出すか。見るだけの人が誤って押さないよう、既定では出さない（権限の仕組みではない）
@@ -68,10 +70,22 @@
   $effect(() => {
     if (selectedId === null) return
     snapshot = null
+    lostAt = null
+    // $effect の中で connection を読むと購読し直してしまうので、つながっていたかはここで覚える
+    let wasOpen = false
     return subscribe(
       selectedId,
       (s) => (snapshot = s),
-      (state) => (connection = state),
+      (state) => {
+        if (state === 'open') {
+          lostAt = null
+          wasOpen = true
+        } else if (state === 'reconnecting' && wasOpen) {
+          lostAt = new Date()
+          wasOpen = false
+        }
+        connection = state
+      },
     )
   })
 </script>
@@ -103,6 +117,13 @@
     {connection === 'open' ? '接続中' : connection === 'connecting' ? '接続しています' : '再接続しています'}
   </span>
 </header>
+
+{#if lostAt}
+  <p class="lost" role="alert">
+    サーバーとつながっていません（{lostAt.toLocaleTimeString()} から）。表示は古いままです。
+    押した操作は、つながったら送り直します。
+  </p>
+{/if}
 
 {#if outbox.error}
   <p class="rejected" role="alert">
@@ -175,6 +196,13 @@
   }
   .sending.retrying {
     color: var(--warn);
+  }
+  .lost {
+    margin: 0;
+    padding: 0.5rem 1rem;
+    font-weight: bold;
+    color: var(--warn);
+    background: var(--warn-surface);
   }
   .rejected {
     margin: 0;

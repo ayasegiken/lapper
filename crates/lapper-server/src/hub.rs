@@ -189,6 +189,13 @@ impl Hub {
     }
 
     /// 結果の購読。最新の結果を持ち、変わるたびに通知される。
+    /// 今のコースの時刻の見積もり（最後に分かった時刻を、サーバーの時計で進めたもの）。
+    pub fn clock(&self, id: i64) -> Result<Option<Micros>> {
+        let session = self.get(id)?;
+        let state = session.state.lock().unwrap();
+        Ok(state.clock.map(|clock| clock.running()))
+    }
+
     pub fn subscribe(&self, id: i64) -> Result<watch::Receiver<Arc<Snapshot>>> {
         Ok(self.get(id)?.snapshot.subscribe())
     }

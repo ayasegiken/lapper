@@ -84,6 +84,14 @@ pub struct ClockSync {
     pub time: Micros,
 }
 
+/// SSE で数秒ごとに送る合図。画面は、これが途絶えたらサーバーとつながっていないとみなす。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Heartbeat {
+    /// 今のコースの時刻の見積もり。コースの時計がまだ動いていなければ `None`。
+    pub clock: Option<Micros>,
+}
+
 /// あるセッションの、ある時点の計算結果。結果が変わるたびに SSE で配る。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

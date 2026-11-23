@@ -8,26 +8,32 @@
 //! | POST | `/api/sessions/{id}/events` | イベントを追記する（[`AppendEvents`]）。届き済みの番号のイベントは無視する |
 //! | POST | `/api/sessions/{id}/clock` | コースの時計の時刻を知らせる（[`ClockSync`]） |
 //! | GET | `/api/sessions/{id}/snapshot` | 最新の計算結果（[`Snapshot`]） |
-//! | GET | `/api/sessions/{id}/stream` | 計算結果の SSE。接続時と、結果が変わるたびに `snapshot` イベントを送る |
+//! | GET | `/api/sessions/{id}/stream` | 計算結果の SSE。接続時と、結果が変わるたびに `snapshot` イベントを、[`HEARTBEAT`] ごとに `heartbeat` イベントを送る |
 
 use std::convert::Infallible;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use tokio_stream::StreamExt;
-use tokio_stream::wrappers::WatchStream;
+use tokio_stream::wrappers::{IntervalStream, WatchStream};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeader;
 
 use crate::error::{Error, Result};
 use crate::hub::Hub;
-use crate::types::{AppendEvents, Appended, ClockSync, NewSession, SessionInfo, Snapshot};
+use crate::types::{
+    AppendEvents, Appended, ClockSync, Heartbeat, NewSession, SessionInfo, Snapshot,
+};
+
+/// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
+pub const HEARTBEAT: Duration = Duration::from_secs(2);
 
 /// API のルーター。`web_dir` を渡すと、それ以外のパスでは画面のファイルを配る。
 pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
@@ -100,13 +106,23 @@ async fn stream(
     State(hub): State<Arc<Hub>>,
     UrlPath(id): UrlPath<i64>,
 ) -> Result<Sse<impl tokio_stream::Stream<Item = std::result::Result<SseEvent, Infallible>>>> {
-    let snapshots = WatchStream::new(hub.subscribe(id)?);
-    let events = snapshots.map(|snapshot| {
+    let snapshots = WatchStream::new(hub.subscribe(id)?).map(|snapshot| {
         // Snapshot の JSON への変換は失敗しない
         let data = serde_json::to_string(&*snapshot).expect("snapshot is serializable");
         Ok(SseEvent::default().event("snapshot").data(data))
     });
-    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
+    // 結果が変わらなくても送る合図。ブラウザーの EventSource は、接続が黙って途絶えたこと（電源断や Wi-Fi の圏外）に
+    // 気付けないので、画面はこれが届かなくなったことで判断する
+    // 最初の合図は 1 間隔後（接続した直後は snapshot を先に送る）
+    let start = tokio::time::Instant::now() + HEARTBEAT;
+    let heartbeats =
+        IntervalStream::new(tokio::time::interval_at(start, HEARTBEAT)).map(move |_| {
+            let clock = hub.clock(id).ok().flatten();
+            let data =
+                serde_json::to_string(&Heartbeat { clock }).expect("heartbeat is serializable");
+            Ok(SseEvent::default().event("heartbeat").data(data))
+        });
+    Ok(Sse::new(snapshots.merge(heartbeats)))
 }
 
 impl IntoResponse for Error {
