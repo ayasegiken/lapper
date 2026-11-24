@@ -41,6 +41,7 @@ pub fn compute(config: &Config, log: &[Event], now: Option<Micros>) -> Outcome {
                 }
                 None => warnings.push(Warning::NotQueued(car)),
             },
+            ItemKind::Move { car, before } => state.move_in_queue(car, before, &mut warnings),
             ItemKind::Passage(k) => {
                 let p = &input.passages[k];
                 state.pass(p.id, p.gate, p.time, &mut warnings);
@@ -126,6 +127,11 @@ impl Input {
                 }
                 Event::Enqueue { car, at } => input.queue_ops.push((at, i, ItemKind::Enqueue(car))),
                 Event::Dequeue { car, at } => input.queue_ops.push((at, i, ItemKind::Dequeue(car))),
+                Event::MoveInQueue { car, before, at } => {
+                    input
+                        .queue_ops
+                        .push((at, i, ItemKind::Move { car, before }))
+                }
                 Event::SetCar { run, car } => {
                     input.cars.insert(run.0, (i, car));
                 }
@@ -254,6 +260,10 @@ impl Corrections {
 enum ItemKind {
     Enqueue(CarId),
     Dequeue(CarId),
+    Move {
+        car: CarId,
+        before: Option<CarId>,
+    },
     /// `Input::passages` の添字。
     Passage(usize),
 }
@@ -340,6 +350,31 @@ impl<'a> State<'a> {
             queue: Vec::new(),
             observed: vec![Vec::new(); config.course.segments()],
         }
+    }
+
+    /// 列の中で `car` を `before` の前（`None` なら列の最後）に移す。
+    /// どちらかが列にいなければ、列はそのままにする。
+    fn move_in_queue(&mut self, car: CarId, before: Option<CarId>, warnings: &mut Vec<Warning>) {
+        let Some(from) = self.queue.iter().position(|&c| c == car) else {
+            warnings.push(Warning::NotQueued(car));
+            return;
+        };
+        if before == Some(car) {
+            return;
+        }
+        self.queue.remove(from);
+        let to = match before {
+            None => self.queue.len(),
+            Some(b) => match self.queue.iter().position(|&c| c == b) {
+                Some(to) => to,
+                None => {
+                    self.queue.insert(from, car);
+                    warnings.push(Warning::NotQueued(b));
+                    return;
+                }
+            },
+        };
+        self.queue.insert(to, car);
     }
 
     /// 時刻 `t` より前に、最大走行時間か最大区間タイムを超えた走行と、報告された走行を外す。

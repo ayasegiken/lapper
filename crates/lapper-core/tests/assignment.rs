@@ -128,6 +128,68 @@ fn start_without_queued_car_is_unassigned_until_set() {
     assert!(run.flags.is_empty());
 }
 
+fn moved(car: u32, before: Option<u32>, seconds: f64) -> Event {
+    Event::MoveInQueue {
+        car: CarId(car),
+        before: before.map(CarId),
+        at: s(seconds),
+    }
+}
+
+fn cars(ids: &[u32]) -> Vec<CarId> {
+    ids.iter().copied().map(CarId).collect()
+}
+
+#[test]
+fn moving_in_the_queue_changes_the_start_order() {
+    let mut log = Log::default();
+    for car in 1..=4 {
+        log.queue(car, 0.0);
+    }
+    log.push(moved(3, Some(1), 1.0)); // 3, 1, 2, 4
+    log.push(moved(1, None, 2.0)); // 3, 2, 4, 1
+    log.push(moved(4, Some(4), 3.0)); // 自分の前には移せない（そのまま）
+    let outcome = compute(&two_intermediates(), &log.events, None);
+    assert_eq!(outcome.queue, cars(&[3, 2, 4, 1]));
+    assert!(outcome.warnings.is_empty());
+
+    let start = log.pass(S, 10.0);
+    let outcome = compute(&two_intermediates(), &log.events, None);
+    assert_eq!(run_of(&outcome, start).car, Some(CarId(3)));
+    assert_eq!(outcome.queue, cars(&[2, 4, 1]));
+}
+
+#[test]
+fn moving_takes_effect_at_its_time() {
+    // 1 がスタートした後に届いた並べ替えでも、その時刻より前のスタートには影響しない。
+    let mut log = Log::default();
+    for car in 1..=3 {
+        log.queue(car, 0.0);
+    }
+    let first = log.pass(S, 10.0);
+    let second = log.pass(S, 40.0);
+    log.push(moved(3, Some(2), 20.0));
+    let outcome = compute(&two_intermediates(), &log.events, None);
+    assert_eq!(run_of(&outcome, first).car, Some(CarId(1)));
+    assert_eq!(run_of(&outcome, second).car, Some(CarId(3)));
+    assert_eq!(outcome.queue, cars(&[2]));
+}
+
+#[test]
+fn moving_a_car_that_is_not_queued_leaves_the_queue_alone() {
+    let mut log = Log::default();
+    log.queue(1, 0.0);
+    log.queue(2, 0.0);
+    log.push(moved(9, Some(1), 1.0));
+    log.push(moved(2, Some(9), 2.0));
+    let outcome = compute(&two_intermediates(), &log.events, None);
+    assert_eq!(outcome.queue, cars(&[1, 2]));
+    assert_eq!(
+        outcome.warnings,
+        vec![Warning::NotQueued(CarId(9)), Warning::NotQueued(CarId(9))]
+    );
+}
+
 #[test]
 fn correcting_a_swapped_start_fixes_the_following_runs() {
     // 列は 1, 2, 3 の順だが、実際には 2 が先にスタートした。

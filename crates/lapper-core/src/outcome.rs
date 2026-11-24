@@ -251,7 +251,7 @@ pub enum Warning {
     NoSuchRun(RunId),
     /// コースアウトの報告のポジションがゴール以降。報告を無視した。
     InvalidReport(RunId),
-    /// 出走待ちの列にいない車を外そうとした。
+    /// 出走待ちの列にいない車を外そうとした、または列の中で移そうとした（移す先の車が列にいなかった場合も）。
     NotQueued(CarId),
 }
 

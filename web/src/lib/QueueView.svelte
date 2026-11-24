@@ -1,9 +1,13 @@
-<!-- 出走待ちの列。先頭（次にスタートする車）を大きく表示し、スタート地点の表示を兼ねる。 -->
+<!--
+  出走待ちの列。先頭（次にスタートする車）を大きく表示し、スタート地点の表示を兼ねる。
+  運営の画面では縦の一覧にして、車を入れる・外す・並べ替える（取っ手をつかんで動かすか、▲▼）。
+-->
 <script lang="ts">
   import type { SessionInfo } from './bindings/SessionInfo'
   import type { Snapshot } from './bindings/Snapshot'
   import { parseCar } from './car'
   import { outbox } from './outbox.svelte'
+  import { moveEvent } from './queue'
 
   let {
     session,
@@ -11,7 +15,15 @@
     operating,
   }: { session: SessionInfo; snapshot: Snapshot; operating: boolean } = $props()
 
-  let queue = $derived(snapshot.outcome.queue)
+  /**
+   * 並べ替えを送ってから結果に反映されるまでの間に出す列。送り終えたら結果の列に戻す
+   * （結果は送り終える前に届くことが多いので、戻したときにはもう反映されている）。
+   */
+  let optimistic = $state.raw<number[] | null>(null)
+  $effect(() => {
+    if (outbox.pending === 0) optimistic = null
+  })
+  let queue = $derived(optimistic ?? snapshot.outcome.queue)
   let carInput = $state<number | null>(null)
 
   function enqueue(event: SubmitEvent) {
@@ -26,13 +38,85 @@
     if (!confirm(`#${car} を出走待ちの列から外しますか？`)) return
     outbox.send(session.id, [{ event: { type: 'Dequeue', car, at: 0 }, atNow: true }])
   }
-</script>
 
-{#snippet remove(car: number)}
-  {#if operating}
-    <button type="button" class="remove" aria-label="#{car} を列から外す" onclick={() => dequeue(car)}>×</button>
-  {/if}
-{/snippet}
+  /** 列の `from` 番目の車を、`to` 番目（その車を除いた列での位置）に移す。 */
+  function move(from: number, to: number) {
+    const result = moveEvent(queue, from, to)
+    if (!result) return
+    outbox.send(session.id, [{ event: result.event, atNow: true }])
+    optimistic = result.queue
+  }
+
+  /** 同じ車が列に 2 回以上いるとき、2 つ目以降は動かせない（イベントは列の中で最初に見つかった車を動かすため）。 */
+  function movable(i: number): boolean {
+    return queue.indexOf(queue[i]) === i
+  }
+
+  // ---- 取っ手をつかんで動かす
+
+  let list = $state<HTMLOListElement>()
+  let drag = $state<{
+    from: number
+    pointer: number
+    startY: number
+    dy: number
+    /** つかんだ時点の、各行の縦の中心。 */
+    centers: number[]
+    /** ほかの行をずらす量（つかんだ行の高さと行の間隔）。 */
+    shift: number
+  } | null>(null)
+
+  /** 落とす位置（つかんだ車を除いた列での位置）。 */
+  let dropAt = $derived.by(() => {
+    if (!drag) return null
+    const { from, centers, dy } = drag
+    const y = centers[from] + dy
+    return centers.filter((c, j) => j !== from && c < y).length
+  })
+
+  function grab(event: PointerEvent, i: number) {
+    if (!list || event.button !== 0 || !movable(i)) return
+    event.preventDefault()
+    const rows = [...list.children] as HTMLElement[]
+    const rects = rows.map((r) => r.getBoundingClientRect())
+    const gap = parseFloat(getComputedStyle(list).rowGap) || 0
+    drag = {
+      from: i,
+      pointer: event.pointerId,
+      startY: event.clientY,
+      dy: 0,
+      centers: rects.map((r) => r.top + r.height / 2),
+      shift: rects[i].height + gap,
+    }
+    ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+  }
+
+  function follow(event: PointerEvent) {
+    if (drag?.pointer === event.pointerId) drag.dy = event.clientY - drag.startY
+  }
+
+  function drop(event: PointerEvent) {
+    if (drag?.pointer !== event.pointerId) return
+    const { from } = drag
+    const to = dropAt
+    drag = null
+    if (to !== null && to !== from) move(from, to)
+  }
+
+  function cancel() {
+    drag = null
+  }
+
+  /** 行の縦のずれ。つかんだ行は指に付いていき、間の行は 1 行ぶん詰める。 */
+  function offset(j: number): number {
+    if (!drag || dropAt === null) return 0
+    const { from, dy, shift } = drag
+    if (j === from) return dy
+    if (j > from && j <= dropAt) return -shift
+    if (j < from && j >= dropAt) return shift
+    return 0
+  }
+</script>
 
 {#if operating}
   <form onsubmit={enqueue}>
@@ -47,20 +131,60 @@
     />
     <button disabled={parseCar(carInput) === null}>列に入れる</button>
   </form>
-{/if}
 
-{#if queue.length === 0}
+  {#if queue.length === 0}
+    <p class="empty">出走待ちの車はありません。</p>
+  {:else}
+    <ol class="rows" class:dragging={drag !== null} bind:this={list}>
+      {#each queue as car, i (i)}
+        <li class:head={i === 0} class:grabbed={drag?.from === i} style:transform="translateY({offset(i)}px)">
+          <button
+            type="button"
+            class="handle"
+            aria-label="#{car} をつかんで動かす"
+            title={movable(i) ? 'つかんで上下に動かす' : '同じ車が先にいるので動かせません'}
+            disabled={!movable(i)}
+            onpointerdown={(e) => grab(e, i)}
+            onpointermove={follow}
+            onpointerup={drop}
+            onpointercancel={cancel}
+            onlostpointercapture={cancel}>⠿</button
+          >
+          <span class="order">{i === 0 ? '次' : i + 1}</span>
+          <span class="car">{car}</span>
+          <span class="actions">
+            <button
+              type="button"
+              aria-label="#{car} を 1 つ前へ"
+              disabled={i === 0 || !movable(i)}
+              onclick={() => move(i, i - 1)}>▲</button
+            >
+            <button
+              type="button"
+              aria-label="#{car} を 1 つ後ろへ"
+              disabled={i === queue.length - 1 || !movable(i)}
+              onclick={() => move(i, i + 1)}>▼</button
+            >
+            <button type="button" class="remove" aria-label="#{car} を列から外す" onclick={() => dequeue(car)}
+              >×</button
+            >
+          </span>
+        </li>
+      {/each}
+    </ol>
+    <p class="count">{queue.length} 台待ち</p>
+  {/if}
+{:else if queue.length === 0}
   <p class="empty">出走待ちの車はありません。</p>
 {:else}
   <section class="next" aria-label="次の車">
     <span class="label">次</span>
     <span class="car">{queue[0]}</span>
-    {@render remove(queue[0])}
   </section>
   {#if queue.length > 1}
-    <ol start="2">
+    <ol class="chips" start="2">
       {#each queue.slice(1) as car, i (i)}
-        <li>{car}{@render remove(car)}</li>
+        <li>{car}</li>
       {/each}
     </ol>
   {/if}
@@ -71,11 +195,17 @@
   form {
     display: flex;
     gap: 0.5rem;
-    margin-bottom: 1rem;
+    margin-bottom: 0.75rem;
   }
   form input {
     width: 7rem;
   }
+  form input,
+  form button {
+    min-height: 2.75rem;
+  }
+
+  /* 見る人向け */
   .next {
     display: flex;
     align-items: baseline;
@@ -88,36 +218,95 @@
     font-size: 1.5rem;
     color: var(--muted);
   }
-  .car {
-    /* 運営の画面では列の幅に合わせる（コンテナーがなければ画面の幅） */
+  .next .car {
     font-size: clamp(3rem, 20cqi, 10rem);
     font-weight: bold;
     line-height: 1;
     font-variant-numeric: tabular-nums;
   }
-  ol {
+  .chips {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
     padding: 0;
     list-style: none;
   }
-  li {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
+  .chips li {
     min-width: 3.5rem;
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--line);
     border-radius: 0.5rem;
     font-size: 1.75rem;
-    justify-content: center;
+    text-align: center;
     font-variant-numeric: tabular-nums;
   }
-  .remove {
-    padding: 0 0.5rem;
-    font-size: 1rem;
-    line-height: 1.5;
+
+  /* 運営の画面 */
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .rows li {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0.375rem;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    background: var(--background);
+    font-variant-numeric: tabular-nums;
+  }
+  .rows.dragging li {
+    transition: transform 0.15s;
+  }
+  .rows li.grabbed {
+    position: relative;
+    z-index: 1;
+    transition: none;
+    box-shadow: 0 0.25rem 0.75rem rgb(0 0 0 / 0.25);
+  }
+  .rows li.head {
+    background: var(--surface);
+  }
+  .rows button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0;
+  }
+  .handle {
+    /* 取っ手の上では、指で動かしても画面をスクロールしない */
+    touch-action: none;
+    cursor: grab;
+    font-size: 1.25rem;
+    color: var(--muted);
+    border: none;
+    background: none;
+  }
+  .grabbed .handle {
+    cursor: grabbing;
+  }
+  .order {
+    min-width: 1.5rem;
+    color: var(--muted);
+    text-align: right;
+  }
+  .rows .car {
+    flex: 1;
+    min-width: 0;
+    font-size: 1.75rem;
+    font-weight: bold;
+  }
+  .rows .head .car {
+    font-size: clamp(1.75rem, 12cqi, 4rem);
+    line-height: 1.1;
+  }
+  .actions {
+    display: flex;
+    gap: 0.25rem;
   }
   .count,
   .empty {

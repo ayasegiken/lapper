@@ -20,6 +20,13 @@ pub enum Event {
     Enqueue { car: CarId, at: Micros },
     /// 出走待ちの列から車を外す（列の中で最初に見つかったもの）。
     Dequeue { car: CarId, at: Micros },
+    /// 出走待ちの列の中で車を移す。`before` の車の前に入れる（`None` なら列の最後）。
+    /// どちらも列の中で最初に見つかったものを使う。
+    MoveInQueue {
+        car: CarId,
+        before: Option<CarId>,
+        at: Micros,
+    },
     /// 走行の車を指定する。出走待ちの列からの自動の割り当てより優先する。
     SetCar { run: RunId, car: CarChoice },
     /// コースアウト / リタイアの報告。

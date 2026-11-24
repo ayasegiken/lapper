@@ -261,9 +261,10 @@ impl State {
 /// 時刻（`at`）を持つイベントなら、その時刻への可変参照を返す。
 fn at_mut(event: &mut Event) -> Option<&mut Micros> {
     match event {
-        Event::Enqueue { at, .. } | Event::Dequeue { at, .. } | Event::ReportOff { at, .. } => {
-            Some(at)
-        }
+        Event::Enqueue { at, .. }
+        | Event::Dequeue { at, .. }
+        | Event::MoveInQueue { at, .. }
+        | Event::ReportOff { at, .. } => Some(at),
         _ => None,
     }
 }

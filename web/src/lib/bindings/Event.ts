@@ -11,4 +11,4 @@ import type { RunId } from "./RunId";
  *
  * 訂正も新しいイベントとして追記する。同じ対象への訂正は、ログで後にあるものが優先される。
  */
-export type Event = { "type": "Passage" } & Passage | { "type": "SetVoid", passage: PassageId, void: boolean, } | { "type": "Enqueue", car: CarId, at: number, } | { "type": "Dequeue", car: CarId, at: number, } | { "type": "SetCar", run: RunId, car: CarChoice, } | { "type": "ReportOff", run: RunId, last_position: number, at: number, } | { "type": "CancelReport", run: RunId, } | { "type": "SetPenalty", run: RunId, penalty: Penalty, };
+export type Event = { "type": "Passage" } & Passage | { "type": "SetVoid", passage: PassageId, void: boolean, } | { "type": "Enqueue", car: CarId, at: number, } | { "type": "Dequeue", car: CarId, at: number, } | { "type": "MoveInQueue", car: CarId, before: CarId | null, at: number, } | { "type": "SetCar", run: RunId, car: CarChoice, } | { "type": "ReportOff", run: RunId, last_position: number, at: number, } | { "type": "CancelReport", run: RunId, } | { "type": "SetPenalty", run: RunId, penalty: Penalty, };

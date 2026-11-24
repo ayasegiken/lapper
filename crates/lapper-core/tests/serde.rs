@@ -59,6 +59,30 @@ fn events_are_tagged_with_type() {
 }
 
 #[test]
+fn moving_to_the_end_of_the_queue_has_no_before() {
+    let to_end = Event::MoveInQueue {
+        car: CarId(7),
+        before: None,
+        at: 0,
+    };
+    assert_eq!(
+        serde_json::to_value(&to_end).unwrap(),
+        json!({ "type": "MoveInQueue", "car": 7, "before": null, "at": 0 })
+    );
+    let back: Event =
+        serde_json::from_value(json!({ "type": "MoveInQueue", "car": 7, "before": 3, "at": 0 }))
+            .unwrap();
+    assert_eq!(
+        back,
+        Event::MoveInQueue {
+            car: CarId(7),
+            before: Some(CarId(3)),
+            at: 0
+        }
+    );
+}
+
+#[test]
 fn config_round_trips_through_json() {
     let mut config = Config::new(Course::new(vec![S, G]).unwrap());
     config.gates.insert(

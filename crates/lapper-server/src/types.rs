@@ -49,7 +49,7 @@ pub struct NumberedEvent {
     /// 送り手の中での番号（0 〜 2^63 - 1）。連続していなくてもよい。
     pub seq: u64,
     pub event: Event,
-    /// `true` なら、イベントの時刻（`Enqueue`、`Dequeue`、`ReportOff` の `at`、`Passage` の `time`）を、
+    /// `true` なら、イベントの時刻（`Enqueue`、`Dequeue`、`MoveInQueue`、`ReportOff` の `at`、`Passage` の `time`）を、
     /// サーバーが今のコースの時刻で置き換える。コースの時計を知らない送り手（ブラウザー）が、
     /// 運営の操作や手動の通過を「今」のこととして送るときに使う。JSON では省略できる（省略すると `false`）。
     #[serde(default)]
