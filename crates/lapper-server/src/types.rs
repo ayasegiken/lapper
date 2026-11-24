@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use lapper_core::{Config, Course, Event, GateId, Micros, Outcome};
+use lapper_core::{CarId, Config, Course, Event, GateId, Micros, Outcome};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -100,6 +100,60 @@ pub struct Snapshot {
     /// ログのイベントの数。
     pub events: usize,
     pub outcome: Outcome,
+    /// エントリーリスト（エントリー順）。
+    pub entries: Vec<Entry>,
+    pub auto_queue: AutoQueue,
+}
+
+/// エントリー（参加する 1 台）。エントリーリストはセッションごとに持ち、並びがエントリー順になる。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Entry {
+    /// 車番。エントリーリストの中で重ならない。
+    pub car: CarId,
+    /// エントリー名（車の名前などを含む、参加者が申請する名前）。空でもよい。
+    pub name: String,
+    /// クラス。空でもよい。
+    pub class: String,
+}
+
+/// エントリーの名前とクラスの長さの上限（文字数）。
+pub const MAX_ENTRY_TEXT: usize = 100;
+/// エントリーリストの台数の上限。
+pub const MAX_ENTRIES: usize = 1000;
+/// 自動の列入れで保つ台数の上限。
+pub const MAX_QUEUE_DEPTH: u32 = 20;
+
+/// エントリー順の自動の列入れの状態。
+///
+/// 有効なら、出走待ちの列が `depth` 台より少なくなるたびに、エントリー順に車を列に入れる（送り手 `auto` の `Enqueue`）。
+/// この本目ですでに列に入れた車（手で入れたものを含む）と、いま列にいる車は飛ばす。
+/// エントリーリストの最後まで入れたら止まり、次の本目は [`AutoQueueChange::NextHeat`] で始める。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AutoQueue {
+    pub enabled: bool,
+    /// 列に保つ台数。
+    pub depth: u32,
+    /// 何本目か（1 から）。
+    pub heat: u32,
+    /// 次に列に入れるエントリーの車。この本目のエントリーをすべて列に入れ終えたら `None`。
+    pub next: Option<CarId>,
+}
+
+/// 自動の列入れの変更。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type")]
+#[ts(export)]
+pub enum AutoQueueChange {
+    /// 自動の列入れを有効 / 無効にする。
+    SetEnabled { enabled: bool },
+    /// 列に保つ台数を変える（1 〜 [`MAX_QUEUE_DEPTH`]）。
+    SetDepth { depth: u32 },
+    /// 次に列に入れる車を、エントリーリストのこの車にする。
+    SetNext { car: CarId },
+    /// 次の本目を始める（エントリーリストの先頭から）。`from` が今の本目でなければ何もしない（二重に押したときのため）。
+    NextHeat { from: u32 },
 }
 
 /// コースからゲートの表示名を決める。

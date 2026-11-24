@@ -4,12 +4,14 @@
 //! 追記のたびに [`lapper_core::compute`] で結果を計算し直して、ブラウザーに SSE で配る。
 //!
 //! - [`store`] は SQLite への保存と読み込み
+//! - [`autoqueue`] はエントリー順の自動の列入れ
 //! - [`hub`] はメモリー上のセッションと、結果の計算・配信
 //! - [`api`] は HTTP の API と、画面のファイルの配信
 //! - [`feed`] はシミュレーターで生成したセッションを、実際の時間の流れで流し込む
 //! - [`link`] は計測ボックスからの入力（TCP）
 
 pub mod api;
+pub mod autoqueue;
 pub mod error;
 pub mod feed;
 pub mod hub;

@@ -2,6 +2,9 @@
 //!
 //! イベントを追記するか、コースの時計が進むたびに、ログ全体から結果を計算し直す。
 //! 結果が変わったときだけ、購読している画面（SSE）に新しい [`Snapshot`] を配る。
+//!
+//! 自動の列入れ（[`crate::autoqueue`]）が有効なら、イベントの追記やエントリーリストの書き換えの後に、
+//! 列が足りなければ送り手 [`AUTO_SOURCE`] の `Enqueue` を追記する。
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -10,9 +13,16 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use lapper_core::{Event, MILLISECOND, Micros, PassageId, compute};
 use tokio::sync::watch;
 
+use crate::autoqueue::{self, AutoState};
 use crate::error::{Error, Result};
-use crate::store::Store;
-use crate::types::{AppendEvents, Appended, NewSession, SessionInfo, Snapshot, default_gate_names};
+use crate::store::{Loaded, Store};
+use crate::types::{
+    AppendEvents, Appended, AutoQueue, AutoQueueChange, Entry, NewSession, NumberedEvent,
+    SessionInfo, Snapshot, default_gate_names,
+};
+
+/// 自動の列入れが追記するイベントの送り手。
+pub const AUTO_SOURCE: &str = "auto";
 
 pub struct Hub {
     store: Mutex<Store>,
@@ -30,6 +40,8 @@ struct State {
     log: Vec<Event>,
     /// コースの時計の、最後に分かった時刻。
     clock: Option<Clock>,
+    entries: Vec<Entry>,
+    auto: AutoState,
 }
 
 /// コースの時計のある時刻と、それが分かったときのサーバーの時刻。
@@ -59,8 +71,8 @@ impl Hub {
     /// 保存されているセッションを読み込み、それぞれの結果を計算する。
     pub fn open(store: Store) -> Result<Hub> {
         let mut sessions = BTreeMap::new();
-        for (info, log) in store.load()? {
-            sessions.insert(info.id, Arc::new(Session::new(info, log)));
+        for loaded in store.load()? {
+            sessions.insert(loaded.info.id, Arc::new(Session::new(loaded)));
         }
         Ok(Hub {
             store: Mutex::new(store),
@@ -89,7 +101,12 @@ impl Hub {
             gate_names,
             created_at,
         };
-        let session = Arc::new(Session::new(info.clone(), Vec::new()));
+        let session = Arc::new(Session::new(Loaded {
+            info: info.clone(),
+            log: Vec::new(),
+            entries: Vec::new(),
+            auto: AutoState::default(),
+        }));
         self.sessions.write().unwrap().insert(id, session);
         Ok(info)
     }
@@ -163,6 +180,9 @@ impl Hub {
         )?;
         let count = accepted.len();
         state.log.extend(accepted);
+        if count > 0 {
+            self.fill_queue(&session, &mut state)?;
+        }
         if count > 0 || stamped {
             session.publish(&state);
         }
@@ -170,6 +190,80 @@ impl Hub {
             accepted: count,
             events: state.log.len(),
         })
+    }
+
+    /// エントリーリストを置き換える。自動の列入れの次の車は、書き換えに合わせて動かす。
+    pub fn set_entries(&self, id: i64, entries: Vec<Entry>) -> Result<Vec<Entry>> {
+        let entries = autoqueue::normalize(entries)?;
+        let session = self.get(id)?;
+        let mut state = session.state.lock().unwrap();
+        let mut auto = state.auto.clone();
+        auto.remap(&state.entries, &entries);
+        {
+            let mut store = self.store.lock().unwrap();
+            store.set_entries(id, &entries)?;
+            store.set_auto_queue(id, &auto)?;
+        }
+        state.entries = entries.clone();
+        state.auto = auto;
+        self.fill_queue(&session, &mut state)?;
+        session.publish(&state);
+        Ok(entries)
+    }
+
+    /// 自動の列入れを変える。
+    pub fn change_auto_queue(&self, id: i64, change: AutoQueueChange) -> Result<AutoQueue> {
+        let session = self.get(id)?;
+        let mut state = session.state.lock().unwrap();
+        let mut auto = state.auto.clone();
+        auto.apply(change, &state.entries, state.log.len())?;
+        self.store.lock().unwrap().set_auto_queue(id, &auto)?;
+        state.auto = auto;
+        self.fill_queue(&session, &mut state)?;
+        session.publish(&state);
+        Ok(state.auto.view(&state.entries))
+    }
+
+    /// 自動の列入れが有効で、列が足りなければ、エントリー順に車を列に入れる。
+    fn fill_queue(&self, session: &Session, state: &mut State) -> Result<()> {
+        if !state.auto.enabled {
+            return Ok(());
+        }
+        let now = state.clock.map(|clock| clock.running());
+        let queue = compute(&session.info.config, &state.log, now).queue;
+        let mut auto = state.auto.clone();
+        let cars = auto.pick(&state.entries, &state.log, &queue);
+        if auto == state.auto {
+            return Ok(());
+        }
+        let at = now.max(state.after_passages()).unwrap_or(0);
+        if !cars.is_empty() && state.clock.is_none() {
+            state.clock = Some(Clock::new(at));
+        }
+        // 送り手の中での番号はログでの位置にする（自動の列入れの追記は、どれもログの最後に入る）
+        let first = state.log.len();
+        let events = cars
+            .into_iter()
+            .enumerate()
+            .map(|(i, car)| NumberedEvent {
+                seq: (first + i) as u64,
+                event: Event::Enqueue { car, at },
+                at_now: false,
+                new_id: false,
+                age_ms: 0,
+            })
+            .collect();
+        // 先にイベントを保存する。状態の保存の前に止まっても、この本目で入れた車は次の補充で飛ばすので二重に入らない
+        let accepted = {
+            let mut store = self.store.lock().unwrap();
+            let accepted =
+                store.append(session.info.id, first, AUTO_SOURCE, events, unix_millis())?;
+            store.set_auto_queue(session.info.id, &auto)?;
+            accepted
+        };
+        state.log.extend(accepted);
+        state.auto = auto;
+        Ok(())
     }
 
     /// コースの時計の時刻を知らせる。時刻は戻らない（古い時刻は無視する）。
@@ -207,8 +301,19 @@ impl Hub {
 }
 
 impl Session {
-    fn new(info: SessionInfo, log: Vec<Event>) -> Session {
-        let state = State { log, clock: None };
+    fn new(loaded: Loaded) -> Session {
+        let Loaded {
+            info,
+            log,
+            entries,
+            auto,
+        } = loaded;
+        let state = State {
+            log,
+            clock: None,
+            entries,
+            auto,
+        };
         let snapshot = Arc::new(calculate(&info, &state));
         Session {
             info,
@@ -274,6 +379,8 @@ fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
         session: info.id,
         events: state.log.len(),
         outcome: compute(&info.config, &state.log, state.clock.map(|c| c.time)),
+        entries: state.entries.clone(),
+        auto_queue: state.auto.view(&state.entries),
     }
 }
 

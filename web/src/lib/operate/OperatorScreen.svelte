@@ -12,6 +12,7 @@
   import TimesView from '../TimesView.svelte'
   import BottomBar from './BottomBar.svelte'
   import CoursePanel from './CoursePanel.svelte'
+  import EntriesPanel from './EntriesPanel.svelte'
   import { layout, panels, type PanelId } from './layout.svelte'
   import RecentPanel from './RecentPanel.svelte'
   import SettingsDialog from './SettingsDialog.svelte'
@@ -64,6 +65,8 @@
         <CoursePanel {session} {snapshot} />
       {:else if id === 'queue'}
         <QueueView {session} {snapshot} operating={true} />
+      {:else if id === 'entries'}
+        <EntriesPanel {session} {snapshot} />
       {:else if id === 'recent'}
         <RecentPanel {session} {snapshot} />
       {:else if id === 'times-compact'}

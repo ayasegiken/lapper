@@ -5,6 +5,7 @@
   import type { Snapshot } from '../bindings/Snapshot'
   import { positionName } from '../format'
   import { outbox } from '../outbox.svelte'
+  import EntryName from '../EntryName.svelte'
   import PenaltyEditor from '../PenaltyEditor.svelte'
   import { carName, lastPosition, resultText } from '../run'
 
@@ -39,6 +40,7 @@
     {#each finished as run (run.id)}
       <li>
         <span class="car">{carName(run)}</span>
+        <EntryName {snapshot} car={run.car} />
         <span class="result">{resultText(run)}</span>
         <PenaltyEditor session={session.id} {run} />
       </li>
@@ -52,6 +54,7 @@
     {#each reported as run (run.id)}
       <li>
         <span class="car">{carName(run)}</span>
+        <EntryName {snapshot} car={run.car} />
         <span class="where">{positionName(lastPosition(run), positions)}の後</span>
         <button type="button" onclick={() => cancelReport(run)}>報告を取り消す</button>
       </li>

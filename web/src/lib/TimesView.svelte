@@ -4,6 +4,7 @@
   import type { RunFlag } from './bindings/RunFlag'
   import type { SessionInfo } from './bindings/SessionInfo'
   import type { Snapshot } from './bindings/Snapshot'
+  import { entryOf } from './entries'
   import { formatClock, formatTime, positionName } from './format'
   import { describePenalty } from './penalty.svelte'
   import PenaltyEditor from './PenaltyEditor.svelte'
@@ -123,6 +124,8 @@
         <tr>
           <th>No.</th>
           <th>車番</th>
+          <th>クラス</th>
+          <th>エントリー名</th>
           <th>本目</th>
           <th>スタート</th>
           {#each segments as name, i (i)}
@@ -136,9 +139,12 @@
       </thead>
       <tbody>
         {#each rows as { run, heat } (run.id)}
+          {@const entry = entryOf(snapshot, run.car)}
           <tr class={run.status.type}>
             <td class="num">{run.id}</td>
             <td class="car">{run.car == null ? '—' : `#${run.car}`}</td>
+            <td>{entry?.class ?? ''}</td>
+            <td class="entry">{entry?.name ?? ''}</td>
             <td class="num">{heat ?? '—'}</td>
             <td class="num">{formatClock(run.start_time)}</td>
             {#each segments as _, i (i)}
@@ -197,6 +203,11 @@
   .car {
     font-weight: bold;
     font-variant-numeric: tabular-nums;
+  }
+  .entry {
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .result {
     font-weight: bold;

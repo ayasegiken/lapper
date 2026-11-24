@@ -7,6 +7,8 @@
 //! | GET | `/api/sessions/{id}` | セッションの情報 |
 //! | POST | `/api/sessions/{id}/events` | イベントを追記する（[`AppendEvents`]）。届き済みの番号のイベントは無視する |
 //! | POST | `/api/sessions/{id}/clock` | コースの時計の時刻を知らせる（[`ClockSync`]） |
+//! | PUT | `/api/sessions/{id}/entries` | エントリーリストを置き換える（[`Entry`] の配列） |
+//! | POST | `/api/sessions/{id}/auto-queue` | 自動の列入れを変える（[`AutoQueueChange`]） |
 //! | GET | `/api/sessions/{id}/snapshot` | 最新の計算結果（[`Snapshot`]） |
 //! | GET | `/api/sessions/{id}/stream` | 計算結果の SSE。接続時と、結果が変わるたびに `snapshot` イベントを、[`HEARTBEAT`] ごとに `heartbeat` イベントを送る |
 
@@ -19,7 +21,7 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::{IntervalStream, WatchStream};
@@ -29,7 +31,8 @@ use tower_http::set_header::SetResponseHeader;
 use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::types::{
-    AppendEvents, Appended, ClockSync, Heartbeat, NewSession, SessionInfo, Snapshot,
+    AppendEvents, Appended, AutoQueue, AutoQueueChange, ClockSync, Entry, Heartbeat, NewSession,
+    SessionInfo, Snapshot,
 };
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
@@ -42,6 +45,8 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
         .route("/sessions/{id}", get(get_session))
         .route("/sessions/{id}/events", post(append_events))
         .route("/sessions/{id}/clock", post(set_clock))
+        .route("/sessions/{id}/entries", put(set_entries))
+        .route("/sessions/{id}/auto-queue", post(change_auto_queue))
         .route("/sessions/{id}/snapshot", get(get_snapshot))
         .route("/sessions/{id}/stream", get(stream));
     let app = Router::new().nest("/api", api).with_state(hub);
@@ -93,6 +98,22 @@ async fn set_clock(
 ) -> Result<StatusCode> {
     hub.set_clock(id, body.time)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_entries(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+    Json(entries): Json<Vec<Entry>>,
+) -> Result<Json<Vec<Entry>>> {
+    Ok(Json(hub.set_entries(id, entries)?))
+}
+
+async fn change_auto_queue(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+    Json(change): Json<AutoQueueChange>,
+) -> Result<Json<AutoQueue>> {
+    Ok(Json(hub.change_auto_queue(id, change)?))
 }
 
 async fn get_snapshot(

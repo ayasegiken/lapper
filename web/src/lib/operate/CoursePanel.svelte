@@ -9,6 +9,7 @@
   import { courseClock } from '../clock.svelte'
   import { formatClock, formatTenths, formatTime, positionName } from '../format'
   import { outbox } from '../outbox.svelte'
+  import EntryName from '../EntryName.svelte'
   import PenaltyEditor from '../PenaltyEditor.svelte'
   import { carName, lastPosition } from '../run'
 
@@ -41,7 +42,10 @@
     {#each running as run (run.id)}
       <li>
         <div class="head">
-          <span class="car">{carName(run)}</span>
+          <span class="who">
+            <span class="car">{carName(run)}</span>
+            <EntryName {snapshot} car={run.car} />
+          </span>
           <span class="elapsed" aria-label="走行中のタイム">
             {courseClock.now === null ? '—' : formatTenths(courseClock.now - run.start_time)}
           </span>
@@ -79,6 +83,13 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 1rem;
+  }
+  .who {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.5rem;
+    min-width: 0;
   }
   .car {
     font-size: 1.75rem;

@@ -153,3 +153,72 @@ async fn stream_sends_heartbeats_with_the_course_clock() {
     let clock = heartbeat.clock.unwrap();
     assert!((5_000_000..6_000_000).contains(&clock), "{clock}");
 }
+
+#[tokio::test]
+async fn entries_feed_the_queue_in_entry_order() {
+    let app = app();
+    let (_, body) = send(&app, "POST", "/api/sessions", Some(session_body())).await;
+    let session: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let base = format!("/api/sessions/{}", session.id);
+    async fn snapshot_of(app: &axum::Router, base: &str) -> Snapshot {
+        let (_, body) = send(app, "GET", &format!("{base}/snapshot"), None).await;
+        serde_json::from_slice(&body).unwrap()
+    }
+    let auto_uri = format!("{base}/auto-queue");
+    let auto = |change: Value| send(&app, "POST", &auto_uri, Some(change));
+
+    // 車番が重なるリストは断る
+    let twice =
+        json!([{ "car": 1, "name": "", "class": "" }, { "car": 1, "name": "", "class": "" }]);
+    let (status, _) = send(&app, "PUT", &format!("{base}/entries"), Some(twice)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let entries: Vec<Value> = (1..=4)
+        .map(|car| json!({ "car": car, "name": format!(" 車 {car} "), "class": "N" }))
+        .collect();
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &format!("{base}/entries"),
+        Some(json!(entries)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let saved: Vec<lapper_server::types::Entry> = serde_json::from_slice(&body).unwrap();
+    assert_eq!(saved[0].name, "車 1");
+    // 有効にするまでは列に入れない
+    assert!(snapshot_of(&app, &base).await.outcome.queue.is_empty());
+
+    let (status, _) = auto(json!({ "type": "SetDepth", "depth": 2 })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = auto(json!({ "type": "SetEnabled", "enabled": true })).await;
+    assert_eq!(status, StatusCode::OK);
+    let current = snapshot_of(&app, &base).await;
+    assert_eq!(current.outcome.queue, vec![CarId(1), CarId(2)]);
+    assert_eq!(current.auto_queue.next, Some(CarId(3)));
+
+    // 1 台スタートしたら 1 台足す
+    let start = json!({ "source": "box", "events": [
+        { "seq": 0, "event": { "type": "Passage", "id": 1, "gate": 0, "time": 10_000_000, "source": "Sensor" } },
+    ]});
+    send(&app, "POST", &format!("{base}/events"), Some(start)).await;
+    let current = snapshot_of(&app, &base).await;
+    assert_eq!(current.outcome.runs[0].car, Some(CarId(1)));
+    assert_eq!(current.outcome.queue, vec![CarId(2), CarId(3)]);
+
+    // 最後まで入れたら止まり、次の本目は先頭から
+    let (_, body) = auto(json!({ "type": "SetNext", "car": 4 })).await;
+    let state: lapper_server::types::AutoQueue = serde_json::from_slice(&body).unwrap();
+    assert_eq!(state.next, Some(CarId(4)));
+    let dequeue = json!({ "source": "test", "events": [
+        { "seq": 0, "event": { "type": "Dequeue", "car": 3, "at": 0 }, "at_now": true },
+    ]});
+    send(&app, "POST", &format!("{base}/events"), Some(dequeue)).await;
+    let current = snapshot_of(&app, &base).await;
+    assert_eq!(current.outcome.queue, vec![CarId(2), CarId(4)]);
+    assert_eq!(current.auto_queue.next, None);
+
+    let (_, body) = auto(json!({ "type": "NextHeat", "from": 1 })).await;
+    let state: lapper_server::types::AutoQueue = serde_json::from_slice(&body).unwrap();
+    assert_eq!((state.heat, state.next), (2, Some(CarId(1))));
+}

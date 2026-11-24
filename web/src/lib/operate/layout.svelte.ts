@@ -4,6 +4,7 @@
 export const panels = {
   course: 'コース上の車',
   queue: '出走待ち',
+  entries: 'エントリーリスト',
   recent: '最近ゴールした車',
   'times-compact': 'タイム表（縮小版）',
   times: 'タイム表（全部の列）',
@@ -33,9 +34,9 @@ export const templates: { name: string; layout: Layout }[] = [
     name: '標準',
     layout: {
       columns: [
-        { panels: ['queue'], width: 2 },
-        { panels: ['course', 'recent'], width: 3 },
-        { panels: ['times-compact'], width: 2 },
+        { panels: ['queue', 'entries'], width: 1 },
+        { panels: ['course', 'recent'], width: 1 },
+        { panels: ['times-compact'], width: 1 },
       ],
     },
   },
@@ -53,8 +54,8 @@ export const templates: { name: string; layout: Layout }[] = [
     name: '列の担当',
     layout: {
       columns: [
-        { panels: ['queue'], width: 2 },
-        { panels: ['course'], width: 1 },
+        { panels: ['entries'], width: 3 },
+        { panels: ['queue', 'course'], width: 2 },
       ],
     },
   },

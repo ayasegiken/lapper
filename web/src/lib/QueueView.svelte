@@ -6,6 +6,7 @@
   import type { SessionInfo } from './bindings/SessionInfo'
   import type { Snapshot } from './bindings/Snapshot'
   import { parseCar } from './car'
+  import EntryName from './EntryName.svelte'
   import { outbox } from './outbox.svelte'
   import { moveEvent } from './queue'
 
@@ -151,7 +152,10 @@
             onlostpointercapture={cancel}>⠿</button
           >
           <span class="order">{i === 0 ? '次' : i + 1}</span>
-          <span class="car">{car}</span>
+          <span class="who">
+            <span class="car">{car}</span>
+            <EntryName {snapshot} {car} />
+          </span>
           <span class="actions">
             <button
               type="button"
@@ -180,11 +184,15 @@
   <section class="next" aria-label="次の車">
     <span class="label">次</span>
     <span class="car">{queue[0]}</span>
+    <EntryName {snapshot} car={queue[0]} large />
   </section>
   {#if queue.length > 1}
     <ol class="chips" start="2">
       {#each queue.slice(1) as car, i (i)}
-        <li>{car}</li>
+        <li>
+          <span>{car}</span>
+          <EntryName {snapshot} {car} />
+        </li>
       {/each}
     </ol>
   {/if}
@@ -208,6 +216,7 @@
   /* 見る人向け */
   .next {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: 1rem;
     padding: 1rem 1.5rem;
@@ -232,6 +241,10 @@
     list-style: none;
   }
   .chips li {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    max-width: 12rem;
     min-width: 3.5rem;
     padding: 0.5rem 0.75rem;
     border: 1px solid var(--line);
@@ -250,10 +263,12 @@
     padding: 0;
     list-style: none;
   }
+  /* 取っ手、順番、車番、操作を 1 行目に、エントリー名を車番の下に置く */
   .rows li {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto auto 1fr auto;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0 0.5rem;
     padding: 0.25rem 0.375rem;
     border: 1px solid var(--line);
     border-radius: 0.5rem;
@@ -294,9 +309,18 @@
     color: var(--muted);
     text-align: right;
   }
+  .who {
+    display: contents;
+  }
+  .who > :global(.entry) {
+    grid-column: 3 / 5;
+    grid-row: 2;
+  }
+  .handle,
+  .order {
+    grid-row: 1 / 3;
+  }
   .rows .car {
-    flex: 1;
-    min-width: 0;
     font-size: 1.75rem;
     font-weight: bold;
   }

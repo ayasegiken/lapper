@@ -1,5 +1,8 @@
 // lapper-server の API とのやり取り。
 
+import type { AutoQueue } from './bindings/AutoQueue'
+import type { AutoQueueChange } from './bindings/AutoQueueChange'
+import type { Entry } from './bindings/Entry'
 import type { Heartbeat } from './bindings/Heartbeat'
 import type { SessionInfo } from './bindings/SessionInfo'
 import type { Snapshot } from './bindings/Snapshot'
@@ -8,6 +11,33 @@ export async function fetchSessions(): Promise<SessionInfo[]> {
   const response = await fetch('/api/sessions')
   if (!response.ok) {
     throw new Error(`GET /api/sessions: ${response.status}`)
+  }
+  return response.json()
+}
+
+export async function fetchSnapshot(session: number): Promise<Snapshot> {
+  return request('GET', `/api/sessions/${session}/snapshot`)
+}
+
+/** エントリーリストを置き換える。サーバーが整えた（前後の空白を除いた）リストが返る。 */
+export async function putEntries(session: number, entries: Entry[]): Promise<Entry[]> {
+  return request('PUT', `/api/sessions/${session}/entries`, entries)
+}
+
+export async function changeAutoQueue(session: number, change: AutoQueueChange): Promise<AutoQueue> {
+  return request('POST', `/api/sessions/${session}/auto-queue`, change)
+}
+
+/** JSON の要求を送る。うまくいかなければ、サーバーが返した理由を付けて投げる。 */
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    throw new Error(text || `${method} ${path}: ${response.status}`)
   }
   return response.json()
 }

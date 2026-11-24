@@ -1,18 +1,31 @@
-//! SQLite への保存。セッションと、セッションごとの追記だけのイベントのログを持つ。
+//! SQLite への保存。セッションと、セッションごとの追記だけのイベントのログ、エントリーリスト、自動の列入れの状態を持つ。
 //!
 //! イベントは書き換えも削除もしない。訂正も新しいイベントとして追記する（[`lapper_core::Event`]）。
+//! エントリーリストと自動の列入れの状態は、書き換えるたびに置き換える。
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use lapper_core::{Config, Event, GateId};
-use rusqlite::{Connection, params};
+use lapper_core::{CarId, Config, Event, GateId};
+use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::autoqueue::AutoState;
 use crate::error::{Error, Result};
-use crate::types::{NumberedEvent, SessionInfo};
+use crate::types::{Entry, NumberedEvent, SessionInfo};
+
+/// 読み込んだセッション。
+pub struct Loaded {
+    pub info: SessionInfo,
+    pub log: Vec<Event>,
+    pub entries: Vec<Entry>,
+    pub auto: AutoState,
+}
 
 /// データベースの形式の版（`PRAGMA user_version`）。形式を変えたら上げる。
-pub const VERSION: i64 = 1;
+///
+/// - 1: セッションとイベント
+/// - 2: エントリーリストと自動の列入れを足した（1 からは表を足すだけで移れる）
+pub const VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -31,6 +44,23 @@ CREATE TABLE IF NOT EXISTS events (
     event       TEXT    NOT NULL, -- lapper_core::Event の JSON
     PRIMARY KEY (session_id, seq),
     UNIQUE (session_id, source, source_seq)
+);
+CREATE TABLE IF NOT EXISTS entries (
+    session_id INTEGER NOT NULL REFERENCES sessions (id),
+    position   INTEGER NOT NULL, -- エントリー順（0 から）
+    car        INTEGER NOT NULL,
+    name       TEXT    NOT NULL,
+    class      TEXT    NOT NULL,
+    PRIMARY KEY (session_id, position),
+    UNIQUE (session_id, car)
+);
+CREATE TABLE IF NOT EXISTS auto_queue (
+    session_id INTEGER PRIMARY KEY REFERENCES sessions (id),
+    enabled    INTEGER NOT NULL,
+    depth      INTEGER NOT NULL,
+    heat       INTEGER NOT NULL,
+    next_index INTEGER NOT NULL,
+    heat_start INTEGER NOT NULL
 );
 ";
 
@@ -61,6 +91,10 @@ impl Store {
             if tables > 0 {
                 return Err(Error::DbVersion(0));
             }
+            conn.execute_batch(SCHEMA)?;
+            conn.pragma_update(None, "user_version", VERSION)?;
+        } else if version == 1 {
+            // 1 から 2 へは、新しい表を足すだけ
             conn.execute_batch(SCHEMA)?;
             conn.pragma_update(None, "user_version", VERSION)?;
         } else if version != VERSION {
@@ -131,8 +165,8 @@ impl Store {
         Ok(accepted)
     }
 
-    /// すべてのセッションを、イベントのログと一緒に読み込む。作った順。
-    pub fn load(&self) -> Result<Vec<(SessionInfo, Vec<Event>)>> {
+    /// すべてのセッションを、イベントのログ、エントリーリスト、自動の列入れの状態と一緒に読み込む。作った順。
+    pub fn load(&self) -> Result<Vec<Loaded>> {
         let mut sessions = Vec::new();
         let mut select = self
             .conn
@@ -155,10 +189,90 @@ impl Store {
                 gate_names: serde_json::from_str(&gate_names)?,
                 created_at,
             };
-            let events = self.events(id)?;
-            sessions.push((info, events));
+            sessions.push(Loaded {
+                info,
+                log: self.events(id)?,
+                entries: self.entries(id)?,
+                auto: self.auto_queue(id)?,
+            });
         }
         Ok(sessions)
+    }
+
+    /// エントリーリストを置き換える。
+    pub fn set_entries(&mut self, session: i64, entries: &[Entry]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM entries WHERE session_id = ?1", [session])?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO entries (session_id, position, car, name, class) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (position, entry) in entries.iter().enumerate() {
+                insert.execute(params![
+                    session,
+                    position as i64,
+                    entry.car.0,
+                    entry.name,
+                    entry.class
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// 自動の列入れの状態を保存する。
+    pub fn set_auto_queue(&self, session: i64, auto: &AutoState) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO auto_queue (session_id, enabled, depth, heat, next_index, heat_start)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (session_id) DO UPDATE SET
+                 enabled = excluded.enabled, depth = excluded.depth, heat = excluded.heat,
+                 next_index = excluded.next_index, heat_start = excluded.heat_start",
+            params![
+                session,
+                auto.enabled,
+                auto.depth,
+                auto.heat,
+                auto.next_index as i64,
+                auto.heat_start as i64
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn entries(&self, session: i64) -> Result<Vec<Entry>> {
+        let mut select = self.conn.prepare(
+            "SELECT car, name, class FROM entries WHERE session_id = ?1 ORDER BY position",
+        )?;
+        let rows = select.query_map([session], |row| {
+            Ok(Entry {
+                car: CarId(row.get(0)?),
+                name: row.get(1)?,
+                class: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn auto_queue(&self, session: i64) -> Result<AutoState> {
+        let state = self
+            .conn
+            .query_row(
+                "SELECT enabled, depth, heat, next_index, heat_start FROM auto_queue WHERE session_id = ?1",
+                [session],
+                |row| {
+                    Ok(AutoState {
+                        enabled: row.get(0)?,
+                        depth: row.get(1)?,
+                        heat: row.get(2)?,
+                        next_index: row.get::<_, i64>(3)? as usize,
+                        heat_start: row.get::<_, i64>(4)? as usize,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(state.unwrap_or_default())
     }
 
     fn events(&self, session: i64) -> Result<Vec<Event>> {
@@ -191,6 +305,40 @@ mod tests {
         conn.pragma_update(None, "user_version", VERSION + 1)
             .unwrap();
         assert!(matches!(Store::init(conn), Err(Error::DbVersion(v)) if v == VERSION + 1));
+    }
+
+    #[test]
+    fn version_1_databases_are_upgraded() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (id INTEGER PRIMARY KEY, name TEXT NOT NULL, config TEXT NOT NULL,
+                 gate_names TEXT NOT NULL, created_at INTEGER NOT NULL);
+             CREATE TABLE events (session_id INTEGER NOT NULL, seq INTEGER NOT NULL, source TEXT NOT NULL,
+                 source_seq INTEGER NOT NULL, received_at INTEGER NOT NULL, event TEXT NOT NULL,
+                 PRIMARY KEY (session_id, seq), UNIQUE (session_id, source, source_seq));
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        let mut store = Store::init(conn).unwrap();
+        let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
+        let id = store
+            .create_session("test", &config, &BTreeMap::new(), 0)
+            .unwrap();
+        let entries = vec![Entry {
+            car: CarId(7),
+            name: "シビック".into(),
+            class: "N".into(),
+        }];
+        store.set_entries(id, &entries).unwrap();
+        let auto = AutoState {
+            enabled: true,
+            next_index: 1,
+            ..AutoState::default()
+        };
+        store.set_auto_queue(id, &auto).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded[0].entries, entries);
+        assert_eq!(loaded[0].auto, auto);
     }
 
     #[test]
