@@ -210,8 +210,6 @@
         <span>{undone}</span>
       {:else if noPass}
         <span class="hint">{noPass}ので手動の通過を記録できません</span>
-      {:else}
-        <span class="hint">ゲートのボタンを押した瞬間を、その通過として記録します</span>
       {/if}
     </div>
   </div>

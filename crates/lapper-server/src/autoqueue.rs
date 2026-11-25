@@ -139,6 +139,8 @@ impl AutoState {
             if this_heat.contains(&entry.car) {
                 if queue.contains(&entry.car) {
                     picked.skipped_in_queue.push(entry.car);
+                } else {
+                    picked.skipped_gone.push(entry.car);
                 }
                 self.next_index += 1;
                 continue;
@@ -162,6 +164,8 @@ pub struct Picked {
     pub cars: Vec<CarId>,
     /// 飛ばした車のうち、いま出走待ちの列にいるもの（「ここから」をその車より上に置いていた。運営の操作の誤りかもしれない）。
     pub skipped_in_queue: Vec<CarId>,
+    /// 飛ばした車のうち、いまは列にいないもの（この本目でもう走った、または列から外した）。
+    pub skipped_gone: Vec<CarId>,
 }
 
 /// エントリーリストを確かめて整える（名前とクラスの前後の空白を除く）。
@@ -259,12 +263,13 @@ mod tests {
         let list = entries(&[1, 2, 3, 4, 5]);
         let mut state = enabled();
         let log = vec![enqueue(3), enqueue(2)];
-        // 2 は列にいるので、飛ばしたことを知らせる（3 はもう走ったので知らせない）
+        // 飛ばした 2 は列にいる、3 はもう走った
         assert_eq!(
             state.pick(&list, &log, &cars(&[2])),
             Picked {
                 cars: cars(&[1, 4]),
                 skipped_in_queue: cars(&[2]),
+                skipped_gone: cars(&[3]),
             }
         );
         assert_eq!(state.view(&list, &[]).next, Some(CarId(5)));

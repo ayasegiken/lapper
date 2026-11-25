@@ -374,15 +374,17 @@ impl Hub {
         let Picked {
             cars,
             skipped_in_queue,
+            skipped_gone,
         } = auto.pick(&state.entries, &state.log, &queue);
         if auto == state.auto {
             return Ok(());
         }
-        if !skipped_in_queue.is_empty() {
+        if !skipped_in_queue.is_empty() || !skipped_gone.is_empty() {
             let serial = state.auto_skipped.as_ref().map_or(1, |s| s.serial + 1);
             state.auto_skipped = Some(AutoSkipped {
                 serial,
-                cars: skipped_in_queue,
+                in_queue: skipped_in_queue,
+                gone: skipped_gone,
                 enqueued: cars.clone(),
             });
         }
@@ -1063,7 +1065,7 @@ mod tests {
         );
         assert_eq!(hub.snapshot(id).unwrap().auto_skipped, None);
 
-        // 「ここから」を 1 の上に戻してから、1 を外す。2 は列にいるのに飛ばすので知らせる（1 は列にいないので知らせない）
+        // 「ここから」を 1 の上に戻してから、1 を外す。列から外した 1 と、列にいる 2 を飛ばしたことを知らせる
         hub.change_auto_queue(
             id,
             AutoQueueChange::SetNext {
@@ -1086,7 +1088,8 @@ mod tests {
             snapshot.auto_skipped,
             Some(AutoSkipped {
                 serial: 1,
-                cars: vec![CarId(2)],
+                in_queue: vec![CarId(2)],
+                gone: vec![CarId(1)],
                 enqueued: vec![CarId(3)],
             })
         );

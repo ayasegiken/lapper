@@ -18,7 +18,7 @@ events: number, outcome: Outcome,
  */
 entries: Array<Entry>, auto_queue: AutoQueue, 
 /**
- * 自動の列入れが、出走待ちの列にいる車を最後に飛ばしたこと（サーバーを起動してから。なければ `null`）。
+ * 自動の列入れが、この本目ですでに並んだ車を最後に飛ばしたこと（サーバーを起動してから。なければ `null`）。
  */
 auto_skipped: AutoSkipped | null, 
 /**

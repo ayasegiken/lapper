@@ -1,5 +1,7 @@
 <!--
-  自動の列入れが、出走待ちの列にいる車を飛ばしたときの警告（「ここから」の棒をその車より上に置いていた。操作の誤りかもしれない）。
+  自動の列入れが、この本目ですでに並んだ車を飛ばしたときの知らせ（「ここから」の棒をその車より上に置いていた）。
+  - 出走待ちの列にいる車を飛ばしたら、操作の誤りかもしれないので警告の色で出す。
+  - もう列にいない車（走った、外した）だけなら、色を付けずに出す（先に「列へ」で入れた車に来たときなど、ふつうにも起きる）。
   しばらく出して消える。「閉じる」でも消せる。画面を開いたときにすでにあった分（前に起きたこと）は出さない。
 -->
 <script lang="ts">
@@ -9,8 +11,9 @@
 
   let { snapshot }: { snapshot: Snapshot } = $props()
 
-  /** 警告を出しておく時間（ミリ秒）。 */
-  const SHOW_MS = 30_000
+  /** 出しておく時間（ミリ秒）。警告と、色を付けない知らせ。 */
+  const WARNING_MS = 30_000
+  const INFO_MS = 15_000
 
   /** 最後に見た、飛ばしたことの番号（セッションごと。$state にしない）。 */
   let seen: { session: number; serial: number | null } | null = null
@@ -29,24 +32,34 @@
     if (skipped) shown = skipped
   })
 
+  let warning = $derived(shown !== null && shown.in_queue.length > 0)
+
   $effect(() => {
     if (!shown) return
-    const timer = setTimeout(() => (shown = null), SHOW_MS)
+    const timer = setTimeout(() => (shown = null), warning ? WARNING_MS : INFO_MS)
     return () => clearTimeout(timer)
   })
 
   function cars(list: number[]): string {
     return list.map(carLabel).join('、')
   }
+
+  function message({ in_queue, gone, enqueued }: AutoSkipped): string {
+    const then = enqueued.length > 0 ? `飛ばして ${cars(enqueued)} を入れました` : '飛ばしました'
+    if (in_queue.length === 0) {
+      return `「ここから」の棒の下の ${cars(gone)} は、この本目でもう並んだので、自動の列入れは${then}。`
+    }
+    const also = gone.length > 0 ? `この本目でもう並んだ ${cars(gone)} も飛ばしました。` : ''
+    return (
+      `「ここから」の棒の下に、出走待ちの列にいる ${cars(in_queue)} があったので、自動の列入れは${then}` +
+      `（飛ばした車は列に残っています）。${also}棒の位置を確かめてください。`
+    )
+  }
 </script>
 
 {#if shown}
-  <p class="notice" role="alert">
-    <span>
-      「ここから」の棒の下に、出走待ちの列にいる {cars(shown.cars)} があったので、自動の列入れは飛ばして{shown.enqueued.length > 0
-        ? ` ${cars(shown.enqueued)} を入れました`
-        : 'ました'}（飛ばした車は列に残っています）。棒の位置を確かめてください。
-    </span>
+  <p class="notice" class:warning role={warning ? 'alert' : 'status'}>
+    <span>{message(shown)}</span>
     <button type="button" onclick={() => (shown = null)}>閉じる</button>
   </p>
 {/if}
@@ -65,13 +78,19 @@
     width: min(48rem, calc(100% - 1.5rem));
     margin: 0;
     padding: 0.75rem 1rem;
-    border: 2px solid var(--warn);
+    border: 2px solid var(--line);
     border-radius: 0.5rem;
+    color: var(--text);
+    background: var(--surface);
+    box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 0.4);
+    transform: translateX(-50%);
+  }
+  /* 列にいる車を飛ばした（操作の誤りかもしれない） */
+  .notice.warning {
+    border-color: var(--warn);
     font-weight: bold;
     color: var(--warn);
     background: var(--warn-surface);
-    box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 0.4);
-    transform: translateX(-50%);
   }
   span {
     flex: 1;
