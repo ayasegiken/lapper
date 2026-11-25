@@ -65,17 +65,13 @@
 {/if}
 
 <style>
-  /* 下の帯のすぐ上に重ねる（親が position: relative） */
+  /* 下の帯の上に重ねて出す（置き場所は BottomBar） */
   .notice {
-    position: absolute;
-    bottom: calc(100% + 0.5rem);
-    left: 50%;
-    z-index: 2;
     display: flex;
     align-items: center;
     gap: 1rem;
     box-sizing: border-box;
-    width: min(48rem, calc(100% - 1.5rem));
+    width: min(48rem, 100%);
     margin: 0;
     padding: 0.75rem 1rem;
     border: 2px solid var(--line);
@@ -83,7 +79,6 @@
     color: var(--text);
     background: var(--surface);
     box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 0.4);
-    transform: translateX(-50%);
   }
   /* 列にいる車を飛ばした（操作の誤りかもしれない） */
   .notice.warning {

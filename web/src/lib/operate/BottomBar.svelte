@@ -1,9 +1,12 @@
 <!--
-  運営の画面の下の帯。中央に手動の通過のボタン（押した瞬間をそのゲートの通過として記録する）と直前の通過の取り消し、
+  運営の画面の下の帯。中央に手動の通過のボタン（押した瞬間をそのゲートの通過として記録する）、
   左に設定を開くボタンとモード・接続の状態、右に中断の切り替え。
   タブレットを持ったときに親指が来る左右の角を避けて、通過のボタンは中央に寄せる。
+  直前の通過の取り消し、キーボードの操作の結果、`notice`（自動の列入れの知らせ）は、あるときだけ帯の上に重ねて出す
+  （帯を低く保ち、出たり消えたりしても帯の中のボタンがずれないように）。
 -->
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import type { ConnectionState } from '../api'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
@@ -20,6 +23,7 @@
     connection,
     timing,
     onSettings,
+    notice,
   }: {
     session: SessionInfo
     snapshot: Snapshot | null
@@ -27,6 +31,8 @@
     /** このセッションで計測している。計測していなければ、手動の通過を記録しない。 */
     timing: boolean
     onSettings: () => void
+    /** 帯の上に重ねて出す知らせ。 */
+    notice?: Snippet
   } = $props()
 
   /** 直前の通過を取り消せる時間（ミリ秒）。 */
@@ -148,6 +154,24 @@
 </script>
 
 <footer>
+  <div class="float">
+    {@render notice?.()}
+    {#if (keyboard.message && !last) || last || undone}
+      <div class="last" role="status">
+        {#if keyboard.message && !last}
+          <span>{keyboard.message}</span>
+        {:else if last}
+          <span>{gateName(last.gate)} の通過を記録（{last.at.toLocaleTimeString()}）</span>
+          <button type="button" class="undo" disabled={!target} onclick={undo}>
+            {target ? '直前の通過を取り消す' : '送信中…'}
+          </button>
+        {:else if undone}
+          <span>{undone}</span>
+        {/if}
+      </div>
+    {/if}
+  </div>
+
   <div class="side">
     <button type="button" class="settings" onclick={onSettings}>設定</button>
     <div class="status">
@@ -198,20 +222,6 @@
         </button>
       {/each}
     </div>
-    <div class="last" role="status">
-      {#if keyboard.message && !last}
-        <span>{keyboard.message}</span>
-      {:else if last}
-        <span>{gateName(last.gate)} の通過を記録（{last.at.toLocaleTimeString()}）</span>
-        <button type="button" class="undo" disabled={!target} onclick={undo}>
-          {target ? '直前の通過を取り消す' : '送信中…'}
-        </button>
-      {:else if undone}
-        <span>{undone}</span>
-      {:else if noPass}
-        <span class="hint">{noPass}ので手動の通過を記録できません</span>
-      {/if}
-    </div>
   </div>
 
   <!-- 左の列と同じ幅を取って、通過のボタンを中央に置く -->
@@ -228,6 +238,7 @@
 
 <style>
   footer {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -245,6 +256,7 @@
   }
   .settings {
     min-height: 2.75rem;
+    white-space: nowrap;
   }
   .end {
     justify-content: flex-end;
@@ -344,19 +356,39 @@
     color: var(--muted);
     white-space: nowrap;
   }
+  /* 帯のすぐ上に重ねる。知らせのない所は、下のものを押せるように素通しにする */
+  .float {
+    position: absolute;
+    bottom: calc(100% + 0.5rem);
+    left: 0.75rem;
+    right: 0.75rem;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    pointer-events: none;
+  }
+  .float > :global(*) {
+    pointer-events: auto;
+  }
   .last {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    min-height: 2.75rem;
+    gap: 0.75rem;
+    padding: 0.25rem 0.375rem 0.25rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
     font-size: 0.875rem;
     font-variant-numeric: tabular-nums;
+    background: var(--surface);
+    box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 0.4);
+  }
+  .last:not(:has(.undo)) {
+    padding-block: 0.625rem;
   }
   .undo {
     min-height: 2.75rem;
-  }
-  .hint {
-    color: var(--muted);
   }
   @media (max-width: 900px) {
     /* 狭い画面では、通過のボタンを先頭の行に、設定と状態を次の行に置く */

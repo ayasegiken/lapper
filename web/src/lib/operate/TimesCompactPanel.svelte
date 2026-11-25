@@ -66,7 +66,7 @@
         <th class="num">タイム</th>
         <th>ペナルティ</th>
         <th class="num">結果</th>
-        <th><span class="visually-hidden">操作</span></th>
+        <th class="more"><span class="visually-hidden">操作</span></th>
       </tr>
     </thead>
     <tbody>
@@ -138,6 +138,8 @@
     color: var(--muted);
   }
   .more {
+    /* 見出しの隠した文字の位置の基準（ページの端を広げないように） */
+    position: relative;
     width: 1%;
     padding: 0;
     text-align: right;

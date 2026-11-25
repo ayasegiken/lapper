@@ -87,7 +87,8 @@
   })
   let template = $derived(
     fits
-      ? columns.map((c) => `${c.width}fr`).join(' ')
+      ? // 中身が広くても列を広げない（広い表は欄の中で横にスクロールする）
+        columns.map((c) => `minmax(0, ${c.width}fr)`).join(' ')
       : `repeat(${Math.max(1, Math.min(columns.length, Math.floor(width / STACKED_COLUMN)))}, minmax(0, 1fr))`,
   )
 </script>
@@ -164,13 +165,14 @@
   </main>
 
   {#if session}
-    <!-- 自動の列入れの警告は、帯のすぐ上に重ねて出す（画面を押し下げると、押そうとしたものがずれるため） -->
-    <div class="bottom">
-      {#if snapshot}
-        <AutoSkipNotice {snapshot} />
-      {/if}
-      <BottomBar {session} {snapshot} {connection} {timing} onSettings={() => (settingsOpen = true)} />
-    </div>
+    <!-- 自動の列入れの知らせは、帯のすぐ上に重ねて出す（画面を押し下げると、押そうとしたものがずれるため） -->
+    <BottomBar {session} {snapshot} {connection} {timing} onSettings={() => (settingsOpen = true)}>
+      {#snippet notice()}
+        {#if snapshot}
+          <AutoSkipNotice {snapshot} />
+        {/if}
+      {/snippet}
+    </BottomBar>
   {:else}
     <footer class="bare">
       <button type="button" onclick={() => (settingsOpen = true)}>設定</button>
@@ -209,9 +211,6 @@
     margin: 0;
     padding: 0.5rem 1rem;
     background: var(--warn-surface);
-  }
-  .bottom {
-    position: relative;
   }
   .alert.lost {
     font-weight: bold;
@@ -278,6 +277,8 @@
   }
   .body {
     padding: 0.5rem 0.75rem;
+    /* 縦に並べたときも、広い表は欄の中で横にスクロールする（画面ごと横にずれないように） */
+    overflow-x: auto;
   }
   main.fits .body {
     flex: 1;
