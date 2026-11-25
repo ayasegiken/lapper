@@ -93,38 +93,42 @@
       {#each layout.current.columns as column, c (c)}
         <fieldset>
           <legend>{c + 1} 列目</legend>
-          <label>
-            行の数
-            <select value={column.panels.length} onchange={(e) => layout.setRowCount(c, Number(e.currentTarget.value))}>
-              {#each Array.from({ length: MAX_PANELS }, (_, i) => i + 1) as n (n)}
-                <option value={n}>{n} 行</option>
-              {/each}
-            </select>
-          </label>
-          {#each column.panels as panel, slot (slot)}
+          <div class="meta">
             <label>
-              {column.panels.length === 1 ? '出すもの' : slot === 0 ? '上' : '下'}
-              <select value={panel} onchange={(e) => setPanel(c, slot, e.currentTarget.value)}>
-                {#each panelIds as id (id)}
-                  <option value={id}>{panels[id]}</option>
+              行の数
+              <select value={column.panels.length} onchange={(e) => layout.setRowCount(c, Number(e.currentTarget.value))}>
+                {#each Array.from({ length: MAX_PANELS }, (_, i) => i + 1) as n (n)}
+                  <option value={n}>{n} 行</option>
                 {/each}
               </select>
             </label>
-          {/each}
-          <label>
-            幅
-            <select
-              value={column.width}
-              onchange={(e) => {
-                column.width = Number(e.currentTarget.value)
-                layout.save()
-              }}
-            >
-              {#each Array.from({ length: MAX_WIDTH }, (_, i) => i + 1) as w (w)}
-                <option value={w}>{w}</option>
-              {/each}
-            </select>
-          </label>
+            <label>
+              幅
+              <select
+                value={column.width}
+                onchange={(e) => {
+                  column.width = Number(e.currentTarget.value)
+                  layout.save()
+                }}
+              >
+                {#each Array.from({ length: MAX_WIDTH }, (_, i) => i + 1) as w (w)}
+                  <option value={w}>{w}</option>
+                {/each}
+              </select>
+            </label>
+          </div>
+          <div class="slots">
+            {#each column.panels as panel, slot (slot)}
+              <label>
+                {column.panels.length === 1 ? '出すもの' : slot === 0 ? '上' : '下'}
+                <select value={panel} onchange={(e) => setPanel(c, slot, e.currentTarget.value)}>
+                  {#each panelIds as id (id)}
+                    <option value={id}>{panels[id]}</option>
+                  {/each}
+                </select>
+              </label>
+            {/each}
+          </div>
         </fieldset>
       {/each}
     </div>
@@ -158,9 +162,20 @@
     margin: 0;
     font-size: 1.25rem;
   }
+  /* 項目ごとに囲む */
+  section {
+    margin-top: 0.75rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    background: var(--surface);
+  }
   h3 {
-    margin: 1.25rem 0 0.5rem;
+    margin: 0 0 0.5rem;
     font-size: 1rem;
+  }
+  section > p:last-child {
+    margin-bottom: 0;
   }
   button,
   select {
@@ -194,18 +209,37 @@
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
+    min-width: 0;
     margin: 0;
     border: 1px solid var(--line);
     border-radius: 0.5rem;
+    background: var(--background);
+  }
+  legend {
+    font-weight: bold;
   }
   fieldset label {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     font-size: 0.875rem;
     color: var(--muted);
   }
   fieldset select {
     color: var(--text);
+  }
+  /* 列の形（行の数と幅）を 1 行に並べ、出すものとは線で分ける */
+  .meta {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .slots {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
   }
   a {
     color: inherit;
