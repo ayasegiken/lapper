@@ -125,18 +125,21 @@ impl AutoState {
     /// `queue` は今の出走待ちの列。列が `depth` 台になるまで、エントリー順に選ぶ。
     /// この本目ですでに列に入れた車は飛ばす。
     /// 前の本目の走行でまだ列にいる車に来たら、そこで止まる（その車がスタートしてから、この本目の分を入れる）。
-    pub fn pick(&mut self, entries: &[Entry], log: &[Event], queue: &[CarId]) -> Vec<CarId> {
+    pub fn pick(&mut self, entries: &[Entry], log: &[Event], queue: &[CarId]) -> Picked {
+        let mut picked = Picked::default();
         if !self.enabled {
-            return Vec::new();
+            return picked;
         }
         let mut this_heat = self.this_heat(log);
-        let mut picked = Vec::new();
         let mut count = queue.len();
         while count < self.depth as usize {
             let Some(entry) = entries.get(self.next_index) else {
                 break;
             };
             if this_heat.contains(&entry.car) {
+                if queue.contains(&entry.car) {
+                    picked.skipped_in_queue.push(entry.car);
+                }
                 self.next_index += 1;
                 continue;
             }
@@ -145,11 +148,20 @@ impl AutoState {
             }
             self.next_index += 1;
             this_heat.insert(entry.car);
-            picked.push(entry.car);
+            picked.cars.push(entry.car);
             count += 1;
         }
         picked
     }
+}
+
+/// [`AutoState::pick`] の結果。
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Picked {
+    /// 列に入れる車。
+    pub cars: Vec<CarId>,
+    /// 飛ばした車のうち、いま出走待ちの列にいるもの（「ここから」をその車より上に置いていた。運営の操作の誤りかもしれない）。
+    pub skipped_in_queue: Vec<CarId>,
 }
 
 /// エントリーリストを確かめて整える（名前とクラスの前後の空白を除く）。
@@ -225,19 +237,19 @@ mod tests {
     fn fills_the_queue_up_to_the_depth_in_entry_order() {
         let list = entries(&[1, 2, 3, 4, 5]);
         let mut state = enabled();
-        assert_eq!(state.pick(&list, &[], &[]), cars(&[1, 2, 3]));
+        assert_eq!(state.pick(&list, &[], &[]).cars, cars(&[1, 2, 3]));
         assert_eq!(state.view(&list, &[]).next, Some(CarId(4)));
         // 1 台スタートしたら 1 台足す
         let log = vec![enqueue(1), enqueue(2), enqueue(3)];
-        assert_eq!(state.pick(&list, &log, &cars(&[2, 3])), cars(&[4]));
+        assert_eq!(state.pick(&list, &log, &cars(&[2, 3])).cars, cars(&[4]));
         // 列が足りていれば足さない
-        assert!(state.pick(&list, &log, &cars(&[2, 3, 4])).is_empty());
+        assert!(state.pick(&list, &log, &cars(&[2, 3, 4])).cars.is_empty());
     }
 
     #[test]
     fn does_nothing_while_disabled() {
         let mut state = AutoState::default();
-        assert!(state.pick(&entries(&[1, 2]), &[], &[]).is_empty());
+        assert!(state.pick(&entries(&[1, 2]), &[], &[]).cars.is_empty());
         assert_eq!(state.next_index, 0);
     }
 
@@ -247,7 +259,14 @@ mod tests {
         let list = entries(&[1, 2, 3, 4, 5]);
         let mut state = enabled();
         let log = vec![enqueue(3), enqueue(2)];
-        assert_eq!(state.pick(&list, &log, &cars(&[2])), cars(&[1, 4]));
+        // 2 は列にいるので、飛ばしたことを知らせる（3 はもう走ったので知らせない）
+        assert_eq!(
+            state.pick(&list, &log, &cars(&[2])),
+            Picked {
+                cars: cars(&[1, 4]),
+                skipped_in_queue: cars(&[2]),
+            }
+        );
         assert_eq!(state.view(&list, &[]).next, Some(CarId(5)));
     }
 
@@ -255,10 +274,10 @@ mod tests {
     fn stops_at_the_end_of_the_list_until_the_next_heat() {
         let list = entries(&[1, 2]);
         let mut state = enabled();
-        assert_eq!(state.pick(&list, &[], &[]), cars(&[1, 2]));
+        assert_eq!(state.pick(&list, &[], &[]).cars, cars(&[1, 2]));
         assert_eq!(state.view(&list, &[]).next, None);
         let mut log = vec![enqueue(1), enqueue(2)];
-        assert!(state.pick(&list, &log, &[]).is_empty());
+        assert!(state.pick(&list, &log, &[]).cars.is_empty());
 
         // 二重に押しても 1 本しか進まない
         state
@@ -268,9 +287,9 @@ mod tests {
             .apply(AutoQueueChange::NextHeat { from: 1 }, &list, log.len())
             .unwrap();
         assert_eq!(state.heat, 2);
-        assert_eq!(state.pick(&list, &log, &[]), cars(&[1, 2]));
+        assert_eq!(state.pick(&list, &log, &[]).cars, cars(&[1, 2]));
         log.extend([enqueue(1), enqueue(2)]);
-        assert!(state.pick(&list, &log, &[]).is_empty());
+        assert!(state.pick(&list, &log, &[]).cars.is_empty());
     }
 
     #[test]
@@ -279,18 +298,18 @@ mod tests {
         let list = entries(&[1, 2, 3]);
         let mut state = enabled();
         state.depth = 5;
-        assert_eq!(state.pick(&list, &[], &[]), cars(&[1, 2, 3]));
+        assert_eq!(state.pick(&list, &[], &[]).cars, cars(&[1, 2, 3]));
         let mut log = vec![enqueue(1), enqueue(2), enqueue(3)];
         state
             .apply(AutoQueueChange::NextHeat { from: 1 }, &list, log.len())
             .unwrap();
-        assert!(state.pick(&list, &log, &cars(&[1, 2, 3])).is_empty());
+        assert!(state.pick(&list, &log, &cars(&[1, 2, 3])).cars.is_empty());
         assert_eq!(state.view(&list, &[]).next, Some(CarId(1)));
         // 1 の 1 本目がスタートしたら、1 の 2 本目を入れる（2 はまだ列にいるので待つ）
-        assert_eq!(state.pick(&list, &log, &cars(&[2, 3])), cars(&[1]));
+        assert_eq!(state.pick(&list, &log, &cars(&[2, 3])).cars, cars(&[1]));
         log.push(enqueue(1));
         assert_eq!(state.view(&list, &[]).next, Some(CarId(2)));
-        assert_eq!(state.pick(&list, &log, &cars(&[3, 1])), cars(&[2]));
+        assert_eq!(state.pick(&list, &log, &cars(&[3, 1])).cars, cars(&[2]));
     }
 
     #[test]
@@ -347,7 +366,7 @@ mod tests {
             .unwrap();
         let view = state.view(&list, &log);
         assert_eq!((view.next_index, view.next), (4, None));
-        assert!(state.pick(&list, &log, &[]).is_empty());
+        assert!(state.pick(&list, &log, &[]).cars.is_empty());
     }
 
     #[test]

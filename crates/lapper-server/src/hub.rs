@@ -14,14 +14,14 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use lapper_core::{CarId, Event, MILLISECOND, Micros, PassageId, compute};
 use tokio::sync::watch;
 
-use crate::autoqueue::{self, AutoState};
+use crate::autoqueue::{self, AutoState, Picked};
 use crate::error::{Error, Result};
 use crate::numbers::{self, CarNumbers};
 use crate::passcode::Passcode;
 use crate::store::{Loaded, Store};
 use crate::types::{
-    AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, Entry, EntryInput, NewSession,
-    NumberedEvent, SessionInfo, Snapshot, default_gate_names,
+    AppendEvents, Appended, AutoQueue, AutoQueueChange, AutoSkipped, CarNumber, Entry, EntryInput,
+    NewSession, NumberedEvent, SessionInfo, Snapshot, default_gate_names,
 };
 
 /// 自動の列入れが追記するイベントの送り手。
@@ -59,6 +59,8 @@ struct State {
     auto: AutoState,
     /// 数字だけでない車番と車の対応。
     numbers: CarNumbers,
+    /// 自動の列入れが、列にいる車を最後に飛ばしたこと。
+    auto_skipped: Option<AutoSkipped>,
 }
 
 /// コースの時計のある時刻と、それが分かったときのサーバーの時刻。
@@ -369,9 +371,20 @@ impl Hub {
         let now = state.clock.map(|clock| clock.running());
         let queue = compute(&session.info.config, &state.log, now).queue;
         let mut auto = state.auto.clone();
-        let cars = auto.pick(&state.entries, &state.log, &queue);
+        let Picked {
+            cars,
+            skipped_in_queue,
+        } = auto.pick(&state.entries, &state.log, &queue);
         if auto == state.auto {
             return Ok(());
+        }
+        if !skipped_in_queue.is_empty() {
+            let serial = state.auto_skipped.as_ref().map_or(1, |s| s.serial + 1);
+            state.auto_skipped = Some(AutoSkipped {
+                serial,
+                cars: skipped_in_queue,
+                enqueued: cars.clone(),
+            });
         }
         let at = now.max(state.after_log()).unwrap_or(0);
         if !cars.is_empty() && state.clock.is_none() {
@@ -452,6 +465,7 @@ impl Session {
             entries,
             auto,
             numbers,
+            auto_skipped: None,
         };
         let snapshot = Arc::new(calculate(&info, &state));
         Session {
@@ -575,6 +589,7 @@ fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
         outcome: compute(&info.config, &state.log, state.clock.map(|c| c.time)),
         entries: state.entries.clone(),
         auto_queue: state.auto.view(&state.entries, &state.log),
+        auto_skipped: state.auto_skipped.clone(),
         numbers: state.numbers.list(),
     }
 }
@@ -1030,6 +1045,51 @@ mod tests {
         assert_eq!(snapshot.outcome.queue, vec![CarId(2), CarId(1)]);
         // コースの時計はそこから進める
         assert!(hub.clock(id).unwrap().unwrap() >= 50 * SECOND);
+    }
+
+    #[test]
+    fn skipping_cars_in_the_queue_is_reported() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.set_entries(id, ["1", "2", "3", "4"].map(input).to_vec())
+            .unwrap();
+        hub.change_auto_queue(id, AutoQueueChange::SetDepth { depth: 2 })
+            .unwrap();
+        hub.change_auto_queue(id, AutoQueueChange::SetEnabled { enabled: true })
+            .unwrap();
+        assert_eq!(
+            hub.snapshot(id).unwrap().outcome.queue,
+            [CarId(1), CarId(2)]
+        );
+        assert_eq!(hub.snapshot(id).unwrap().auto_skipped, None);
+
+        // 「ここから」を 1 の上に戻してから、1 を外す。2 は列にいるのに飛ばすので知らせる（1 は列にいないので知らせない）
+        hub.change_auto_queue(
+            id,
+            AutoQueueChange::SetNext {
+                car: Some(CarId(1)),
+            },
+        )
+        .unwrap();
+        let mut dequeue = numbered(
+            0,
+            vec![Event::Dequeue {
+                car: CarId(1),
+                at: 0,
+            }],
+        );
+        dequeue.events[0].at_now = true;
+        hub.append(id, dequeue).unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(snapshot.outcome.queue, [CarId(2), CarId(3)]);
+        assert_eq!(
+            snapshot.auto_skipped,
+            Some(AutoSkipped {
+                serial: 1,
+                cars: vec![CarId(2)],
+                enqueued: vec![CarId(3)],
+            })
+        );
     }
 
     #[test]

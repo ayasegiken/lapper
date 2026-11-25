@@ -220,6 +220,11 @@ HTTP では `POST /api/sessions/{id}/clock`）。最大走行時間などの時�
 次に入れる車（`next`。`next_index` から、この本目ですでに入れた車を飛ばした最初の車）、この本目ですでに列に入れた車（`this_heat`）。
 `SetNext` の `car`、`AutoQueue` の `next` と `this_heat` は車（車番ではない）。
 
+補充のときに、この本目ですでに入れて、いまも出走待ちの列にいる車を飛ばしたら（「ここから」をその車より上に置いていた。
+操作の誤りかもしれない）、`Snapshot` の `auto_skipped` で知らせる。`serial`（セッションの中で飛ばすたびに 1 つ増える）、
+飛ばした車（`cars`）、そのときに列に入れた車（`enqueued`）。最後の 1 回だけで、保存はしない（起動し直すと `null`）。
+すでに走った車を飛ばしたときは知らせない（先に「列へ」で入れた車に棒が来たときなど、ふつうに起きるため）。
+
 ### SSE
 
 `/api/sessions/{id}/stream` は、接続した時点の結果と、その後結果が変わるたびに、`snapshot` イベントで `Snapshot` の JSON を送る。
@@ -231,7 +236,7 @@ HTTP では `POST /api/sessions/{id}/clock`）。最大走行時間などの時�
 
 ```
 event: snapshot
-data: {"session":1,"events":52,"outcome":{...},"entries":[...],"auto_queue":{...},"numbers":[...]}
+data: {"session":1,"events":52,"outcome":{...},"entries":[...],"auto_queue":{...},"auto_skipped":null,"numbers":[...]}
 
 event: heartbeat
 data: {"clock":754021337,"active":1,"ignored_passages":0}
@@ -324,6 +329,9 @@ Svelte 5 + TypeScript + Vite。画面は、見る人向けの画面と、運営�
 ### 運営の画面（`#operate`）
 
 タブを切り替えずに、列に並べたものを見ながら操作する。上のヘッダーはなく、操作の帯を下に置く。
+
+自動の列入れが出走待ちの列にいる車を飛ばしたとき（`auto_skipped` が変わったとき）は、帯のすぐ上に警告を重ねて 30 秒出す
+（「閉じる」でも消せる。画面を押し下げないよう重ねる）。画面を開いたときにすでにあったものは出さない。
 
 **列**: 既定は 3 列（出走待ちとエントリーリスト / コース上の車と最近ゴールした車 / タイム表の縮小版、幅の比 1:1:1）。
 車番には、エントリーリストにあればエントリー名とクラスを添える。列に置けるもの:

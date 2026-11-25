@@ -7,6 +7,7 @@
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import { operator } from '../operator.svelte'
+  import AutoSkipNotice from './AutoSkipNotice.svelte'
   import { outbox } from '../outbox.svelte'
   import PassagesView from '../PassagesView.svelte'
   import QueueView from '../QueueView.svelte'
@@ -163,7 +164,13 @@
   </main>
 
   {#if session}
-    <BottomBar {session} {snapshot} {connection} {timing} onSettings={() => (settingsOpen = true)} />
+    <!-- 自動の列入れの警告は、帯のすぐ上に重ねて出す（画面を押し下げると、押そうとしたものがずれるため） -->
+    <div class="bottom">
+      {#if snapshot}
+        <AutoSkipNotice {snapshot} />
+      {/if}
+      <BottomBar {session} {snapshot} {connection} {timing} onSettings={() => (settingsOpen = true)} />
+    </div>
   {:else}
     <footer class="bare">
       <button type="button" onclick={() => (settingsOpen = true)}>設定</button>
@@ -202,6 +209,9 @@
     margin: 0;
     padding: 0.5rem 1rem;
     background: var(--warn-surface);
+  }
+  .bottom {
+    position: relative;
   }
   .alert.lost {
     font-weight: bold;

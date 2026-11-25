@@ -163,8 +163,25 @@ pub struct Snapshot {
     /// エントリーリスト（エントリー順）。
     pub entries: Vec<Entry>,
     pub auto_queue: AutoQueue,
+    /// 自動の列入れが、出走待ちの列にいる車を最後に飛ばしたこと（サーバーを起動してから。なければ `null`）。
+    pub auto_skipped: Option<AutoSkipped>,
     /// 数字だけでない車番と車の対応（[`crate::numbers`]）。ここにない車の車番は、車の数そのもの。
     pub numbers: Vec<CarNumber>,
+}
+
+/// 自動の列入れが、この本目ですでに列に入れて、いまも出走待ちの列にいる車を飛ばしたこと。
+///
+/// 「ここから」をその車より上に置いたまま補充したときに起きる。運営の操作の誤りかもしれないので、画面で知らせる。
+/// 保存はしない（サーバーを起動し直すと消える）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AutoSkipped {
+    /// セッションの中で飛ばすたびに 1 つ増える番号（画面は、番号が変わったら知らせる）。
+    pub serial: u32,
+    /// 飛ばした車（エントリー順）。
+    pub cars: Vec<CarId>,
+    /// そのときに列に入れた車（なければ空）。
+    pub enqueued: Vec<CarId>,
 }
 
 /// 車番（画面で使う文字列の番号）と、計測ロジックの車の対応。
