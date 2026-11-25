@@ -112,3 +112,24 @@ export function readEntries(rows: string[][]): { entries: Entry[]; problems: str
   })
   return { entries, problems }
 }
+
+/** CSV のテンプレートのファイル名。 */
+export const TEMPLATE_NAME = 'entry-list.csv'
+
+/**
+ * CSV のテンプレート（見出しの行だけ）。Excel で開いても文字化けしないよう、先頭に BOM を付けた UTF-8 にする
+ * （読むときは BOM を除く。Excel で保存し直した Shift_JIS のファイルも読める）。
+ */
+export function templateCsv(): Blob {
+  return new Blob(['\ufeff車番,エントリー名,クラス\r\n'], { type: 'text/csv;charset=utf-8' })
+}
+
+/** CSV のテンプレートを保存させる。 */
+export function downloadTemplate() {
+  const url = URL.createObjectURL(templateCsv())
+  const a = document.createElement('a')
+  a.href = url
+  a.download = TEMPLATE_NAME
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1_000)
+}

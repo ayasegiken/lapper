@@ -1,6 +1,6 @@
 <!--
   運営の画面の「エントリーリスト」。エントリー順の自動の列入れの切り替えと、エントリーの一覧。
-  一覧から車を手で列に入れたり、自動の列入れで次に入れる車を選んだりする。編集はモーダル（EntriesDialog）で行う。
+  一覧から車を手で列に入れたり、自動の列入れで次に入れる車を選んだりする。編集は設定から開くモーダル（EntriesDialog）で行う。
 -->
 <script lang="ts">
   import { changeAutoQueue } from '../api'
@@ -9,7 +9,6 @@
   import type { Snapshot } from '../bindings/Snapshot'
   import { entryOf } from '../entries'
   import { enqueue as enqueueCar } from './actions'
-  import EntriesDialog from './EntriesDialog.svelte'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
@@ -29,7 +28,6 @@
   })
   let next = $derived(entryOf(snapshot, auto.next))
 
-  let editing = $state(false)
   let busy = $state(false)
   let error = $state<string | null>(null)
 
@@ -71,7 +69,7 @@
       disabled={busy || entries.length === 0}
       onchange={(e) => toggle(e.currentTarget)}
     />
-    自動で列に入れる
+    自動で待ち列に入れる
   </label>
   <label class="depth">
     <select
@@ -86,13 +84,12 @@
     </select>
     台まで
   </label>
-  <button type="button" class="edit" onclick={() => (editing = true)}>編集</button>
 </div>
 
 <p class="status" class:off={!auto.enabled}>
   <strong>{auto.heat} 本目</strong>
   {#if entries.length === 0}
-    エントリーリストがありません。「編集」から入れてください。
+    エントリーリストがありません。下の帯の「設定」の「エントリーリストを編集」から入れてください。
   {:else if auto.next !== null}
     次に入れる車: #{auto.next}{next?.name ? ` ${next.name}` : ''}
     {#if auto.enabled && queued.has(auto.next)}
@@ -148,7 +145,6 @@
   </ol>
 {/if}
 
-<EntriesDialog bind:open={editing} {session} {snapshot} />
 
 <style>
   .auto {
@@ -172,9 +168,6 @@
   button {
     min-height: 2.75rem;
     font: inherit;
-  }
-  .edit {
-    margin-left: auto;
   }
   .status {
     display: flex;

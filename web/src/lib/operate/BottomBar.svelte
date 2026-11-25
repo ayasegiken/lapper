@@ -150,8 +150,8 @@
       {:else}
         <span class="mode" title="反応の抜けや誤反応、コースアウトを自動で推定するモード">練習会モード</span>
       {/if}
-      <span class="connection {connection}">
-        {connection === 'open' ? '接続中' : connection === 'connecting' ? '接続しています' : '再接続しています'}
+      <span class="connection" class:ok={connection === 'open'}>
+        ● {connection === 'open' ? '接続中' : connection === 'connecting' ? '接続しています' : '再接続しています'}
       </span>
       <button
         type="button"
@@ -217,7 +217,7 @@
       {#if suspended}
         <button type="button" class="toggle resume" onclick={resume}>再開する</button>
       {:else}
-        <button type="button" class="toggle" onclick={suspend}>中断する</button>
+        <button type="button" class="toggle suspend" onclick={suspend}>中断する</button>
       {/if}
     {/if}
   </div>
@@ -249,6 +249,12 @@
   .toggle {
     min-width: 7rem;
     min-height: 2.75rem;
+  }
+  .toggle.suspend {
+    font-weight: bold;
+    color: var(--danger);
+    border-color: var(--danger);
+    background: var(--danger-surface);
   }
   .toggle.resume {
     font-weight: bold;
@@ -282,7 +288,14 @@
     color: var(--text);
     border-color: var(--focus);
   }
-  .connection.reconnecting,
+  /* つながっていれば緑、そうでなければ赤 */
+  .connection {
+    font-weight: bold;
+    color: var(--danger);
+  }
+  .connection.ok {
+    color: var(--ok);
+  }
   .sending.retrying {
     color: var(--warn);
     font-weight: bold;
@@ -307,10 +320,16 @@
     min-width: 7rem;
     min-height: 3.5rem;
     padding: 0.25rem 0.75rem;
+    border: 2px solid var(--accent);
     border-radius: 0.5rem;
+    background: var(--accent-surface);
   }
-  .gate:active {
-    background: var(--line);
+  .gate:active:not(:disabled) {
+    color: var(--background);
+    background: var(--accent);
+  }
+  .gate:active:not(:disabled) .expected {
+    color: inherit;
   }
   .name {
     font-size: 1.5rem;

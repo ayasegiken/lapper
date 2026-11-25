@@ -1,5 +1,5 @@
 <!--
-  運営の画面の設定。セッションの選択と、列の配置（列の数、各列の行の数と出すもの、幅の比）。
+  運営の画面の設定。セッションの選択、エントリーリストの編集（EntriesDialog を開く）、列の配置（列の数、各列の行の数と出すもの、幅の比）。
   列の配置は、この端末（ブラウザー）に覚える。
 -->
 <script lang="ts">
@@ -10,7 +10,16 @@
     open = $bindable(),
     sessions,
     selectedId = $bindable(),
-  }: { open: boolean; sessions: SessionInfo[]; selectedId: number | null } = $props()
+    entries,
+    onEditEntries,
+  }: {
+    open: boolean
+    sessions: SessionInfo[]
+    selectedId: number | null
+    /** 選んでいるセッションのエントリーリストの台数（読み込む前は `null`）。 */
+    entries: number | null
+    onEditEntries: () => void
+  } = $props()
 
   let dialog: HTMLDialogElement
 
@@ -45,6 +54,16 @@
       </select>
     {/if}
   </section>
+
+  {#if entries !== null}
+    <section>
+      <h3>エントリーリスト</h3>
+      <div class="row">
+        <span>{entries === 0 ? 'まだありません' : `${entries} 台`}</span>
+        <button type="button" onclick={onEditEntries}>エントリーリストを編集</button>
+      </div>
+    </section>
+  {/if}
 
   <section>
     <h3>列の配置</h3>

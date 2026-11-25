@@ -1,15 +1,14 @@
 <!--
   出走待ちの列。先頭（次にスタートする車）を大きく表示し、スタート地点の表示を兼ねる。
-  運営の画面では縦の一覧にして、車を入れる・外す・並べ替える（取っ手をつかんで動かすか、▲▼）。
+  運営の画面では縦の一覧にして、車を外す・並べ替える（取っ手をつかんで動かすか、▲▼）。車を入れるのは、欄の見出しの
+  「割り込み」（operate/CutInDialog）、エントリーリスト、キーボードから。
 -->
 <script lang="ts">
   import type { SessionInfo } from './bindings/SessionInfo'
   import type { Snapshot } from './bindings/Snapshot'
-  import { parseCar } from './car'
   import EntryName from './EntryName.svelte'
   import { dequeue } from './operate/actions'
   import { keyboard } from './operate/keyboard.svelte'
-  import { outbox } from './outbox.svelte'
   import { movable as movableIn, queueOrder } from './queueOrder.svelte'
   import { rerunCars } from './run'
 
@@ -21,7 +20,6 @@
 
   /** 運営の画面では、並べ替えを送ってから結果に反映されるまでの間、送った後の列を出す（queueOrder）。 */
   let queue = $derived(operating ? queueOrder.current(snapshot.outcome.queue) : snapshot.outcome.queue)
-  let carInput = $state<number | null>(null)
   /** 再出走を待っている車と、列の中のその位置（同じ車が 2 回以上いれば先のほう）。 */
   let reruns = $derived(rerunCars(snapshot))
   function isRerun(i: number): boolean {
@@ -29,14 +27,6 @@
   }
   /** キーボードで選んでいる位置。 */
   let selected = $derived(operating && keyboard.shown ? keyboard.queueIndex(queue) : -1)
-
-  function enqueue(event: SubmitEvent) {
-    event.preventDefault()
-    const car = parseCar(carInput)
-    if (car === null) return
-    outbox.send(session.id, [{ event: { type: 'Enqueue', car, at: 0 }, atNow: true }])
-    carInput = null
-  }
 
   /** 列の `from` 番目の車を、`to` 番目（その車を除いた列での位置）に移す。 */
   function move(from: number, to: number) {
@@ -172,19 +162,6 @@
 </script>
 
 {#if operating}
-  <form onsubmit={enqueue}>
-    <input
-      type="number"
-      inputmode="numeric"
-      min="0"
-      placeholder="車番"
-      aria-label="列に入れる車番"
-      bind:value={carInput}
-      required
-    />
-    <button disabled={parseCar(carInput) === null}>列に入れる</button>
-  </form>
-
   {#if queue.length === 0}
     <p class="empty">出走待ちの車はありません。</p>
   {:else}
@@ -260,19 +237,6 @@
 {/if}
 
 <style>
-  form {
-    display: flex;
-    gap: 0.5rem;
-    margin-bottom: 0.75rem;
-  }
-  form input {
-    width: 7rem;
-  }
-  form input,
-  form button {
-    min-height: 2.75rem;
-  }
-
   /* 見る人向け */
   .next {
     display: flex;

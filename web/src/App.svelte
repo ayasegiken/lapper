@@ -95,8 +95,8 @@
     {:else if session}
       <span class="mode" title="反応の抜けや誤反応、コースアウトを自動で推定するモード">練習会モード</span>
     {/if}
-    <span class="connection {connection}">
-      {connection === 'open' ? '接続中' : connection === 'connecting' ? '接続しています' : '再接続しています'}
+    <span class="connection" class:ok={connection === 'open'}>
+      ● {connection === 'open' ? '接続中' : connection === 'connecting' ? '接続しています' : '再接続しています'}
     </span>
   </header>
 
@@ -175,10 +175,11 @@
   .connection {
     margin-left: auto;
     font-size: 0.875rem;
-    color: var(--muted);
+    font-weight: bold;
+    color: var(--danger);
   }
-  .connection.reconnecting {
-    color: var(--warn);
+  .connection.ok {
+    color: var(--ok);
   }
   nav {
     display: flex;

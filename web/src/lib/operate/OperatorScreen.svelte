@@ -12,6 +12,8 @@
   import TimesView from '../TimesView.svelte'
   import BottomBar from './BottomBar.svelte'
   import CoursePanel from './CoursePanel.svelte'
+  import CutInDialog from './CutInDialog.svelte'
+  import EntriesDialog from './EntriesDialog.svelte'
   import EntriesPanel from './EntriesPanel.svelte'
   import { keyboard } from './keyboard.svelte'
   import KeyboardAdd from './KeyboardAdd.svelte'
@@ -47,6 +49,7 @@
   const STACKED_COLUMN = 360
 
   let settingsOpen = $state(false)
+  let entriesOpen = $state(false)
 
   // 並べ替えを送り終えたら、結果の列に戻す
   $effect(() => {
@@ -75,7 +78,12 @@
 
 {#snippet panel(id: PanelId, session: SessionInfo, snapshot: Snapshot)}
   <section class="panel" aria-label={panels[id]}>
-    <h2>{panels[id]}</h2>
+    <div class="head">
+      <h2>{panels[id]}</h2>
+      {#if id === 'queue'}
+        <CutInDialog {session} {snapshot} />
+      {/if}
+    </div>
     <div class="body">
       {#if id === 'course'}
         <CoursePanel {session} {snapshot} />
@@ -141,7 +149,19 @@
   {/if}
 </div>
 
-<SettingsDialog bind:open={settingsOpen} {sessions} bind:selectedId />
+<SettingsDialog
+  bind:open={settingsOpen}
+  {sessions}
+  bind:selectedId
+  entries={snapshot?.entries.length ?? null}
+  onEditEntries={() => {
+    settingsOpen = false
+    entriesOpen = true
+  }}
+/>
+{#if session && snapshot}
+  <EntriesDialog bind:open={entriesOpen} {session} {snapshot} />
+{/if}
 {#if snapshot && keyboard.mode === 'add'}
   <KeyboardAdd {snapshot} />
 {/if}
@@ -200,14 +220,20 @@
   main:not(.fits) .panel {
     min-height: auto;
   }
-  h2 {
-    margin: 0;
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
     padding: 0.25rem 0.75rem;
     border-bottom: 1px solid var(--line);
-    font-size: 0.875rem;
-    color: var(--muted);
     background: var(--surface);
     border-radius: 0.5rem 0.5rem 0 0;
+  }
+  h2 {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--muted);
   }
   .body {
     padding: 0.5rem 0.75rem;
