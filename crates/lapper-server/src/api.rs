@@ -187,9 +187,37 @@ impl IntoResponse for Error {
             Error::BadRequest(_) => StatusCode::BAD_REQUEST,
             Error::Conflict(_) => StatusCode::CONFLICT,
             Error::DbVersion(_) | Error::Db(_) | Error::Json(_) => {
-                StatusCode::INTERNAL_SERVER_ERROR
+                // 内部の詳細（データベースや JSON のエラー）は応答に入れず、サーバーのログにだけ出す
+                eprintln!("internal error: {self}");
+                return (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response();
             }
         };
         (status, self.to_string()).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn body_of(error: Error) -> (StatusCode, String) {
+        let response = error.into_response();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn internal_errors_do_not_leak_details() {
+        let json = serde_json::from_str::<i32>("{").unwrap_err();
+        assert_eq!(
+            body_of(Error::Json(json)).await,
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+        );
+        let (status, body) = body_of(Error::BadRequest("car number is empty".into())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body, "bad request: car number is empty");
     }
 }
