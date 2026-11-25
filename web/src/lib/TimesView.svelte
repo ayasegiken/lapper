@@ -5,6 +5,7 @@
   import type { SessionInfo } from './bindings/SessionInfo'
   import type { Snapshot } from './bindings/Snapshot'
   import { entryOf } from './entries'
+  import { carLabel } from './car.svelte'
   import { formatClock, formatTime, positionName } from './format'
   import { describePenalty } from './penalty.svelte'
   import PenaltyEditor from './PenaltyEditor.svelte'
@@ -138,7 +139,7 @@
           {@const entry = entryOf(snapshot, run.car)}
           <tr class={run.status.type}>
             <td class="num">{run.id}</td>
-            <td class="car">{run.car == null ? '—' : `#${run.car}`}</td>
+            <td class="car">{run.car == null ? '—' : carLabel(run.car)}</td>
             <td>{entry?.class ?? ''}</td>
             <td class="entry">{entry?.name ?? ''}</td>
             <td class="num">{heat ?? '—'}</td>

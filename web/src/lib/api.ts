@@ -3,7 +3,9 @@
 import type { ActiveSession } from './bindings/ActiveSession'
 import type { AutoQueue } from './bindings/AutoQueue'
 import type { AutoQueueChange } from './bindings/AutoQueueChange'
+import type { CarNumber } from './bindings/CarNumber'
 import type { Entry } from './bindings/Entry'
+import type { EntryInput } from './bindings/EntryInput'
 import type { Heartbeat } from './bindings/Heartbeat'
 import type { SessionInfo } from './bindings/SessionInfo'
 import type { Snapshot } from './bindings/Snapshot'
@@ -31,9 +33,14 @@ export async function fetchSnapshot(session: number): Promise<Snapshot> {
   return request('GET', `/api/sessions/${session}/snapshot`)
 }
 
-/** エントリーリストを置き換える。サーバーが整えた（前後の空白を除いた）リストが返る。 */
-export async function putEntries(session: number, entries: Entry[]): Promise<Entry[]> {
+/** エントリーリストを置き換える。サーバーが整えた（前後の空白を除き、車番を車にした）リストが返る。 */
+export async function putEntries(session: number, entries: EntryInput[]): Promise<Entry[]> {
   return request('PUT', `/api/sessions/${session}/entries`, entries)
+}
+
+/** 車番の車を求める。数字だけでない車番にまだ車がなければ、サーバーが割り当てる。 */
+export async function resolveCarNumber(session: number, number: string): Promise<CarNumber> {
+  return request('POST', `/api/sessions/${session}/car-numbers`, { number })
 }
 
 export async function changeAutoQueue(session: number, change: AutoQueueChange): Promise<AutoQueue> {

@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import type { Snapshot } from '../bindings/Snapshot'
+  import { carNumbers } from '../car.svelte'
   import { keyboard } from './keyboard.svelte'
 
   let { snapshot }: { snapshot: Snapshot } = $props()
@@ -11,7 +12,7 @@
   let entries = $derived(snapshot.entries)
   let queued = $derived(new Set(snapshot.outcome.queue))
   /** 打った車番のエントリー（リストになければ `undefined`）。 */
-  let match = $derived(entries.find((e) => String(e.car) === keyboard.typed))
+  let match = $derived(entries[keyboard.typedEntry(entries)])
   let selected = $derived(keyboard.typed !== '' && !match ? -1 : Math.min(keyboard.entryAt, entries.length - 1))
 </script>
 
@@ -27,7 +28,7 @@
     <ol>
       {#each entries as entry, i (entry.car)}
         <li class:kb-active={i === selected}>
-          <span class="car">{entry.car}</span>
+          <span class="car">{carNumbers.label(entry.car)}</span>
           {#if entry.class}<span class="class">{entry.class}</span>{/if}
           <span class="name">{entry.name}</span>
           {#if queued.has(entry.car)}<span class="badge">列</span>{/if}
@@ -35,7 +36,7 @@
       {/each}
     </ol>
   {/if}
-  <p class="hint">数字: 車番 / ↑↓: リストから選ぶ / Enter: 列の最後に入れる / Esc: 戻る</p>
+  <p class="hint">数字・英字: 車番 / ↑↓: リストから選ぶ / Enter: 列の最後に入れる / Esc: 戻る</p>
 </section>
 
 <style>

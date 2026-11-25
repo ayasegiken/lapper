@@ -168,13 +168,14 @@ async fn entries_feed_the_queue_in_entry_order() {
     let auto = |change: Value| send(&app, "POST", &auto_uri, Some(change));
 
     // 車番が重なるリストは断る
-    let twice =
-        json!([{ "car": 1, "name": "", "class": "" }, { "car": 1, "name": "", "class": "" }]);
+    let twice = json!([{ "number": "1", "name": "", "class": "" }, { "number": "1", "name": "", "class": "" }]);
     let (status, _) = send(&app, "PUT", &format!("{base}/entries"), Some(twice)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
     let entries: Vec<Value> = (1..=4)
-        .map(|car| json!({ "car": car, "name": format!(" 車 {car} "), "class": "N" }))
+        .map(
+            |car| json!({ "number": car.to_string(), "name": format!(" 車 {car} "), "class": "N" }),
+        )
         .collect();
     let (status, body) = send(
         &app,
@@ -221,4 +222,18 @@ async fn entries_feed_the_queue_in_entry_order() {
     let (_, body) = auto(json!({ "type": "NextHeat", "from": 1 })).await;
     let state: lapper_server::types::AutoQueue = serde_json::from_slice(&body).unwrap();
     assert_eq!((state.heat, state.next), (2, Some(CarId(1))));
+
+    // 数字だけでない車番は、割り込みでも車を割り当てる
+    let (status, body) = send(
+        &app,
+        "POST",
+        &format!("{base}/car-numbers"),
+        Some(json!({ "number": "12A" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let number: lapper_server::types::CarNumber = serde_json::from_slice(&body).unwrap();
+    assert_eq!(number.number, "12A");
+    let current = snapshot_of(&app, &base).await;
+    assert_eq!(current.numbers, vec![number]);
 }

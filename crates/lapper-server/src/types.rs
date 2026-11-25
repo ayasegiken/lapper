@@ -121,17 +121,44 @@ pub struct Snapshot {
     /// エントリーリスト（エントリー順）。
     pub entries: Vec<Entry>,
     pub auto_queue: AutoQueue,
+    /// 数字だけでない車番と車の対応（[`crate::numbers`]）。ここにない車の車番は、車の数そのもの。
+    pub numbers: Vec<CarNumber>,
+}
+
+/// 車番（画面で使う文字列の番号）と、計測ロジックの車の対応。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CarNumber {
+    pub car: CarId,
+    pub number: String,
+}
+
+/// 車番の車を求める要求。数字だけでない車番にまだ車がなければ、割り当てる。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NewCarNumber {
+    pub number: String,
 }
 
 /// エントリー（参加する 1 台）。エントリーリストはセッションごとに持ち、並びがエントリー順になる。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Entry {
-    /// 車番。エントリーリストの中で重ならない。
+    /// 車。エントリーリストの中で重ならない。車番は [`Snapshot::numbers`] で引く。
     pub car: CarId,
     /// エントリー名（車の名前などを含む、参加者が申請する名前）。空でもよい。
     pub name: String,
     /// クラス。空でもよい。
+    pub class: String,
+}
+
+/// エントリーリストを置き換えるときの 1 台。車番は文字列で、サーバーが車を引く（なければ割り当てる）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EntryInput {
+    /// 車番。前後の空白は除く。エントリーリストの中で重ならない。
+    pub number: String,
+    pub name: String,
     pub class: String,
 }
 

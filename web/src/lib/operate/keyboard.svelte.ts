@@ -4,16 +4,18 @@
 // - 通常: Tab で選ぶ対象（出走待ちの列 / コース上の車）を切り替え、↑↓ で車を選ぶ。Alt+↑↓ で列の車を動かし、
 //   Delete で列から外す。P（Shift+P で減らす）、M、D、O は、選んでいるコース上の車のパイロンタッチ、ミスコース、DNF、コースアウト。
 //   Ctrl+数字は、下の帯のその番目のゲートの手動の通過。E で「列に追加」に入る。
-// - 列に追加: 数字で車番を打ち（エントリーリストにあればその車を選ぶ）、↑↓ でエントリーリストから選び、Enter で列の最後に入れる。
+// - 列に追加: 数字と英字（と `-`）で車番を打ち（エントリーリストにあればその車を選ぶ）、↑↓ でエントリーリストから選び、
+//   Enter で列の最後に入れる。
 //   Esc で通常に戻る。
 //
 // 日本語入力が ON でもずれないよう、文字ではなく物理的なキーの位置（`KeyboardEvent.code`）で判定し、変換中は無視する。
 // 入力欄やモーダルで打っているときは何もしない。
 
+import type { Entry } from '../bindings/Entry'
 import type { Run } from '../bindings/Run'
 import type { SessionInfo } from '../bindings/SessionInfo'
 import type { Snapshot } from '../bindings/Snapshot'
-import { parseCar } from '../car'
+import { MAX_NUMBER_LEN, carLabel, carNumbers, resolveCar } from '../car.svelte'
 import { penalties } from '../penalty.svelte'
 import { movable, queueOrder } from '../queueOrder.svelte'
 import { carName } from '../run'
@@ -135,7 +137,7 @@ class Keyboard {
         if (i === -1) return true
         if (alt) {
           if (!movable(queue, i)) {
-            this.say(`#${queue[i]} は同じ車が先にいるので動かせません`)
+            this.say(`${carLabel(queue[i])} は同じ車が先にいるので動かせません`)
           } else if (queueOrder.move(session, queue, i, i + step)) {
             this.#selectQueue(queueOrder.current(queue), i + step)
           }
@@ -199,12 +201,13 @@ class Keyboard {
     const { code } = event
     if (event.ctrlKey || event.altKey) return false
     const entries = snapshot.entries
-    const digit = digitOf(code)
-    if (digit !== null && this.typed.length < 6) {
-      this.typed += String(digit)
-      const exact = entries.findIndex((e) => String(e.car) === this.typed)
-      const prefix = entries.findIndex((e) => String(e.car).startsWith(this.typed))
-      if (exact !== -1 || prefix !== -1) this.entryAt = exact !== -1 ? exact : prefix
+    const char = charOf(event)
+    if (char !== null && [...this.typed].length < MAX_NUMBER_LEN) {
+      this.typed += char
+      const found = this.typedEntry(entries)
+      const typed = this.typed.toLowerCase()
+      const prefix = entries.findIndex((e) => carNumbers.label(e.car).toLowerCase().startsWith(typed))
+      if (found !== -1 || prefix !== -1) this.entryAt = found !== -1 ? found : prefix
       return true
     }
     switch (code) {
@@ -221,15 +224,27 @@ class Keyboard {
       case 'Enter':
       case 'NumpadEnter': {
         // 車番を打っていればその車番（リストになくてもよい）、打っていなければ選んでいるエントリー
-        const car = this.typed !== '' ? parseCar(Number(this.typed)) : (entries[this.entryAt]?.car ?? null)
-        if (car === null) {
-          this.say(this.typed !== '' ? `車番「${this.typed}」は使えません` : '車番を打つか、↑↓ で選んでください')
+        const typed = this.typed
+        this.typed = ''
+        if (typed === '') {
+          const car = entries[this.entryAt]?.car
+          if (car === undefined) {
+            this.say('車番を打つか、↑↓ で選んでください')
+            return true
+          }
+          this.#enqueue(session, car)
+          if (this.entryAt < entries.length - 1) this.entryAt++
           return true
         }
-        enqueue(session, car)
-        this.say(`#${car} を列の最後に入れました`)
-        if (this.typed === '' && this.entryAt < entries.length - 1) this.entryAt++
-        this.typed = ''
+        const found = entriesMatching(entries, typed)
+        if (found !== -1) {
+          this.#enqueue(session, entries[found].car)
+          return true
+        }
+        resolveCar(session.id, typed).then(
+          (car) => this.#enqueue(session, car),
+          (e) => this.say(`車番「${typed}」を入れられませんでした（${e instanceof Error ? e.message : e}）`),
+        )
         return true
       }
       case 'Escape':
@@ -241,6 +256,37 @@ class Keyboard {
     }
     return false
   }
+
+  #enqueue(session: SessionInfo, car: number) {
+    enqueue(session, car)
+    this.say(`${carLabel(car)} を列の最後に入れました`)
+  }
+
+  /** 打った車番のエントリーの位置（なければ -1）。 */
+  typedEntry(entries: Entry[]): number {
+    return this.typed === '' ? -1 : entriesMatching(entries, this.typed)
+  }
+}
+
+/**
+ * 打った車番のエントリーの位置（なければ -1）。同じ車番がなければ、大文字と小文字の違いだけのものを探す
+ * （Shift を押さずに打った `12a` で、エントリーリストの `12A` を選べるように）。
+ */
+function entriesMatching(entries: Entry[], typed: string): number {
+  const exact = entries.findIndex((e) => carNumbers.label(e.car) === typed)
+  if (exact !== -1) return exact
+  const lower = typed.toLowerCase()
+  return entries.findIndex((e) => carNumbers.label(e.car).toLowerCase() === lower)
+}
+
+/** 列に追加で車番として打つ文字（数字、英字、`-`）。英字は、打ったとおりの大文字・小文字にする。 */
+function charOf(event: KeyboardEvent): string | null {
+  const digit = digitOf(event.code)
+  if (digit !== null) return String(digit)
+  const letter = /^Key([A-Z])$/.exec(event.code)
+  if (letter) return /^[a-z]$/i.test(event.key) ? event.key : letter[1]
+  if (event.code === 'Minus' || event.code === 'NumpadSubtract') return '-'
+  return null
 }
 
 /** 数字のキー（上の段とテンキー）なら、その数字。 */

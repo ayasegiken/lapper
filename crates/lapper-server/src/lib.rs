@@ -5,6 +5,7 @@
 //!
 //! - [`store`] は SQLite への保存と読み込み
 //! - [`autoqueue`] はエントリー順の自動の列入れ
+//! - [`numbers`] は文字列の車番と、計測ロジックの車の対応
 //! - [`hub`] はメモリー上のセッションと、結果の計算・配信
 //! - [`api`] は HTTP の API と、画面のファイルの配信
 //! - [`feed`] はシミュレーターで生成したセッションを、実際の時間の流れで流し込む
@@ -16,6 +17,7 @@ pub mod error;
 pub mod feed;
 pub mod hub;
 pub mod link;
+pub mod numbers;
 pub mod store;
 pub mod types;
 

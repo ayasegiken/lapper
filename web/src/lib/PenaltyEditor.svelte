@@ -2,11 +2,12 @@
 <script lang="ts">
   import type { Run } from './bindings/Run'
   import { penalties } from './penalty.svelte'
+  import { carLabel } from './car.svelte'
 
   let { session, run }: { session: number; run: Run } = $props()
 
   let penalty = $derived(penalties.current(session, run))
-  let car = $derived(run.car == null ? '車番なしの走行' : `#${run.car}`)
+  let car = $derived(run.car == null ? '車番なしの走行' : carLabel(run.car))
 
   $effect(() => penalties.sync(session, run))
 

@@ -10,15 +10,16 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use lapper_core::{Event, MILLISECOND, Micros, PassageId, compute};
+use lapper_core::{CarId, Event, MILLISECOND, Micros, PassageId, compute};
 use tokio::sync::watch;
 
 use crate::autoqueue::{self, AutoState};
 use crate::error::{Error, Result};
+use crate::numbers::{self, CarNumbers};
 use crate::store::{Loaded, Store};
 use crate::types::{
-    AppendEvents, Appended, AutoQueue, AutoQueueChange, Entry, NewSession, NumberedEvent,
-    SessionInfo, Snapshot, default_gate_names,
+    AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, Entry, EntryInput, NewSession,
+    NumberedEvent, SessionInfo, Snapshot, default_gate_names,
 };
 
 /// 自動の列入れが追記するイベントの送り手。
@@ -45,6 +46,8 @@ struct State {
     clock: Option<Clock>,
     entries: Vec<Entry>,
     auto: AutoState,
+    /// 数字だけでない車番と車の対応。
+    numbers: CarNumbers,
 }
 
 /// コースの時計のある時刻と、それが分かったときのサーバーの時刻。
@@ -116,6 +119,7 @@ impl Hub {
             log: Vec::new(),
             entries: Vec::new(),
             auto: AutoState::default(),
+            numbers: CarNumbers::default(),
         }));
         self.sessions.write().unwrap().insert(id, session);
         // 画面と計測ボックスの入力から見えるのは、セッションを入れた後
@@ -200,7 +204,7 @@ impl Hub {
                 next_id = PassageId(next_id.0 + 1);
             }
         }
-        check_resume(&session.info, &state.log, &events)?;
+        check_resume(&session.info, &state.log, &events, &state.numbers)?;
         if stamped && state.clock.is_none() {
             // 計測ボックスの時刻が届いていなくても、ここからサーバーの時計でコースの時計を進める
             state.clock = Some(Clock::new(after_passages.unwrap_or(0)));
@@ -227,11 +231,44 @@ impl Hub {
         })
     }
 
-    /// エントリーリストを置き換える。自動の列入れの次の車は、書き換えに合わせて動かす。
-    pub fn set_entries(&self, id: i64, entries: Vec<Entry>) -> Result<Vec<Entry>> {
-        let entries = autoqueue::normalize(entries)?;
+    /// 車番の車を返す。数字だけでない車番にまだ車がなければ、割り当てて保存する。
+    pub fn car_number(&self, id: i64, number: &str) -> Result<CarNumber> {
+        let number = numbers::check(number)?;
         let session = self.get(id)?;
         let mut state = session.state.lock().unwrap();
+        let (car, added) = self.resolve(id, &mut state, &number)?;
+        if added {
+            session.publish(&state);
+        }
+        Ok(CarNumber { car, number })
+    }
+
+    /// 車番の車。まだなければ割り当てて保存する（割り当てたら `true`）。`number` は確かめたもの。
+    fn resolve(&self, id: i64, state: &mut State, number: &str) -> Result<(CarId, bool)> {
+        if let Some(car) = state.numbers.lookup(number) {
+            return Ok((car, false));
+        }
+        let car = state.numbers.next_car()?;
+        self.store.lock().unwrap().add_car_number(id, number, car)?;
+        state.numbers.insert(number.to_string(), car);
+        Ok((car, true))
+    }
+
+    /// エントリーリストを置き換える。自動の列入れの次の車は、書き換えに合わせて動かす。
+    pub fn set_entries(&self, id: i64, inputs: Vec<EntryInput>) -> Result<Vec<Entry>> {
+        let inputs = check_entries(inputs)?;
+        let session = self.get(id)?;
+        let mut state = session.state.lock().unwrap();
+        let mut entries = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            let (car, _) = self.resolve(id, &mut state, &input.number)?;
+            entries.push(Entry {
+                car,
+                name: input.name,
+                class: input.class,
+            });
+        }
+        let entries = autoqueue::normalize(entries)?;
         let mut auto = state.auto.clone();
         auto.remap(&state.entries, &entries);
         {
@@ -342,12 +379,14 @@ impl Session {
             log,
             entries,
             auto,
+            numbers,
         } = loaded;
         let state = State {
             log,
             clock: None,
             entries,
             auto,
+            numbers,
         };
         let snapshot = Arc::new(calculate(&info, &state));
         Session {
@@ -400,7 +439,12 @@ impl State {
 
 /// 要求の中に `Resume` があれば、その直前の時点（ログとそれまでのイベント）で中断中かつ再出走の処理が終わっていない
 /// 走行があるときに断る。
-fn check_resume(info: &SessionInfo, log: &[Event], events: &[NumberedEvent]) -> Result<()> {
+fn check_resume(
+    info: &SessionInfo,
+    log: &[Event],
+    events: &[NumberedEvent],
+    numbers: &CarNumbers,
+) -> Result<()> {
     let Some(i) = events
         .iter()
         .position(|e| matches!(e.event, Event::Resume { .. }))
@@ -418,7 +462,7 @@ fn check_resume(info: &SessionInfo, log: &[Event], events: &[NumberedEvent]) -> 
     }
     let cars: Vec<String> = outcome
         .awaiting_rerun()
-        .filter_map(|run| run.car.map(|car| format!("#{}", car.0)))
+        .filter_map(|run| run.car.map(|car| format!("#{}", numbers.label(car))))
         .collect();
     if cars.is_empty() {
         return Ok(());
@@ -449,7 +493,43 @@ fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
         outcome: compute(&info.config, &state.log, state.clock.map(|c| c.time)),
         entries: state.entries.clone(),
         auto_queue: state.auto.view(&state.entries),
+        numbers: state.numbers.list(),
     }
+}
+
+/// エントリーリストの車番を確かめる（重なり、長さ）。名前とクラスの前後の空白を除く。
+fn check_entries(inputs: Vec<EntryInput>) -> Result<Vec<EntryInput>> {
+    use crate::types::{MAX_ENTRIES, MAX_ENTRY_TEXT};
+    if inputs.len() > MAX_ENTRIES {
+        return Err(Error::BadRequest(format!(
+            "too many entries: {} (at most {MAX_ENTRIES})",
+            inputs.len()
+        )));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    inputs
+        .into_iter()
+        .map(|input| {
+            let number = numbers::check(&input.number)?;
+            if !seen.insert(number.clone()) {
+                return Err(Error::BadRequest(format!(
+                    "car number \"{number}\" is entered twice"
+                )));
+            }
+            let name = input.name.trim().to_string();
+            let class = input.class.trim().to_string();
+            if name.chars().count() > MAX_ENTRY_TEXT || class.chars().count() > MAX_ENTRY_TEXT {
+                return Err(Error::BadRequest(format!(
+                    "name or class of car number \"{number}\" is longer than {MAX_ENTRY_TEXT} characters"
+                )));
+            }
+            Ok(EntryInput {
+                number,
+                name,
+                class,
+            })
+        })
+        .collect()
 }
 
 fn unix_millis() -> i64 {
@@ -677,6 +757,81 @@ mod tests {
             .unwrap();
         hub.set_active_session(first).unwrap();
         assert_eq!(hub.active_session(), Some(first));
+    }
+
+    fn input(number: &str) -> EntryInput {
+        EntryInput {
+            number: number.into(),
+            name: String::new(),
+            class: String::new(),
+        }
+    }
+
+    #[test]
+    fn car_numbers_are_allocated_and_restored() {
+        use crate::numbers::LABELED_BASE;
+        let path = std::env::temp_dir().join(format!("lapper-numbers-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let id = {
+            let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+            let id = hub.create_session(new_session()).unwrap().id;
+            let entries = hub
+                .set_entries(
+                    id,
+                    vec![input("12"), input(" 12A "), input("007"), input("7")],
+                )
+                .unwrap();
+            let cars: Vec<CarId> = entries.iter().map(|entry| entry.car).collect();
+            assert_eq!(
+                cars,
+                [
+                    CarId(12),
+                    CarId(LABELED_BASE),
+                    CarId(LABELED_BASE + 1),
+                    CarId(7)
+                ]
+            );
+            // 割り込みで入れる車番も、同じ車番なら同じ車、新しければ次の車
+            assert_eq!(hub.car_number(id, "12A").unwrap().car, CarId(LABELED_BASE));
+            assert_eq!(
+                hub.car_number(id, "12a").unwrap().car,
+                CarId(LABELED_BASE + 2)
+            );
+            assert_eq!(hub.car_number(id, "3").unwrap().car, CarId(3));
+            // エントリーリストから外しても、車番の車は変わらない
+            hub.set_entries(id, vec![input("007")]).unwrap();
+            id
+        };
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        let numbers = hub.snapshot(id).unwrap().numbers.clone();
+        let labels: Vec<&str> = numbers.iter().map(|n| n.number.as_str()).collect();
+        assert_eq!(labels, ["12A", "007", "12a"]);
+        assert_eq!(hub.car_number(id, "12A").unwrap().car, CarId(LABELED_BASE));
+        assert_eq!(
+            hub.car_number(id, "X").unwrap().car,
+            CarId(LABELED_BASE + 3)
+        );
+        drop(hub);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    #[test]
+    fn entries_with_bad_numbers_are_rejected() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        for entries in [
+            vec![input("12A"), input(" 12A")],
+            vec![input("")],
+            vec![input(&"1".repeat(17))],
+        ] {
+            assert!(matches!(
+                hub.set_entries(id, entries),
+                Err(Error::BadRequest(_))
+            ));
+        }
+        assert!(hub.snapshot(id).unwrap().numbers.is_empty());
     }
 
     #[test]

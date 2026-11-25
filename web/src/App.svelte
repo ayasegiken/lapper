@@ -6,6 +6,7 @@
   import OperatorScreen from './lib/operate/OperatorScreen.svelte'
   import QueueView from './lib/QueueView.svelte'
   import TimesView from './lib/TimesView.svelte'
+  import { carNumbers } from './lib/car.svelte'
 
   // 見る人向けの画面のタブ。運営の画面は `#operate`（見る人向けの画面からはリンクしない）
   const views = [
@@ -70,13 +71,17 @@
   $effect(() => {
     if (selectedId === null) return
     snapshot = null
+    carNumbers.set([])
     lostAt = null
     courseClock.reset()
     // $effect の中で connection を読むと購読し直してしまうので、つながっていたかはここで覚える
     let wasOpen = false
     const unsubscribe = subscribe(
       selectedId,
-      (s) => (snapshot = s),
+      (s) => {
+        carNumbers.set(s.numbers)
+        snapshot = s
+      },
       (state) => {
         if (state === 'open') {
           lostAt = null

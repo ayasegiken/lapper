@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::autoqueue::AutoState;
 use crate::error::{Error, Result};
+use crate::numbers::CarNumbers;
 use crate::types::{Entry, NumberedEvent, SessionInfo};
 
 /// 読み込んだセッション。
@@ -19,6 +20,7 @@ pub struct Loaded {
     pub log: Vec<Event>,
     pub entries: Vec<Entry>,
     pub auto: AutoState,
+    pub numbers: CarNumbers,
 }
 
 /// データベースの形式の版（`PRAGMA user_version`）。形式を変えたら上げる。
@@ -26,7 +28,8 @@ pub struct Loaded {
 /// - 1: セッションとイベント
 /// - 2: エントリーリストと自動の列入れを足した（1 からは表を足すだけで移れる）
 /// - 3: 計測中のセッションを足した（1 と 2 からは表を足すだけで移れる）
-pub const VERSION: i64 = 3;
+/// - 4: 数字だけでない車番と車の対応を足した（1〜3 からは表を足すだけで移れる）
+pub const VERSION: i64 = 4;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -63,6 +66,13 @@ CREATE TABLE IF NOT EXISTS auto_queue (
     next_index INTEGER NOT NULL,
     heat_start INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS car_numbers (
+    session_id INTEGER NOT NULL REFERENCES sessions (id),
+    number     TEXT    NOT NULL, -- 車番（数字だけでないもの）
+    car        INTEGER NOT NULL, -- 割り当てた車（crate::numbers::LABELED_BASE から）
+    PRIMARY KEY (session_id, number),
+    UNIQUE (session_id, car)
+);
 CREATE TABLE IF NOT EXISTS active_session (
     singleton  INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ
     session_id INTEGER NOT NULL REFERENCES sessions (id)
@@ -98,8 +108,8 @@ impl Store {
             }
             conn.execute_batch(SCHEMA)?;
             conn.pragma_update(None, "user_version", VERSION)?;
-        } else if version == 1 || version == 2 {
-            // 1 と 2 からは、新しい表を足すだけ
+        } else if (1..VERSION).contains(&version) {
+            // 前の版からは、新しい表を足すだけ
             conn.execute_batch(SCHEMA)?;
             conn.pragma_update(None, "user_version", VERSION)?;
         } else if version != VERSION {
@@ -218,9 +228,30 @@ impl Store {
                 log: self.events(id)?,
                 entries: self.entries(id)?,
                 auto: self.auto_queue(id)?,
+                numbers: self.car_numbers(id)?,
             });
         }
         Ok(sessions)
+    }
+
+    /// 数字だけでない車番と、割り当てた車。
+    fn car_numbers(&self, session: i64) -> Result<CarNumbers> {
+        let mut select = self
+            .conn
+            .prepare("SELECT number, car FROM car_numbers WHERE session_id = ?1")?;
+        let rows = select.query_map([session], |row| {
+            Ok((row.get::<_, String>(0)?, CarId(row.get::<_, u32>(1)?)))
+        })?;
+        Ok(CarNumbers::new(rows.collect::<rusqlite::Result<Vec<_>>>()?))
+    }
+
+    /// 数字だけでない車番に割り当てた車を保存する。
+    pub fn add_car_number(&self, session: i64, number: &str, car: CarId) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO car_numbers (session_id, number, car) VALUES (?1, ?2, ?3)",
+            params![session, number, car.0],
+        )?;
+        Ok(())
     }
 
     /// エントリーリストを置き換える。
@@ -370,7 +401,7 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             SCHEMA
-                .split("CREATE TABLE IF NOT EXISTS active_session")
+                .split("CREATE TABLE IF NOT EXISTS car_numbers")
                 .next()
                 .unwrap(),
         )
@@ -385,6 +416,13 @@ mod tests {
         store.set_active_session(id).unwrap();
         store.set_active_session(id).unwrap();
         assert_eq!(store.active_session().unwrap(), Some(id));
+        store
+            .add_car_number(id, "12A", CarId(crate::numbers::LABELED_BASE))
+            .unwrap();
+        assert_eq!(
+            store.load().unwrap()[0].numbers.lookup("12A"),
+            Some(CarId(crate::numbers::LABELED_BASE))
+        );
     }
 
     #[test]

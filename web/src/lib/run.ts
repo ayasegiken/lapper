@@ -2,11 +2,12 @@
 
 import type { Run } from './bindings/Run'
 import type { Snapshot } from './bindings/Snapshot'
+import { carLabel } from './car.svelte'
 import { formatTime } from './format'
 
 /** 走行の車番の表示（`#12`、車番なしなら `車なし`）。 */
 export function carName(run: Run): string {
-  return run.car == null ? '車なし' : `#${run.car}`
+  return run.car == null ? '車なし' : carLabel(run.car)
 }
 
 /** 走行が最後に通過したポジション（スタートは必ず通過している）。 */
@@ -76,12 +77,12 @@ export function awaitingRerun(snapshot: Snapshot): Run[] {
 export function expectedAt(snapshot: Snapshot, position: number, positions: number): string {
   if (position === 0) {
     const next = snapshot.outcome.queue[0]
-    return next == null ? '列が空（車なしで記録）' : `#${next} の通過待機中`
+    return next == null ? '列が空（車なしで記録）' : `${carLabel(next)} の通過待機中`
   }
   // 走行はスタートの時刻順なので、最初に見つかったものがいちばん先にスタートした車
   const run = snapshot.outcome.runs.find(
     (r) => r.status.type === 'Running' && r.passes.slice(position).every((slot) => slot.type !== 'Passed'),
   )
   if (!run) return position === positions - 1 ? 'コース上に車なし' : '区間上に車なし'
-  return run.car == null ? '車番なしの走行の通過待機中' : `#${run.car} の通過待機中`
+  return run.car == null ? '車番なしの走行の通過待機中' : `${carLabel(run.car)} の通過待機中`
 }

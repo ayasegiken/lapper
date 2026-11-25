@@ -7,6 +7,7 @@
   import type { SessionInfo } from './bindings/SessionInfo'
   import type { Snapshot } from './bindings/Snapshot'
   import EntryName from './EntryName.svelte'
+  import { carLabel, carNumbers } from './car.svelte'
   import { dequeue } from './operate/actions'
   import { keyboard } from './operate/keyboard.svelte'
   import { movable as movableIn, queueOrder } from './queueOrder.svelte'
@@ -177,7 +178,7 @@
           <button
             type="button"
             class="handle"
-            aria-label="#{car} をつかんで動かす"
+            aria-label="{carLabel(car)} をつかんで動かす"
             title={movable(i) ? 'つかんで上下に動かす' : '同じ車が先にいるので動かせません'}
             disabled={!movable(i)}
             onpointerdown={(e) => grab(e, i)}
@@ -188,23 +189,23 @@
           >
           <span class="order">{i === 0 ? '次' : i + 1}</span>
           <span class="who">
-            <span class="car">{car}{#if isRerun(i)}<span class="rerun">再出走</span>{/if}</span>
+            <span class="car">{carNumbers.label(car)}{#if isRerun(i)}<span class="rerun">再出走</span>{/if}</span>
             <EntryName {snapshot} {car} />
           </span>
           <span class="actions">
             <button
               type="button"
-              aria-label="#{car} を 1 つ前へ"
+              aria-label="{carLabel(car)} を 1 つ前へ"
               disabled={i === 0 || !movable(i)}
               onclick={() => move(i, i - 1)}>▲</button
             >
             <button
               type="button"
-              aria-label="#{car} を 1 つ後ろへ"
+              aria-label="{carLabel(car)} を 1 つ後ろへ"
               disabled={i === queue.length - 1 || !movable(i)}
               onclick={() => move(i, i + 1)}>▼</button
             >
-            <button type="button" class="remove" aria-label="#{car} を列から外す" onclick={() => dequeue(session, car)}
+            <button type="button" class="remove" aria-label="{carLabel(car)} を列から外す" onclick={() => dequeue(session, car)}
               >×</button
             >
           </span>
@@ -226,7 +227,7 @@
     <ol class="chips" start="2">
       {#each queue.slice(1) as car, i (i)}
         <li>
-          <span>{car}</span>
+          <span>{carNumbers.label(car)}</span>
           {#if isRerun(i + 1)}<span class="rerun">再出走</span>{/if}
           <EntryName {snapshot} {car} />
         </li>

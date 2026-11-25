@@ -9,7 +9,8 @@
 //! | PUT | `/api/active-session` | 計測中のセッションを切り替える（[`SetActiveSession`]）。今の計測中のセッションが中断していなければ 409 |
 //! | POST | `/api/sessions/{id}/events` | イベントを追記する（[`AppendEvents`]）。届き済みの番号のイベントは無視する |
 //! | POST | `/api/sessions/{id}/clock` | コースの時計の時刻を知らせる（[`ClockSync`]） |
-//! | PUT | `/api/sessions/{id}/entries` | エントリーリストを置き換える（[`Entry`] の配列） |
+//! | PUT | `/api/sessions/{id}/entries` | エントリーリストを置き換える（[`EntryInput`] の配列）。置き換えた [`Entry`] の配列を返す |
+//! | POST | `/api/sessions/{id}/car-numbers` | 車番の車を求める（[`NewCarNumber`] → [`CarNumber`]）。数字だけでない車番にまだ車がなければ割り当てる |
 //! | POST | `/api/sessions/{id}/auto-queue` | 自動の列入れを変える（[`AutoQueueChange`]） |
 //! | GET | `/api/sessions/{id}/snapshot` | 最新の計算結果（[`Snapshot`]） |
 //! | GET | `/api/sessions/{id}/stream` | 計算結果の SSE。接続時と、結果が変わるたびに `snapshot` イベントを、[`HEARTBEAT`] ごとに `heartbeat` イベントを送る |
@@ -33,8 +34,8 @@ use tower_http::set_header::SetResponseHeader;
 use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::types::{
-    ActiveSession, AppendEvents, Appended, AutoQueue, AutoQueueChange, ClockSync, Entry, Heartbeat,
-    NewSession, SessionInfo, SetActiveSession, Snapshot,
+    ActiveSession, AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry,
+    EntryInput, Heartbeat, NewCarNumber, NewSession, SessionInfo, SetActiveSession, Snapshot,
 };
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
@@ -52,6 +53,7 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
         .route("/sessions/{id}/events", post(append_events))
         .route("/sessions/{id}/clock", post(set_clock))
         .route("/sessions/{id}/entries", put(set_entries))
+        .route("/sessions/{id}/car-numbers", post(car_number))
         .route("/sessions/{id}/auto-queue", post(change_auto_queue))
         .route("/sessions/{id}/snapshot", get(get_snapshot))
         .route("/sessions/{id}/stream", get(stream));
@@ -125,9 +127,17 @@ async fn set_clock(
 async fn set_entries(
     State(hub): State<Arc<Hub>>,
     UrlPath(id): UrlPath<i64>,
-    Json(entries): Json<Vec<Entry>>,
+    Json(entries): Json<Vec<EntryInput>>,
 ) -> Result<Json<Vec<Entry>>> {
     Ok(Json(hub.set_entries(id, entries)?))
+}
+
+async fn car_number(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<NewCarNumber>,
+) -> Result<Json<CarNumber>> {
+    Ok(Json(hub.car_number(id, &body.number)?))
 }
 
 async fn change_auto_queue(

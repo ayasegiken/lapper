@@ -6,7 +6,7 @@ import type { CarId } from "./CarId";
  */
 export type Entry = { 
 /**
- * 車番。エントリーリストの中で重ならない。
+ * 車。エントリーリストの中で重ならない。車番は [`Snapshot::numbers`] で引く。
  */
 car: CarId, 
 /**

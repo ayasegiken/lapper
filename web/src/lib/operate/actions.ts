@@ -3,12 +3,13 @@
 import type { Run } from '../bindings/Run'
 import type { SessionInfo } from '../bindings/SessionInfo'
 import { positionName } from '../format'
+import { carLabel } from '../car.svelte'
 import { outbox } from '../outbox.svelte'
 import { carName, lastPosition } from '../run'
 
 /** 出走待ちの列から車を外す（確認あり）。外したら `true`。 */
 export function dequeue(session: SessionInfo, car: number): boolean {
-  if (!confirm(`#${car} を出走待ちの列から外しますか？`)) return false
+  if (!confirm(`${carLabel(car)} を出走待ちの列から外しますか？`)) return false
   outbox.send(session.id, [{ event: { type: 'Dequeue', car, at: 0 }, atNow: true }])
   return true
 }

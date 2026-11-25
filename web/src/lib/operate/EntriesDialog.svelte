@@ -5,10 +5,11 @@
 -->
 <script lang="ts">
   import { fetchSessions, fetchSnapshot, putEntries } from '../api'
-  import type { Entry } from '../bindings/Entry'
+  import type { EntryInput } from '../bindings/EntryInput'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
-  import { decodeText, downloadTemplate, parseTable, readCar, readEntries } from '../entries'
+  import { normalizeNumber, numberProblem } from '../car.svelte'
+  import { decodeText, downloadTemplate, inputsOf, parseTable, readEntries } from '../entries'
 
   let {
     open = $bindable(),
@@ -41,19 +42,19 @@
   let pasted = $state('')
   let fileName = $state<string | null>(null)
   /** まとめて入力で読み取ったもの（まだ表に入れていない）。 */
-  let read = $state<{ entries: Entry[]; problems: string[] } | null>(null)
+  let read = $state<{ entries: EntryInput[]; problems: string[] } | null>(null)
   let others = $state<SessionInfo[]>([])
   let copyFrom = $state<number | null>(null)
   let nextKey = 0
 
-  function toRow(entry: Entry): Row {
-    return { key: nextKey++, car: String(entry.car), name: entry.name, class: entry.class }
+  function toRow(entry: EntryInput): Row {
+    return { key: nextKey++, car: entry.number, name: entry.name, class: entry.class }
   }
 
   $effect(() => {
     if (open && !dialog.open) {
       // 開くたびに、今のリストから始める
-      rows = snapshot.entries.map(toRow)
+      rows = inputsOf(snapshot).map(toRow)
       view = 'table'
       dirty = false
       error = null
@@ -65,17 +66,16 @@
     if (!open && dialog.open) dialog.close()
   })
 
-  /** 行ごとの問題（車番が読めない、ほかの行と重なる）。 */
+  /** 行ごとの問題（車番がない・長すぎる、ほかの行と重なる）。車番は全角の英数字を半角にして比べる。 */
   let rowProblems = $derived.by(() => {
-    const seen = new Map<number, number>()
-    for (const row of rows) {
-      const car = readCar(row.car)
-      if (car !== null) seen.set(car, (seen.get(car) ?? 0) + 1)
-    }
-    return rows.map((row) => {
-      const car = readCar(row.car)
-      if (car === null) return '車番を入れてください'
-      if ((seen.get(car) ?? 0) > 1) return '車番が重なっています'
+    const numbers = rows.map((row) => normalizeNumber(row.car))
+    const seen = new Map<string, number>()
+    for (const number of numbers) seen.set(number, (seen.get(number) ?? 0) + 1)
+    return numbers.map((number) => {
+      if (number === '') return '車番を入れてください'
+      const problem = numberProblem(number)
+      if (problem) return problem
+      if ((seen.get(number) ?? 0) > 1) return '車番が重なっています'
       return null
     })
   })
@@ -138,7 +138,7 @@
     try {
       const other = await fetchSnapshot(copyFrom)
       read = {
-        entries: other.entries,
+        entries: inputsOf(other),
         problems: other.entries.length === 0 ? ['そのセッションにはエントリーリストがありません'] : [],
       }
     } catch (e) {
@@ -153,7 +153,7 @@
     try {
       await putEntries(
         session.id,
-        rows.map((row) => ({ car: readCar(row.car)!, name: row.name, class: row.class })),
+        rows.map((row) => ({ number: normalizeNumber(row.car), name: row.name, class: row.class })),
       )
       dirty = false
       open = false
@@ -215,7 +215,7 @@
               <td>
                 <input
                   class="car"
-                  inputmode="numeric"
+                  autocomplete="off"
                   bind:value={row.car}
                   oninput={edited}
                   aria-label="{i + 1} 番目の車番"
@@ -346,7 +346,7 @@
               </thead>
               <tbody>
                 {#each read.entries as entry, i (i)}
-                  <tr><td>{entry.car}</td><td>{entry.name}</td><td>{entry.class}</td></tr>
+                  <tr><td>{entry.number}</td><td>{entry.name}</td><td>{entry.class}</td></tr>
                 {/each}
               </tbody>
             </table>

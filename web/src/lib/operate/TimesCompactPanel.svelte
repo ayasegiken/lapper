@@ -3,6 +3,7 @@
   import type { Run } from '../bindings/Run'
   import type { Snapshot } from '../bindings/Snapshot'
   import { formatTime } from '../format'
+  import { carLabel } from '../car.svelte'
   import EntryName from '../EntryName.svelte'
   import { describePenalty } from '../penalty.svelte'
   import { resultText, withHeats } from '../run'
@@ -55,7 +56,7 @@
         {@const time = total(run)}
         <tr class={run.status.type}>
           <td class="car">
-            {run.car == null ? '—' : `#${run.car}`}
+            {run.car == null ? '—' : carLabel(run.car)}
             <EntryName {snapshot} car={run.car} />
           </td>
           <td class="num">{heat ?? '—'}</td>

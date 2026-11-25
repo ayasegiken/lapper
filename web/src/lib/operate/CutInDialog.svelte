@@ -5,7 +5,7 @@
 <script lang="ts">
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
-  import { parseCar } from '../car'
+  import { carNumbers, normalizeNumber, numberProblem, resolveCar } from '../car.svelte'
   import { entryOf } from '../entries'
   import { enqueue } from './actions'
 
@@ -13,21 +13,35 @@
 
   let dialog: HTMLDialogElement
   let input: HTMLInputElement
-  let carInput = $state<number | null>(null)
-  let car = $derived(parseCar(carInput))
+  let text = $state('')
+  let number = $derived(normalizeNumber(text))
+  let problem = $derived(number === '' ? null : numberProblem(number))
+  /** 車番の車。まだ車のない（数字だけでない）車番なら `null`（列に入れるときにサーバーが割り当てる）。 */
+  let car = $derived(number === '' ? null : carNumbers.lookup(number))
   let entry = $derived(entryOf(snapshot, car))
+  let busy = $state(false)
+  let error = $state<string | null>(null)
 
   function show() {
-    carInput = null
+    text = ''
+    error = null
     dialog.showModal()
     input.focus()
   }
 
-  function submit(event: SubmitEvent) {
+  async function submit(event: SubmitEvent) {
     event.preventDefault()
-    if (car === null) return
-    enqueue(session, car)
-    dialog.close()
+    if (number === '' || problem) return
+    busy = true
+    error = null
+    try {
+      enqueue(session, await resolveCar(session.id, number))
+      dialog.close()
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      busy = false
+    }
   }
 </script>
 
@@ -41,18 +55,21 @@
   <form onsubmit={submit}>
     <input
       bind:this={input}
-      type="number"
-      inputmode="numeric"
-      min="0"
+      type="text"
+      autocomplete="off"
       placeholder="車番"
       aria-label="列に入れる車番"
-      bind:value={carInput}
+      bind:value={text}
       required
     />
-    <button class="primary" disabled={car === null}>列に入れる</button>
+    <button class="primary" disabled={number === '' || problem !== null || busy}>列に入れる</button>
   </form>
-  <p class="found">
-    {#if car === null}
+  <p class="found" class:error={problem || error} role={error ? 'alert' : undefined}>
+    {#if error}
+      列に入れられませんでした（{error}）
+    {:else if problem}
+      {problem}
+    {:else if number === ''}
       &nbsp;
     {:else if entry}
       エントリーリストの車です: {entry.class ? `${entry.class} ` : ''}{entry.name}
@@ -62,6 +79,7 @@
   </p>
   <p class="muted">
     出走待ちの列の最後に入ります。順番は、列の取っ手をつかんで動かしてください。<br />
+    車番には英字も使えます（<code>12A</code> など）。大文字と小文字、先頭の 0 は区別します。<br />
     エントリーリストにある車は、エントリーリストの「列へ」からも入れられます。
   </p>
 </dialog>
@@ -112,6 +130,9 @@
   .found {
     margin: 0.5rem 0;
     font-size: 0.875rem;
+  }
+  .found.error {
+    color: var(--warn);
   }
   .muted {
     margin: 0.5rem 0 0;

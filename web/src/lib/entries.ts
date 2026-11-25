@@ -1,8 +1,9 @@
 // エントリーリスト: 車番からの引き当てと、表計算からの貼り付けや CSV ファイルの読み取り。
 
 import type { Entry } from './bindings/Entry'
+import type { EntryInput } from './bindings/EntryInput'
 import type { Snapshot } from './bindings/Snapshot'
-import { parseCar } from './car'
+import { normalizeNumber, numberProblem } from './car.svelte'
 
 const maps = new WeakMap<Entry[], Map<number, Entry>>()
 
@@ -15,6 +16,12 @@ export function entryOf(snapshot: Snapshot, car: number | null | undefined): Ent
     maps.set(snapshot.entries, map)
   }
   return map.get(car)
+}
+
+/** セッションのエントリーリストを、車番の文字列で（編集やコピーのため）。 */
+export function inputsOf(snapshot: Snapshot): EntryInput[] {
+  const numbers = new Map(snapshot.numbers.map((n) => [n.car, n.number]))
+  return snapshot.entries.map((e) => ({ number: numbers.get(e.car) ?? String(e.car), name: e.name, class: e.class }))
 }
 
 /** ファイルの中身を文字列にする。UTF-8 として読めなければ Shift_JIS（Excel で保存した CSV など）として読む。 */
@@ -70,12 +77,6 @@ export function parseTable(text: string): string[][] {
   return rows.filter((r) => r.some((c) => c.trim() !== ''))
 }
 
-/** 全角の数字を半角にして、車番として読む。 */
-export function readCar(text: string): number | null {
-  const digits = text.trim().replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
-  return /^\d+$/.test(digits) ? parseCar(Number(digits)) : null
-}
-
 const HEADERS = {
   car: /車番|ゼッケン|番号|^no\.?$|^car|^number/i,
   name: /エントリー名|名前|氏名|ドライバー|^name|^entrant/i,
@@ -83,13 +84,15 @@ const HEADERS = {
 }
 
 /**
- * 行と列からエントリーを読む。1 行目の 1 列目が車番として読めなければ見出しの行とみなし、見出しから列を決める
- * （車番・エントリー名・クラス）。見出しがなければ、1 列目が車番、2 列目がエントリー名、3 列目がクラス。
+ * 行と列からエントリーを読む。1 行目に見出し（車番・エントリー名・クラスなど）があれば、見出しから列を決める。
+ * 見出しがなければ、1 列目が車番、2 列目がエントリー名、3 列目がクラス。
+ * 車番は、全角の英数字を半角にし、前後の空白を除く（英字を含んでもよい）。
  */
-export function readEntries(rows: string[][]): { entries: Entry[]; problems: string[] } {
+export function readEntries(rows: string[][]): { entries: EntryInput[]; problems: string[] } {
   let columns = { car: 0, name: 1, class: 2 }
   let first = 0
-  if (rows.length > 0 && readCar(rows[0][0] ?? '') === null) {
+  const patterns = Object.values(HEADERS)
+  if (rows.length > 0 && rows[0].some((h) => patterns.some((p) => p.test(h.trim())))) {
     const header = rows[0].map((h) => h.trim())
     const find = (pattern: RegExp, fallback: number) => {
       const i = header.findIndex((h) => pattern.test(h))
@@ -98,17 +101,17 @@ export function readEntries(rows: string[][]): { entries: Entry[]; problems: str
     columns = { car: find(HEADERS.car, 0), name: find(HEADERS.name, 1), class: find(HEADERS.class, 2) }
     first = 1
   }
-  const entries: Entry[] = []
+  const entries: EntryInput[] = []
   const problems: string[] = []
   rows.slice(first).forEach((row, i) => {
     const line = first + i + 1
-    const raw = row[columns.car] ?? ''
-    const car = readCar(raw)
-    if (car === null) {
-      problems.push(`${line} 行目: 車番「${raw.trim()}」を読めません`)
+    const number = normalizeNumber(row[columns.car] ?? '')
+    const problem = numberProblem(number)
+    if (problem) {
+      problems.push(`${line} 行目: ${problem}`)
       return
     }
-    entries.push({ car, name: (row[columns.name] ?? '').trim(), class: (row[columns.class] ?? '').trim() })
+    entries.push({ number, name: (row[columns.name] ?? '').trim(), class: (row[columns.class] ?? '').trim() })
   })
   return { entries, problems }
 }

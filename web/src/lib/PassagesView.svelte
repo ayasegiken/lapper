@@ -7,9 +7,10 @@
   import type { CarChoice } from './bindings/CarChoice'
   import type { PassageReport } from './bindings/PassageReport'
   import type { Snapshot } from './bindings/Snapshot'
-  import { parseCar } from './car'
+  import { carLabel, normalizeNumber, resolveCar } from './car.svelte'
   import { formatClock, formatTime, positionName } from './format'
   import { outbox } from './outbox.svelte'
+  import { carName } from './run'
 
   let {
     session,
@@ -19,7 +20,8 @@
 
   /** 修正している通過記録（その通過が割り当てられた走行の車番を直す）。 */
   let editing = $state<{ passage: number; run: RunId } | null>(null)
-  let carInput = $state<number | null>(null)
+  let carInput = $state('')
+  let carError = $state<string | null>(null)
 
   /** 表示するゲート。空ならすべてのゲートを表示する。 */
   let shown = $state<number[]>([])
@@ -45,7 +47,7 @@
     switch (d.type) {
       case 'Assigned': {
         const car = runs.get(d.run)?.car
-        const who = car == null ? '車なし' : `#${car}`
+        const who = car == null ? '車なし' : carLabel(car)
         return `${who} の${positionName(d.position, positions)}`
       }
       case 'Debounced':
@@ -62,9 +64,9 @@
   function describeCar(run: Run): string {
     switch (run.car_source) {
       case 'Queue':
-        return `#${run.car}（出走待ちの列から）`
+        return `${carName(run)}（出走待ちの列から）`
       case 'Manual':
-        return run.car == null ? '車なし（指定）' : `#${run.car}（指定）`
+        return run.car == null ? '車なし（指定）' : `${carLabel(run.car)}（指定）`
       case 'Unassigned':
         return '車なし'
     }
@@ -76,7 +78,8 @@
 
   function edit(p: PassageReport, run: RunId) {
     editing = { passage: p.id, run }
-    carInput = null
+    carInput = ''
+    carError = null
   }
 
   function setCar(car: CarChoice) {
@@ -85,11 +88,13 @@
     editing = null
   }
 
-  function setCarFromInput(event: SubmitEvent) {
+  async function setCarFromInput(event: SubmitEvent) {
     event.preventDefault()
-    const car = parseCar(carInput)
-    if (car !== null) {
-      setCar({ type: 'Car', car })
+    carError = null
+    try {
+      setCar({ type: 'Car', car: await resolveCar(session.id, carInput) })
+    } catch (e) {
+      carError = e instanceof Error ? e.message : String(e)
     }
   }
 </script>
@@ -157,18 +162,18 @@
                 <form onsubmit={setCarFromInput}>
                   <span>走行 No.{editing.run} の車番（いま: {run ? describeCar(run) : '不明'}）</span>
                   <input
-                    type="number"
-                    inputmode="numeric"
-                    min="0"
+                    type="text"
+                    autocomplete="off"
                     placeholder="車番"
                     aria-label="この走行の車番"
                     bind:value={carInput}
                   />
-                  <button disabled={parseCar(carInput) === null}>この車にする</button>
+                  <button disabled={normalizeNumber(carInput) === ''}>この車にする</button>
                   <button type="button" onclick={() => setCar({ type: 'NoCar' })}>車なし</button>
                   <button type="button" onclick={() => setCar({ type: 'Auto' })}>自動割当てに戻す</button>
                   <button type="button" onclick={() => (editing = null)}>やめる</button>
                 </form>
+                {#if carError}<p class="car-error" role="alert">{carError}</p>{/if}
               </td>
             </tr>
           {/if}
@@ -246,6 +251,10 @@
   }
   .editor input {
     width: 6rem;
+  }
+  .car-error {
+    margin: 0.25rem 0 0;
+    color: var(--warn);
   }
   .empty {
     color: var(--muted);

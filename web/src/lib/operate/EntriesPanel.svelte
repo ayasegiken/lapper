@@ -9,6 +9,7 @@
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import { entryOf } from '../entries'
+  import { carLabel, carNumbers } from '../car.svelte'
   import { enqueue as enqueueCar } from './actions'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
@@ -45,7 +46,7 @@
   }
 
   function nextHeat() {
-    const left = auto.next === null ? '' : `まだ列に入れていないエントリーがあります（次は #${auto.next}）。`
+    const left = auto.next === null ? '' : `まだ列に入れていないエントリーがあります（次は ${carLabel(auto.next)}）。`
     if (!confirm(`${left}${auto.heat + 1} 本目を始めて、エントリーリストの先頭から列に入れますか？`)) return
     void change({ type: 'NextHeat', from: auto.heat })
   }
@@ -60,7 +61,7 @@
   {#if entries.length === 0}
     エントリーリストがありません。下の帯の「設定」の「エントリーリストを編集」から入れてください。
   {:else if auto.next !== null}
-    次に入れる車: #{auto.next}{next?.name ? ` ${next.name}` : ''}
+    次に入れる車: {carLabel(auto.next)}{next?.name ? ` ${next.name}` : ''}
     {#if auto.enabled && queued.has(auto.next)}
       （前の本目の分がまだ列にいるので、スタートするまで待ちます）
     {/if}
@@ -82,7 +83,7 @@
     {#each entries as entry, i (entry.car)}
       <li class:next={auto.next === entry.car}>
         <span class="order">{i + 1}</span>
-        <span class="car">{entry.car}</span>
+        <span class="car">{carNumbers.label(entry.car)}</span>
         <span class="who">
           {#if entry.class}<span class="class">{entry.class}</span>{/if}
           <span class="name">{entry.name}</span>
@@ -97,14 +98,14 @@
           {:else}
             <button
               type="button"
-              aria-label="#{entry.car} を、自動の列入れで次に入れる車にする"
+              aria-label="{carLabel(entry.car)} を、自動の列入れで次に入れる車にする"
               disabled={busy}
               onclick={() => change({ type: 'SetNext', car: entry.car })}>次に</button
             >
           {/if}
           <button
             type="button"
-            aria-label="#{entry.car} を出走待ちの列の最後に入れる"
+            aria-label="{carLabel(entry.car)} を出走待ちの列の最後に入れる"
             disabled={queued.has(entry.car)}
             onclick={() => enqueue(entry.car)}>列へ</button
           >
