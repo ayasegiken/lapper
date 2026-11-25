@@ -238,7 +238,7 @@ impl Hub {
         let session = self.get(id)?;
         let mut state = session.state.lock().unwrap();
         let clock = state.clock.map(|clock| clock.running());
-        let after_passages = state.after_passages();
+        let after_log = state.after_log();
         let mut next_id = state.next_passage_id();
         let mut stamped = false;
         for numbered in &mut events {
@@ -248,15 +248,15 @@ impl Hub {
                 match &mut numbered.event {
                     // 通過はその時刻のまま（ほかの通過との前後は計算で並べ直す）
                     Event::Passage(passage) => {
-                        passage.time = clock.or(after_passages).unwrap_or(0);
+                        passage.time = clock.or(after_log).unwrap_or(0);
                     }
-                    // 列の操作などは、すでに届いた通過より後にする（すでに始まった走行の車を変えないように）
+                    // 列の操作などは、すでに届いたイベントより後にする（すでに始まった走行の車を変えず、先にした列の操作の後に効くように）
                     event => {
                         let at = at_mut(event).ok_or_else(|| {
                             Error::BadRequest("at_now is for events with a time".into())
                         })?;
                         // Option の比較では None < Some なので、片方しかなければそちらになる
-                        *at = clock.max(after_passages).unwrap_or(0);
+                        *at = clock.max(after_log).unwrap_or(0);
                     }
                 }
                 stamped = true;
@@ -272,7 +272,7 @@ impl Hub {
         check_resume(&session.info, &state.log, &events, &state.numbers)?;
         if stamped && state.clock.is_none() {
             // 計測ボックスの時刻が届いていなくても、ここからサーバーの時計でコースの時計を進める
-            state.clock = Some(Clock::new(after_passages.unwrap_or(0)));
+            state.clock = Some(Clock::new(after_log.unwrap_or(0)));
         }
         // 保存に成功したものだけをメモリーに入れる（保存とメモリーの内容をずらさない）
         let accepted = self.store.lock().unwrap().append(
@@ -373,7 +373,7 @@ impl Hub {
         if auto == state.auto {
             return Ok(());
         }
-        let at = now.max(state.after_passages()).unwrap_or(0);
+        let at = now.max(state.after_log()).unwrap_or(0);
         if !cars.is_empty() && state.clock.is_none() {
             state.clock = Some(Clock::new(at));
         }
@@ -475,15 +475,19 @@ impl Session {
 }
 
 impl State {
-    /// 届いているどの通過記録よりも後の時刻（最も遅い通過の 1 µs 後）。
+    /// 届いているどのイベントよりも後の時刻（最も遅い通過の 1 µs 後か、最も遅い列の操作などの時刻）。
     ///
     /// 同じ時刻だと列の操作が通過より先に効くので、列の操作をこれより前にすると、すでに始まった走行の車が変わってしまう。
-    fn after_passages(&self) -> Option<Micros> {
+    /// 列の操作より前にすると、その操作より先に効く（入れる前の車を動かそうとして、何も起きない）。同じ時刻の列の操作
+    /// どうしはログの順に効くので、列の操作の時刻はそのままでよい。
+    ///
+    /// サーバーを起動し直すとコースの時計がなくなるので、時計はここから進め直す。
+    fn after_log(&self) -> Option<Micros> {
         self.log
             .iter()
             .filter_map(|event| match event {
                 Event::Passage(passage) => Some(passage.time + 1),
-                _ => None,
+                event => event_at(event),
             })
             .max()
     }
@@ -536,6 +540,19 @@ fn check_resume(
         "cars stopped by the suspension have not been requeued or reported off: {}",
         cars.join(", ")
     )))
+}
+
+/// 時刻（`at`）を持つイベントなら、その時刻を返す。
+fn event_at(event: &Event) -> Option<Micros> {
+    match *event {
+        Event::Enqueue { at, .. }
+        | Event::Dequeue { at, .. }
+        | Event::MoveInQueue { at, .. }
+        | Event::ReportOff { at, .. }
+        | Event::Suspend { at }
+        | Event::Resume { at } => Some(at),
+        _ => None,
+    }
 }
 
 /// 時刻（`at`）を持つイベントなら、その時刻への可変参照を返す。
@@ -983,6 +1000,36 @@ mod tests {
         );
         bad.events[0].at_now = true;
         assert!(matches!(hub.append(id, bad), Err(Error::BadRequest(_))));
+    }
+
+    #[test]
+    fn operations_now_come_after_earlier_queue_operations_without_a_clock() {
+        // サーバーを起動し直した後（コースの時計がない）で、通過記録はまだない
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        let enqueue = |car, at| Event::Enqueue {
+            car: CarId(car),
+            at,
+        };
+        hub.append(
+            id,
+            numbered(0, vec![enqueue(1, 50 * SECOND), enqueue(2, 50 * SECOND)]),
+        )
+        .unwrap();
+        let mut now = numbered(
+            2,
+            vec![Event::MoveInQueue {
+                car: CarId(2),
+                before: Some(CarId(1)),
+                at: 0,
+            }],
+        );
+        now.events[0].at_now = true;
+        hub.append(id, now).unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(snapshot.outcome.queue, vec![CarId(2), CarId(1)]);
+        // コースの時計はそこから進める
+        assert!(hub.clock(id).unwrap().unwrap() >= 50 * SECOND);
     }
 
     #[test]
