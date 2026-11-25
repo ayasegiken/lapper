@@ -2,7 +2,8 @@
 //
 // 「通常」と「列に追加」の 2 つのモードを持つ。
 // - 通常: Tab で選ぶ対象（出走待ちの列 / コース上の車）を切り替え、↑↓ で車を選ぶ。Alt+↑↓ で列の車を動かし、
-//   Delete で列から外す。P（Shift+P で減らす）、M、D、O は、選んでいるコース上の車のパイロンタッチ、ミスコース、DNF、コースアウト。
+//   Delete で列から外す。P（Shift+P で減らす）、M、O は、選んでいるコース上の車のパイロンタッチ、ミスコース、コースアウト
+//   （DNF のキーはない。コース上の車の欄と同じく、外すならコースアウト）。
 //   Ctrl+数字は、下の帯のその番目のゲートの手動の通過。E で「列に追加」に入る。
 // - 列に追加: 数字と英字（と `-`）で車番を打ち（エントリーリストにあればその車を選ぶ）、↑↓ でエントリーリストから選び、
 //   Enter で列の最後に入れる。
@@ -163,7 +164,7 @@ class Keyboard {
     }
 
     // 選んでいるコース上の車への操作（選ぶ対象が出走待ちでも、コース上の車に効く）
-    const penaltyKeys = ['KeyP', 'KeyM', 'KeyD', 'KeyO']
+    const penaltyKeys = ['KeyP', 'KeyM', 'KeyO']
     if (penaltyKeys.includes(code) && !alt) {
       const run = this.courseRun(running)
       if (!run) {
@@ -183,10 +184,6 @@ class Keyboard {
         case 'KeyM':
           penalties.set(session.id, run, { ...penalty, miss_course: !penalty.miss_course })
           this.say(`${who} のミスコースを${penalty.miss_course ? '取り消しました' : '入れました'}`)
-          break
-        case 'KeyD':
-          penalties.set(session.id, run, { ...penalty, dnf: !penalty.dnf })
-          this.say(`${who} の DNF を${penalty.dnf ? '取り消しました' : '入れました'}`)
           break
         case 'KeyO':
           if (reportOff(session, run)) this.say(`${who} のコースアウトを報告しました`)

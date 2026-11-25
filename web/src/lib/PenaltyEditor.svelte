@@ -1,10 +1,13 @@
-<!-- 1 走行のペナルティの入力。パイロンタッチの回数を −/＋ で増減し、ミスコースと DNF を切り替える。 -->
+<!--
+  1 走行のペナルティの入力。パイロンタッチの回数を −/＋ で増減し、ミスコースと DNF を切り替える。
+  `dnf` が `false` なら DNF を出さない（コース上の車では、DNF を押しても車はコースに残るので、外すなら「コースアウト」を使う）。
+-->
 <script lang="ts">
   import type { Run } from './bindings/Run'
   import { penalties } from './penalty.svelte'
   import { carLabel } from './car.svelte'
 
-  let { session, run }: { session: number; run: Run } = $props()
+  let { session, run, dnf = true }: { session: number; run: Run; dnf?: boolean } = $props()
 
   let penalty = $derived(penalties.current(session, run))
   let car = $derived(run.car == null ? '車番なしの走行' : carLabel(run.car))
@@ -34,12 +37,14 @@
     aria-pressed={penalty.miss_course}
     onclick={() => penalties.set(session, run, { ...penalty, miss_course: !penalty.miss_course })}>MC</button
   >
-  <button
-    type="button"
-    title="完走していても未完走にする（失格など）"
-    aria-pressed={penalty.dnf}
-    onclick={() => penalties.set(session, run, { ...penalty, dnf: !penalty.dnf })}>DNF</button
-  >
+  {#if dnf}
+    <button
+      type="button"
+      title="完走していても未完走にする（失格など）"
+      aria-pressed={penalty.dnf}
+      onclick={() => penalties.set(session, run, { ...penalty, dnf: !penalty.dnf })}>DNF</button
+    >
+  {/if}
 </span>
 
 <style>
