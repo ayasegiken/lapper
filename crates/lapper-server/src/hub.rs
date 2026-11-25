@@ -17,6 +17,7 @@ use tokio::sync::watch;
 use crate::autoqueue::{self, AutoState};
 use crate::error::{Error, Result};
 use crate::numbers::{self, CarNumbers};
+use crate::passcode::Passcode;
 use crate::store::{Loaded, Store};
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, Entry, EntryInput, NewSession,
@@ -34,7 +35,14 @@ pub struct Hub {
     active: RwLock<Option<i64>>,
     /// 計測していない間に届いて、記録せずに捨てた計測ボックスの通過の数。計測を始めると 0 に戻す。
     ignored_passages: AtomicU64,
+    /// 運営パスコード（[`crate::passcode`]）。まだ決めていなければ `None`。
+    passcode: RwLock<Option<Passcode>>,
+    /// 違うパスコードへの応答を 1 つずつ、間を空けて返すためのロック（総当たりを遅くする）。
+    failed_passcodes: tokio::sync::Mutex<()>,
 }
+
+/// 違うパスコードへの応答を返すまでの時間。ほかの違うパスコードへの応答とは重ならない（合計で 1 秒に 1 回まで試せる）。
+const FAILED_PASSCODE_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Session {
     info: SessionInfo,
@@ -83,11 +91,14 @@ impl Hub {
         for loaded in store.load()? {
             sessions.insert(loaded.info.id, Arc::new(Session::new(loaded)));
         }
+        let passcode = store.passcode()?;
         Ok(Hub {
             store: Mutex::new(store),
             sessions: RwLock::new(sessions),
             active: RwLock::new(None),
             ignored_passages: AtomicU64::new(0),
+            passcode: RwLock::new(passcode),
+            failed_passcodes: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -159,6 +170,50 @@ impl Hub {
         if id.is_some() {
             self.ignored_passages.store(0, Ordering::Relaxed);
         }
+        Ok(())
+    }
+
+    /// 運営パスコードを決めてあるか。
+    pub fn passcode_set(&self) -> bool {
+        self.passcode.read().unwrap().is_some()
+    }
+
+    /// 書き込みを許すか確かめる。パスコードを決めていない、付いていない、違うなら断る。
+    /// 違うときは、ほかの違うパスコードへの応答と重ならないよう間を空けてから返す（総当たりを遅くする）。
+    pub async fn authorize(&self, given: Option<&str>) -> Result<()> {
+        let matches = match (&*self.passcode.read().unwrap(), given) {
+            (None, _) => {
+                return Err(Error::Unauthorized(
+                    "the operator passcode is not set".into(),
+                ));
+            }
+            (Some(_), None) => {
+                return Err(Error::Unauthorized(
+                    "the operator passcode is required".into(),
+                ));
+            }
+            (Some(passcode), Some(given)) => passcode.matches(given),
+        };
+        if matches {
+            return Ok(());
+        }
+        let _one_at_a_time = self.failed_passcodes.lock().await;
+        tokio::time::sleep(FAILED_PASSCODE_DELAY).await;
+        Err(Error::Unauthorized("wrong operator passcode".into()))
+    }
+
+    /// 運営パスコードを決める・変える。`was_set` は、呼ぶ側が確かめたときに決めてあったか
+    /// （変えるときに今のパスコードを確かめるのは呼ぶ側。ここでは、その後にほかの端末が先に決めていないかを見る）。
+    pub fn set_passcode(&self, new: &str, was_set: bool) -> Result<()> {
+        let passcode = Passcode::new(new)?;
+        let mut current = self.passcode.write().unwrap();
+        if current.is_some() != was_set {
+            return Err(Error::Conflict(
+                "the operator passcode was changed by someone else".into(),
+            ));
+        }
+        self.store.lock().unwrap().set_passcode(&passcode)?;
+        *current = Some(passcode);
         Ok(())
     }
 

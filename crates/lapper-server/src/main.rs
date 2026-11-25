@@ -15,6 +15,8 @@ options:
   --db PATH          SQLite database file (default: lapper.db)
   --listen ADDR      address to listen on (default: 0.0.0.0:3000)
   --web DIR          built web pages to serve (default: web/dist)
+  --reset-passcode   forget the operator passcode; the next operator
+                     screen opened sets a new one
   --box ADDR         accept timing boxes over TCP (e.g. 0.0.0.0:4000);
                      their passages go to the session where timing was
                      started on the operator screen (dropped until then)
@@ -48,6 +50,7 @@ struct Args {
     listen: String,
     web: PathBuf,
     box_addr: Option<String>,
+    reset_passcode: bool,
     new_session: Option<String>,
     intermediates: Option<usize>,
     same_gate: bool,
@@ -68,6 +71,7 @@ fn parse_args() -> Result<Args, String> {
         listen: "0.0.0.0:3000".into(),
         web: "web/dist".into(),
         box_addr: None,
+        reset_passcode: false,
         new_session: None,
         intermediates: None,
         same_gate: false,
@@ -89,6 +93,7 @@ fn parse_args() -> Result<Args, String> {
             "--listen" => args.listen = value()?,
             "--web" => args.web = value()?.into(),
             "--box" => args.box_addr = Some(value()?),
+            "--reset-passcode" => args.reset_passcode = true,
             "--new-session" => args.new_session = Some(value()?),
             "--intermediates" => {
                 let value = value()?;
@@ -183,7 +188,16 @@ async fn main() -> ExitCode {
 
 async fn run(args: Args) -> Result<(), String> {
     let store = Store::open(&args.db).map_err(|e| e.to_string())?;
+    if args.reset_passcode && store.clear_passcode().map_err(|e| e.to_string())? {
+        println!("forgot the operator passcode");
+    }
     let hub = Arc::new(Hub::open(store).map_err(|e| e.to_string())?);
+    if !hub.passcode_set() {
+        println!(
+            "the operator passcode is not set: the first operator screen opened (#operate) sets it; \
+             until then, nothing can be changed"
+        );
+    }
 
     if let Some(name) = &args.new_session {
         let session = hub

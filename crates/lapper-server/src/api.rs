@@ -1,7 +1,12 @@
 //! HTTP の API と、画面のファイルの配信。
 //!
+//! 書き込み（GET 以外）には、運営パスコードを `Authorization: Bearer <パスコード>` で付ける（[`crate::passcode`]）。
+//! パスコードを決めるまでは、決める要求のほかはすべて 401 で断る。
+//!
 //! | メソッド | パス | 内容 |
 //! |---|---|---|
+//! | GET | `/api/operator` | 運営パスコードの状態（[`OperatorStatus`]） |
+//! | PUT | `/api/operator/passcode` | 運営パスコードを決める・変える（[`SetPasscode`]）。変えるときは今のパスコードを付ける |
 //! | GET | `/api/sessions` | セッションの一覧（新しい順） |
 //! | POST | `/api/sessions` | セッションを作る（[`NewSession`]） |
 //! | POST | `/api/sessions/setup` | セッションを作る（[`SessionSetup`]。コースは標準の入力端子の割り当て） |
@@ -21,8 +26,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Path as UrlPath, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::extract::{Path as UrlPath, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -36,8 +42,8 @@ use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::types::{
     ActiveSession, AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry,
-    EntryInput, Heartbeat, NewCarNumber, NewSession, SessionInfo, SessionSetup, SetActiveSession,
-    Snapshot,
+    EntryInput, Heartbeat, NewCarNumber, NewSession, OperatorStatus, SessionInfo, SessionSetup,
+    SetActiveSession, SetPasscode, Snapshot,
 };
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
@@ -46,6 +52,8 @@ pub const HEARTBEAT: Duration = Duration::from_secs(2);
 /// API のルーター。`web_dir` を渡すと、それ以外のパスでは画面のファイルを配る。
 pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
     let api = Router::new()
+        .route("/operator", get(operator_status))
+        .route("/operator/passcode", put(set_passcode))
         .route("/sessions", get(list_sessions).post(create_session))
         .route("/sessions/setup", post(set_up_session))
         .route("/sessions/{id}", get(get_session))
@@ -59,7 +67,11 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
         .route("/sessions/{id}/car-numbers", post(car_number))
         .route("/sessions/{id}/auto-queue", post(change_auto_queue))
         .route("/sessions/{id}/snapshot", get(get_snapshot))
-        .route("/sessions/{id}/stream", get(stream));
+        .route("/sessions/{id}/stream", get(stream))
+        .layer(middleware::from_fn_with_state(
+            hub.clone(),
+            require_operator,
+        ));
     let app = Router::new().nest("/api", api).with_state(hub);
     match web_dir {
         Some(dir) => {
@@ -74,6 +86,50 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
         }
         None => app,
     }
+}
+
+/// 要求に付いている運営パスコード（`Authorization: Bearer <パスコード>`）。
+fn passcode_of(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+}
+
+/// 書き込み（GET 以外）を、運営パスコードで守る。パスコードを決める要求は、ハンドラーの中で確かめる。
+async fn require_operator(State(hub): State<Arc<Hub>>, request: Request, next: Next) -> Response {
+    let reads = request.method() == Method::GET || request.method() == Method::HEAD;
+    if reads || request.uri().path().ends_with("/operator/passcode") {
+        return next.run(request).await;
+    }
+    match hub.authorize(passcode_of(request.headers())).await {
+        Ok(()) => next.run(request).await,
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn operator_status(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Json<OperatorStatus> {
+    let passcode = passcode_of(&headers);
+    // 違うパスコードを試すのにも使えるので、書き込みと同じく間を空けて答える
+    let authorized = passcode.is_some() && hub.authorize(passcode).await.is_ok();
+    Json(OperatorStatus {
+        passcode_set: hub.passcode_set(),
+        authorized,
+    })
+}
+
+async fn set_passcode(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    Json(body): Json<SetPasscode>,
+) -> Result<StatusCode> {
+    let was_set = hub.passcode_set();
+    if was_set {
+        hub.authorize(passcode_of(&headers)).await?;
+    }
+    hub.set_passcode(&body.passcode, was_set)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn list_sessions(State(hub): State<Arc<Hub>>) -> Json<Vec<SessionInfo>> {
@@ -203,7 +259,8 @@ impl IntoResponse for Error {
             Error::NotFound => StatusCode::NOT_FOUND,
             Error::BadRequest(_) => StatusCode::BAD_REQUEST,
             Error::Conflict(_) => StatusCode::CONFLICT,
-            Error::DbVersion(_) | Error::Db(_) | Error::Json(_) => {
+            Error::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            Error::DbVersion(_) | Error::Db(_) | Error::Json(_) | Error::Internal(_) => {
                 // 内部の詳細（データベースや JSON のエラー）は応答に入れず、サーバーのログにだけ出す
                 eprintln!("internal error: {self}");
                 return (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response();

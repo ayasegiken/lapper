@@ -6,6 +6,7 @@
   import type { ConnectionState } from '../api'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
+  import { operator } from '../operator.svelte'
   import { outbox } from '../outbox.svelte'
   import PassagesView from '../PassagesView.svelte'
   import QueueView from '../QueueView.svelte'
@@ -18,6 +19,7 @@
   import { keyboard } from './keyboard.svelte'
   import KeyboardAdd from './KeyboardAdd.svelte'
   import KeyboardHelp from './KeyboardHelp.svelte'
+  import PasscodeDialog from './PasscodeDialog.svelte'
   import { queueOrder } from '../queueOrder.svelte'
   import { layout, panels, type PanelId } from './layout.svelte'
   import RecentPanel from './RecentPanel.svelte'
@@ -59,6 +61,11 @@
   const STACKED_COLUMN = 360
 
   let settingsOpen = $state(false)
+
+  // 開いたときに、運営パスコードを確かめる（決まっていない・覚えていない・違うなら、パスコードの画面を出す）
+  $effect(() => {
+    void operator.check()
+  })
   let entriesOpen = $state(false)
 
   // 並べ替えを送り終えたら、結果の列に戻す
@@ -183,6 +190,7 @@
   <KeyboardAdd {snapshot} />
 {/if}
 <KeyboardHelp />
+<PasscodeDialog />
 
 <style>
   .screen {

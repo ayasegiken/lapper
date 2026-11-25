@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::autoqueue::AutoState;
 use crate::error::{Error, Result};
 use crate::numbers::CarNumbers;
+use crate::passcode::Passcode;
 use crate::types::{Entry, NumberedEvent, SessionInfo};
 
 /// 読み込んだセッション。
@@ -140,6 +141,33 @@ impl Store {
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// 運営パスコード（salt とハッシュ）。まだ決めていなければ `None`。
+    pub fn passcode(&self) -> Result<Option<Passcode>> {
+        Ok(self
+            .conn
+            .query_row("SELECT salt, hash FROM operator_passcode", [], |row| {
+                Ok(Passcode {
+                    salt: row.get(0)?,
+                    hash: row.get(1)?,
+                })
+            })
+            .optional()?)
+    }
+
+    pub fn set_passcode(&self, passcode: &Passcode) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO operator_passcode (singleton, salt, hash) VALUES (1, ?1, ?2)
+             ON CONFLICT (singleton) DO UPDATE SET salt = excluded.salt, hash = excluded.hash",
+            [&passcode.salt, &passcode.hash],
+        )?;
+        Ok(())
+    }
+
+    /// 運営パスコードを消す（次に運営の画面を開いた人が、新しく決める）。消したら `true`。
+    pub fn clear_passcode(&self) -> Result<bool> {
+        Ok(self.conn.execute("DELETE FROM operator_passcode", [])? > 0)
     }
 
     /// 送り手 `source` のイベントをまとめて追記し、追記したイベントを返す。

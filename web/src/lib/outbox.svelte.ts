@@ -6,6 +6,7 @@
 import type { AppendEvents } from './bindings/AppendEvents'
 import type { Event } from './bindings/Event'
 import { describeError } from './errors'
+import { operator } from './operator.svelte'
 
 /**
  * 送る操作。
@@ -25,7 +26,11 @@ interface Request {
   createdAt: number
 }
 
-type Result = { type: 'ok' } | { type: 'retry' } | { type: 'rejected'; message: string }
+type Result =
+  | { type: 'ok' }
+  | { type: 'retry' }
+  | { type: 'unauthorized'; message: string }
+  | { type: 'rejected'; message: string }
 
 /** 送り直すまでの待ち時間の上限（ミリ秒）。 */
 const MAX_DELAY = 5_000
@@ -73,6 +78,13 @@ class Outbox {
     let delay = 500
     while (this.#queue.length > 0) {
       const result = await post(this.#queue[0])
+      if (result.type === 'unauthorized') {
+        // 運営パスコードを入れてもらってから、同じ要求を送り直す
+        this.retrying = true
+        operator.rejected(result.message)
+        await operator.waitForPasscode()
+        continue
+      }
       if (result.type === 'retry') {
         this.retrying = true
         await new Promise((resolve) => setTimeout(resolve, delay))
@@ -100,7 +112,7 @@ async function post({ session, body, createdAt }: Request): Promise<Result> {
   try {
     response = await fetch(`/api/sessions/${session}/events`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...operator.headers() },
       body: JSON.stringify(body),
     })
   } catch {
@@ -112,6 +124,9 @@ async function post({ session, body, createdAt }: Request): Promise<Result> {
   }
   if (response.status >= 500) {
     return { type: 'retry' }
+  }
+  if (response.status === 401) {
+    return { type: 'unauthorized', message: await response.text() }
   }
   const text = await response.text()
   return { type: 'rejected', message: text ? describeError(text) : `HTTP ${response.status}` }

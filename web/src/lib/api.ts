@@ -11,6 +11,7 @@ import type { SessionInfo } from './bindings/SessionInfo'
 import type { SessionSetup } from './bindings/SessionSetup'
 import type { Snapshot } from './bindings/Snapshot'
 import { describeError } from './errors'
+import { operator } from './operator.svelte'
 
 export async function fetchSessions(): Promise<SessionInfo[]> {
   const response = await fetch('/api/sessions')
@@ -53,18 +54,30 @@ export async function changeAutoQueue(session: number, change: AutoQueueChange):
   return request('POST', `/api/sessions/${session}/auto-queue`, change)
 }
 
-/** JSON の要求を送る。うまくいかなければ、サーバーが返した理由を付けて投げる。 */
+/** 運営パスコードを決める・変える（変えるときは、端末に覚えた今のパスコードを付ける）。 */
+export async function setPasscode(passcode: string): Promise<void> {
+  await request('PUT', '/api/operator/passcode', { passcode })
+}
+
+/**
+ * JSON の要求を送る。書き込みには端末に覚えた運営パスコードを付ける。うまくいかなければ、サーバーが返した理由を付けて投げる
+ * （パスコードがない・違うと断られたら、運営の画面がパスコードの画面を出す）。
+ */
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers: {
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(method === 'GET' ? {} : operator.headers()),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!response.ok) {
     const text = await response.text().catch(() => '')
+    if (response.status === 401 && !path.endsWith('/operator/passcode')) operator.rejected(text)
     throw new Error(text ? describeError(text) : `${method} ${path}: ${response.status}`)
   }
-  return response.json()
+  return response.status === 204 ? (undefined as T) : response.json()
 }
 
 export type ConnectionState = 'connecting' | 'open' | 'reconnecting'

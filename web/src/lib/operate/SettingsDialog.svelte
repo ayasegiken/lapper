@@ -9,6 +9,7 @@
 -->
 <script lang="ts">
   import { setActiveSession } from '../api'
+  import { operator } from '../operator.svelte'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import AutoQueueSettings from './AutoQueueSettings.svelte'
@@ -220,6 +221,25 @@
           <AutoQueueSettings {session} {snapshot} />
         </section>
       {/if}
+      <section>
+        <h3>運営パスコード</h3>
+        <p class="muted">運営の操作に使うパスコード。この端末に{operator.passcode ? '覚えています' : 'まだ覚えていません'}。</p>
+        <div class="row new">
+          {#if operator.passcode}
+            <button type="button" onclick={() => (operator.prompt = 'change')}>パスコードを変える</button>
+            <button
+              type="button"
+              onclick={() => {
+                if (confirm('この端末から運営パスコードを忘れますか？操作するには、もう一度入れる必要があります。')) operator.forget()
+              }}>この端末で忘れる</button
+            >
+          {:else}
+            <button type="button" onclick={() => void operator.check().then(() => (operator.prompt ??= 'enter'))}>
+              パスコードを入れる
+            </button>
+          {/if}
+        </div>
+      </section>
     </div>
   {:else}
     <div id="settings-screen" role="tabpanel">

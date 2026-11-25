@@ -11,8 +11,12 @@ use lapper_server::{Hub, Store, api};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+/// テストの運営パスコード。[`send`] が書き込みに付ける。
+const PASSCODE: &str = "test-passcode";
+
 fn app() -> axum::Router {
     let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+    hub.set_passcode(PASSCODE, false).unwrap();
     api::router(Arc::new(hub), None)
 }
 
@@ -22,7 +26,21 @@ async fn send(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Vec<u8>) {
-    let request = Request::builder().method(method).uri(uri);
+    send_as(app, method, uri, body, Some(PASSCODE)).await
+}
+
+/// 運営パスコード `passcode` を付けて送る（`None` なら付けない）。
+async fn send_as(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    passcode: Option<&str>,
+) -> (StatusCode, Vec<u8>) {
+    let mut request = Request::builder().method(method).uri(uri);
+    if let Some(passcode) = passcode {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {passcode}"));
+    }
     let request = match body {
         Some(body) => request
             .header(header::CONTENT_TYPE, "application/json")
@@ -274,4 +292,101 @@ async fn sessions_can_be_set_up_without_starting_timing() {
     bad["intermediates"] = json!(5);
     let (status, _) = send(&app, "POST", "/api/sessions/setup", Some(bad)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test(start_paused = true)]
+async fn writes_need_the_operator_passcode() {
+    let app = api::router(
+        Arc::new(Hub::open(Store::open_in_memory().unwrap()).unwrap()),
+        None,
+    );
+    let status_of = async |passcode: Option<&str>| {
+        let (_, body) = send_as(&app, "GET", "/api/operator", None, passcode).await;
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+    assert_eq!(
+        status_of(None).await,
+        json!({ "passcode_set": false, "authorized": false })
+    );
+    // 決めるまでは、何も書き込めない
+    let (status, body) = send_as(&app, "POST", "/api/sessions", Some(session_body()), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(String::from_utf8(body).unwrap().contains("not set"));
+
+    // 最初の 1 回は、パスコードなしで決められる
+    let set = |passcode: &str| json!({ "passcode": passcode });
+    let (status, _) = send_as(
+        &app,
+        "PUT",
+        "/api/operator/passcode",
+        Some(set("first-1")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        status_of(Some("first-1")).await,
+        json!({ "passcode_set": true, "authorized": true })
+    );
+    assert_eq!(
+        status_of(Some("wrong-1")).await,
+        json!({ "passcode_set": true, "authorized": false })
+    );
+
+    // 読むのはパスコードなしでよく、書き込みには要る
+    let (status, _) = send_as(&app, "GET", "/api/sessions", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    for passcode in [None, Some("wrong-1")] {
+        let (status, _) = send_as(
+            &app,
+            "POST",
+            "/api/sessions",
+            Some(session_body()),
+            passcode,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, _) = send_as(
+        &app,
+        "POST",
+        "/api/sessions",
+        Some(session_body()),
+        Some("first-1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // 変えるには今のパスコードが要る
+    let (status, _) = send_as(
+        &app,
+        "PUT",
+        "/api/operator/passcode",
+        Some(set("second-2")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = send_as(
+        &app,
+        "PUT",
+        "/api/operator/passcode",
+        Some(set("short")),
+        Some("first-1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send_as(
+        &app,
+        "PUT",
+        "/api/operator/passcode",
+        Some(set("second-2")),
+        Some("first-1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        status_of(Some("first-1")).await,
+        json!({ "passcode_set": true, "authorized": false })
+    );
 }

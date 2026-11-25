@@ -8,6 +8,10 @@ pub enum Error {
     BadRequest(String),
     /// 今の状態では受け付けられない（再出走の処理が終わる前の再開など）。
     Conflict(String),
+    /// 運営パスコードがない、または違う。
+    Unauthorized(String),
+    /// サーバーの中の問題（乱数が作れないなど）。
+    Internal(String),
     /// データベースの形式の版が、このサーバーと合わない。
     DbVersion(i64),
     Db(rusqlite::Error),
@@ -22,6 +26,8 @@ impl fmt::Display for Error {
             Error::NotFound => write!(f, "not found"),
             Error::BadRequest(message) => write!(f, "bad request: {message}"),
             Error::Conflict(message) => write!(f, "conflict: {message}"),
+            Error::Unauthorized(message) => write!(f, "unauthorized: {message}"),
+            Error::Internal(message) => write!(f, "internal error: {message}"),
             Error::DbVersion(version) => write!(
                 f,
                 "unsupported database version {version} (expected {}); use a new database file",

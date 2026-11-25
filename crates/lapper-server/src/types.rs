@@ -134,6 +134,24 @@ pub struct SetActiveSession {
     pub session: Option<i64>,
 }
 
+/// 運営パスコードの状態（[`crate::passcode`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OperatorStatus {
+    /// パスコードを決めてあるか。決めるまでは、書き込みをすべて断る。
+    pub passcode_set: bool,
+    /// 要求に付いていたパスコードが合っているか。
+    pub authorized: bool,
+}
+
+/// 運営パスコードを決める・変える要求。変えるときは、今のパスコードを `Authorization` に付ける。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetPasscode {
+    /// 新しいパスコード（半角の英数字と記号、6〜64 文字）。
+    pub passcode: String,
+}
+
 /// あるセッションの、ある時点の計算結果。結果が変わるたびに SSE で配る。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
