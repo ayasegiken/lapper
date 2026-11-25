@@ -371,15 +371,33 @@ CSV ファイルは UTF-8 として読めなければ Shift_JIS として読む�
 
 ### 開発
 
-画面を変更しながら確かめるときは、サーバーと Vite の開発サーバーを別々に起動する。Vite は `/api` をサーバー（`127.0.0.1:3000`）に中継する。
+サーバーと Vite の開発サーバーを、別々のターミナルで起動する。どちらも、ファイルを保存すると反映される。
+
+サーバーは [watchexec](https://github.com/watchexec/watchexec)（`brew install watchexec` など）で動かすと、
+`crates/` の下の `.rs` か `.toml` を保存するたびに、止めてビルドし直して起動し直す。
 
 ```bash
-cargo run -p lapper-server -- --simulate busy --speed 5
+watchexec -r -w crates -e rs,toml -- cargo run -p lapper-server -- --box 127.0.0.1:4000
 ```
 
+画面は Vite の開発サーバーで動かす。表示された URL（`http://localhost:5173` など。運営の画面は `#operate`）を開く。
+Vite は `/api` をサーバー（`127.0.0.1:3000`）に中継するので、サーバーは 3000 番で待ち受けておく。
+ほかの端末（タブレットなど）から開くときは `pnpm dev --host` にする。
+
 ```bash
-cd web && pnpm dev
+cd web && pnpm install && pnpm dev
 ```
+
+`pnpm install` は、最初と、依存パッケージが変わったときだけでよい。`pnpm dev` の間は `pnpm build` は要らない
+（サーバーが 3000 番で配る画面は、最後に `pnpm build` した時点のまま）。
+
+サーバーを起動し直しても、データはデータベースに残る。画面と計測ボックス（仮想の計測ボックスも）は自分でつなぎ直し、
+届いていない操作や通過を送り直す。気をつけること:
+
+- `--release` は付けない。ビルドが速くなり、開発中の負荷ならデバッグビルドで足りる。
+- `--new-session` と `--simulate` は付けない。起動し直すたびに新しいセッションができ、それが計測中になる。
+  シミュレーターで試すときは、watchexec を使わずに `cargo run -p lapper-server -- --simulate busy --speed 5` で起動する。
+- ビルドの間（数秒）はサーバーが止まり、画面の接続の表示が赤くなる。コンパイルエラーのときは、直して保存するまで止まったまま。
 
 型のチェックとビルド:
 
