@@ -8,15 +8,18 @@
   import type { Snapshot } from '../bindings/Snapshot'
   import { courseClock } from '../clock.svelte'
   import { formatClock, formatTenths, formatTime, positionName } from '../format'
-  import { outbox } from '../outbox.svelte'
   import EntryName from '../EntryName.svelte'
   import PenaltyEditor from '../PenaltyEditor.svelte'
-  import { carName, lastPosition } from '../run'
+  import { carName } from '../run'
+  import { reportOff } from './actions'
+  import { keyboard } from './keyboard.svelte'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
   let positions = $derived(session.config.course.length)
   let running = $derived(snapshot.outcome.runs.filter((r) => r.status.type === 'Running'))
+  /** キーボードで選んでいる走行。 */
+  let selected = $derived(keyboard.shown ? keyboard.courseRun(running) : null)
 
   /** 通過したポジション（スタートを除く）と、スタートからのタイム。 */
   function splits(run: Run): { position: number; time: number }[] {
@@ -25,14 +28,6 @@
     )
   }
 
-  function reportOff(run: Run) {
-    const last = lastPosition(run)
-    const where = positionName(last, positions)
-    if (!confirm(`${carName(run)} を、${where}の後でコースアウト / リタイアしたと報告しますか？`)) return
-    outbox.send(session.id, [
-      { event: { type: 'ReportOff', run: run.id, last_position: last, at: 0 }, atNow: true },
-    ])
-  }
 </script>
 
 {#if running.length === 0}
@@ -40,7 +35,7 @@
 {:else}
   <ul>
     {#each running as run (run.id)}
-      <li>
+      <li class:kb-selected={selected === run} class:kb-active={selected === run && keyboard.area === 'course'}>
         <div class="head">
           <span class="who">
             <span class="car">{carName(run)}</span>
@@ -58,7 +53,7 @@
         </div>
         <div class="actions">
           <PenaltyEditor session={session.id} {run} />
-          <button type="button" class="off" onclick={() => reportOff(run)}>コースアウト</button>
+          <button type="button" class="off" onclick={() => reportOff(session, run)}>コースアウト</button>
         </div>
       </li>
     {/each}
@@ -122,5 +117,16 @@
   }
   .empty {
     color: var(--muted);
+  }
+  /* キーボードで選んでいる車。選ぶ対象がコース上の車なら実線、そうでなければ破線 */
+  li.kb-selected {
+    margin: 0 -0.375rem;
+    padding: 0.5rem 0.375rem;
+    border-radius: 0.375rem;
+    outline: 2px dashed var(--focus);
+    outline-offset: -2px;
+  }
+  li.kb-active {
+    outline-style: solid;
   }
 </style>

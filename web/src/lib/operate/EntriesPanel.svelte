@@ -8,7 +8,7 @@
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import { entryOf } from '../entries'
-  import { outbox } from '../outbox.svelte'
+  import { enqueue as enqueueCar } from './actions'
   import EntriesDialog from './EntriesDialog.svelte'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
@@ -59,7 +59,7 @@
   }
 
   function enqueue(car: number) {
-    outbox.send(session.id, [{ event: { type: 'Enqueue', car, at: 0 }, atNow: true }])
+    enqueueCar(session, car)
   }
 </script>
 

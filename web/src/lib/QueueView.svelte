@@ -7,8 +7,10 @@
   import type { Snapshot } from './bindings/Snapshot'
   import { parseCar } from './car'
   import EntryName from './EntryName.svelte'
+  import { dequeue } from './operate/actions'
+  import { keyboard } from './operate/keyboard.svelte'
   import { outbox } from './outbox.svelte'
-  import { moveEvent } from './queue'
+  import { movable as movableIn, queueOrder } from './queueOrder.svelte'
 
   let {
     session,
@@ -16,16 +18,11 @@
     operating,
   }: { session: SessionInfo; snapshot: Snapshot; operating: boolean } = $props()
 
-  /**
-   * 並べ替えを送ってから結果に反映されるまでの間に出す列。送り終えたら結果の列に戻す
-   * （結果は送り終える前に届くことが多いので、戻したときにはもう反映されている）。
-   */
-  let optimistic = $state.raw<number[] | null>(null)
-  $effect(() => {
-    if (outbox.pending === 0) optimistic = null
-  })
-  let queue = $derived(optimistic ?? snapshot.outcome.queue)
+  /** 運営の画面では、並べ替えを送ってから結果に反映されるまでの間、送った後の列を出す（queueOrder）。 */
+  let queue = $derived(operating ? queueOrder.current(snapshot.outcome.queue) : snapshot.outcome.queue)
   let carInput = $state<number | null>(null)
+  /** キーボードで選んでいる位置。 */
+  let selected = $derived(operating && keyboard.shown ? keyboard.queueIndex(queue) : -1)
 
   function enqueue(event: SubmitEvent) {
     event.preventDefault()
@@ -35,22 +32,13 @@
     carInput = null
   }
 
-  function dequeue(car: number) {
-    if (!confirm(`#${car} を出走待ちの列から外しますか？`)) return
-    outbox.send(session.id, [{ event: { type: 'Dequeue', car, at: 0 }, atNow: true }])
-  }
-
   /** 列の `from` 番目の車を、`to` 番目（その車を除いた列での位置）に移す。 */
   function move(from: number, to: number) {
-    const result = moveEvent(queue, from, to)
-    if (!result) return
-    outbox.send(session.id, [{ event: result.event, atNow: true }])
-    optimistic = result.queue
+    queueOrder.move(session, queue, from, to)
   }
 
-  /** 同じ車が列に 2 回以上いるとき、2 つ目以降は動かせない（イベントは列の中で最初に見つかった車を動かすため）。 */
   function movable(i: number): boolean {
-    return queue.indexOf(queue[i]) === i
+    return movableIn(queue, i)
   }
 
   // ---- 取っ手をつかんで動かす
@@ -138,7 +126,13 @@
   {:else}
     <ol class="rows" class:dragging={drag !== null} bind:this={list}>
       {#each queue as car, i (i)}
-        <li class:head={i === 0} class:grabbed={drag?.from === i} style:transform="translateY({offset(i)}px)">
+        <li
+          class:head={i === 0}
+          class:grabbed={drag?.from === i}
+          class:kb-selected={selected === i}
+          class:kb-active={selected === i && keyboard.area === 'queue'}
+          style:transform="translateY({offset(i)}px)"
+        >
           <button
             type="button"
             class="handle"
@@ -169,7 +163,7 @@
               disabled={i === queue.length - 1 || !movable(i)}
               onclick={() => move(i, i + 1)}>▼</button
             >
-            <button type="button" class="remove" aria-label="#{car} を列から外す" onclick={() => dequeue(car)}
+            <button type="button" class="remove" aria-label="#{car} を列から外す" onclick={() => dequeue(session, car)}
               >×</button
             >
           </span>
@@ -286,6 +280,14 @@
   }
   .rows li.head {
     background: var(--surface);
+  }
+  /* キーボードで選んでいる車。選ぶ対象がこの列なら実線、そうでなければ破線 */
+  .rows li.kb-selected {
+    outline: 2px dashed var(--focus);
+    outline-offset: 1px;
+  }
+  .rows li.kb-active {
+    outline-style: solid;
   }
   .rows button {
     min-width: 2.75rem;

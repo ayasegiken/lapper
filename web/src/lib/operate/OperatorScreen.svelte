@@ -13,6 +13,10 @@
   import BottomBar from './BottomBar.svelte'
   import CoursePanel from './CoursePanel.svelte'
   import EntriesPanel from './EntriesPanel.svelte'
+  import { keyboard } from './keyboard.svelte'
+  import KeyboardAdd from './KeyboardAdd.svelte'
+  import KeyboardHelp from './KeyboardHelp.svelte'
+  import { queueOrder } from '../queueOrder.svelte'
   import { layout, panels, type PanelId } from './layout.svelte'
   import RecentPanel from './RecentPanel.svelte'
   import SettingsDialog from './SettingsDialog.svelte'
@@ -43,6 +47,15 @@
   const STACKED_COLUMN = 360
 
   let settingsOpen = $state(false)
+
+  // 並べ替えを送り終えたら、結果の列に戻す
+  $effect(() => {
+    if (outbox.pending === 0) queueOrder.optimistic = null
+  })
+
+  function onkeydown(event: KeyboardEvent) {
+    if (session && snapshot) keyboard.handle(event, session, snapshot)
+  }
   let width = $state(0)
 
   let columns = $derived(layout.current.columns)
@@ -57,6 +70,8 @@
       : `repeat(${Math.max(1, Math.min(columns.length, Math.floor(width / STACKED_COLUMN)))}, minmax(0, 1fr))`,
   )
 </script>
+
+<svelte:window {onkeydown} onpointerdown={() => keyboard.touched()} />
 
 {#snippet panel(id: PanelId, session: SessionInfo, snapshot: Snapshot)}
   <section class="panel" aria-label={panels[id]}>
@@ -127,6 +142,10 @@
 </div>
 
 <SettingsDialog bind:open={settingsOpen} {sessions} bind:selectedId />
+{#if snapshot && keyboard.mode === 'add'}
+  <KeyboardAdd {snapshot} />
+{/if}
+<KeyboardHelp />
 
 <style>
   .screen {

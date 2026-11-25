@@ -9,7 +9,9 @@
   import type { Snapshot } from '../bindings/Snapshot'
   import { positionName } from '../format'
   import { outbox } from '../outbox.svelte'
+  import { queueOrder } from '../queueOrder.svelte'
   import { awaitingRerun, carName, expectedAt } from '../run'
+  import { keyboard } from './keyboard.svelte'
 
   let {
     session,
@@ -89,6 +91,32 @@
 
   let suspended = $derived(snapshot?.outcome.suspended_since != null)
 
+  // Ctrl+数字: その番目のゲートの手動の通過
+  $effect(() => {
+    keyboard.pass = (index) => {
+      const target = gates[index]
+      if (!target) return
+      if (suspended) {
+        keyboard.say('中断中は手動の通過を記録できません')
+        return
+      }
+      pass(target.gate)
+    }
+    return () => (keyboard.pass = null)
+  })
+
+  /** キーボードで選んでいるものの説明。 */
+  let selection = $derived.by(() => {
+    if (!snapshot) return ''
+    if (keyboard.area === 'queue') {
+      const queue = queueOrder.current(snapshot.outcome.queue)
+      const i = keyboard.queueIndex(queue)
+      return i === -1 ? '出走待ち（空）' : `出走待ち #${queue[i]}`
+    }
+    const run = keyboard.courseRun(snapshot.outcome.runs.filter((r) => r.status.type === 'Running'))
+    return run ? `コース上 ${carName(run)}` : 'コース上（なし）'
+  })
+
   function suspend() {
     if (!snapshot) return
     const running = snapshot.outcome.runs.filter((r) => r.status.type === 'Running')
@@ -125,6 +153,21 @@
       <span class="connection {connection}">
         {connection === 'open' ? '接続中' : connection === 'connecting' ? '接続しています' : '再接続しています'}
       </span>
+      <button
+        type="button"
+        class="keys"
+        class:on={keyboard.shown || keyboard.mode === 'add'}
+        title="キーボードの操作の一覧（?）"
+        onclick={() => (keyboard.help = !keyboard.help)}
+      >
+        {#if keyboard.mode === 'add'}
+          キー: 列に追加
+        {:else if keyboard.shown}
+          キー: {selection}
+        {:else}
+          キー操作 ?
+        {/if}
+      </button>
       {#if outbox.pending > 0}
         <span class="sending" class:retrying={outbox.retrying}>
           {outbox.retrying ? '送り直しています' : '送信中'}（{outbox.pending}）
@@ -149,7 +192,9 @@
       {/each}
     </div>
     <div class="last" role="status">
-      {#if last}
+      {#if keyboard.message && !last}
+        <span>{keyboard.message}</span>
+      {:else if last}
         <span>{gateName(last.gate)} の通過を記録（{last.at.toLocaleTimeString()}）</span>
         <button type="button" class="undo" disabled={!target} onclick={undo}>
           {target ? '直前の通過を取り消す' : '送信中…'}
@@ -224,6 +269,16 @@
   }
   .mode.strict {
     background: var(--warn-surface);
+  }
+  .keys {
+    padding: 0 0.375rem;
+    border-radius: 0.25rem;
+    font-size: inherit;
+    color: inherit;
+  }
+  .keys.on {
+    color: var(--text);
+    border-color: var(--focus);
   }
   .connection.reconnecting,
   .sending.retrying {
