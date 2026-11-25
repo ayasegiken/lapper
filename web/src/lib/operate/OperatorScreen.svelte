@@ -82,6 +82,8 @@
       <h2>{panels[id]}</h2>
       {#if id === 'queue'}
         <CutInDialog {session} {snapshot} />
+      {:else if id === 'entries' && snapshot.auto_queue.enabled}
+        <span class="auto-on">自動で待ち列に入れています</span>
       {/if}
     </div>
     <div class="body">
@@ -153,7 +155,8 @@
   bind:open={settingsOpen}
   {sessions}
   bind:selectedId
-  entries={snapshot?.entries.length ?? null}
+  {session}
+  {snapshot}
   onEditEntries={() => {
     settingsOpen = false
     entriesOpen = true
@@ -234,6 +237,12 @@
     margin: 0;
     font-size: 0.875rem;
     color: var(--muted);
+  }
+  .auto-on {
+    font-size: 0.75rem;
+    font-weight: bold;
+    color: var(--ok);
+    text-align: right;
   }
   .body {
     padding: 0.5rem 0.75rem;

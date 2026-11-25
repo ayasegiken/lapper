@@ -1,6 +1,7 @@
 <!--
-  運営の画面の「エントリーリスト」。エントリー順の自動の列入れの切り替えと、エントリーの一覧。
-  一覧から車を手で列に入れたり、自動の列入れで次に入れる車を選んだりする。編集は設定から開くモーダル（EntriesDialog）で行う。
+  運営の画面の「エントリーリスト」。自動の列入れの状態（何本目か、次に入れる車）と、エントリーの一覧。
+  一覧から車を手で列に入れたり、自動の列入れで次に入れる車を選んだりする。
+  自動の列入れの切り替えとエントリーリストの編集は、設定（AutoQueueSettings、EntriesDialog）で行う。
 -->
 <script lang="ts">
   import { changeAutoQueue } from '../api'
@@ -11,9 +12,6 @@
   import { enqueue as enqueueCar } from './actions'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
-
-  /** 自動の列入れで保てる台数の上限（サーバーの MAX_QUEUE_DEPTH と同じ）。 */
-  const MAX_DEPTH = 20
 
   let auto = $derived(snapshot.auto_queue)
   let entries = $derived(snapshot.entries)
@@ -46,10 +44,6 @@
     }
   }
 
-  async function toggle(box: HTMLInputElement) {
-    if (!(await change({ type: 'SetEnabled', enabled: box.checked }))) box.checked = auto.enabled
-  }
-
   function nextHeat() {
     const left = auto.next === null ? '' : `まだ列に入れていないエントリーがあります（次は #${auto.next}）。`
     if (!confirm(`${left}${auto.heat + 1} 本目を始めて、エントリーリストの先頭から列に入れますか？`)) return
@@ -60,31 +54,6 @@
     enqueueCar(session, car)
   }
 </script>
-
-<div class="auto">
-  <label class="toggle">
-    <input
-      type="checkbox"
-      checked={auto.enabled}
-      disabled={busy || entries.length === 0}
-      onchange={(e) => toggle(e.currentTarget)}
-    />
-    自動で待ち列に入れる
-  </label>
-  <label class="depth">
-    <select
-      value={auto.depth}
-      disabled={busy}
-      onchange={(e) => change({ type: 'SetDepth', depth: Number(e.currentTarget.value) })}
-      aria-label="列に保つ台数"
-    >
-      {#each Array.from({ length: MAX_DEPTH }, (_, i) => i + 1) as n (n)}
-        <option value={n}>{n}</option>
-      {/each}
-    </select>
-    台まで
-  </label>
-</div>
 
 <p class="status" class:off={!auto.enabled}>
   <strong>{auto.heat} 本目</strong>
@@ -147,24 +116,6 @@
 
 
 <style>
-  .auto {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 0.75rem;
-  }
-  .toggle,
-  .depth {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.375rem;
-    min-height: 2.75rem;
-  }
-  .toggle input {
-    width: 1.5rem;
-    height: 1.5rem;
-  }
-  select,
   button {
     min-height: 2.75rem;
     font: inherit;

@@ -1,23 +1,27 @@
 <!--
-  運営の画面の設定。セッションの選択、エントリーリストの編集（EntriesDialog を開く）、列の配置（列の数、各列の行の数と出すもの、幅の比）。
+  運営の画面の設定。セッションの選択、エントリーリスト（自動で待ち列に入れるかと、編集の EntriesDialog を開くボタン）、列の配置（列の数、各列の行の数と出すもの、幅の比）。
   列の配置は、この端末（ブラウザー）に覚える。
 -->
 <script lang="ts">
   import type { SessionInfo } from '../bindings/SessionInfo'
+  import type { Snapshot } from '../bindings/Snapshot'
+  import AutoQueueSettings from './AutoQueueSettings.svelte'
   import { layout, MAX_COLUMNS, MAX_PANELS, MAX_WIDTH, panels, type PanelId } from './layout.svelte'
 
   let {
     open = $bindable(),
     sessions,
     selectedId = $bindable(),
-    entries,
+    session,
+    snapshot,
     onEditEntries,
   }: {
     open: boolean
     sessions: SessionInfo[]
     selectedId: number | null
-    /** 選んでいるセッションのエントリーリストの台数（読み込む前は `null`）。 */
-    entries: number | null
+    /** 選んでいるセッションと、その結果（読み込む前は `null`）。 */
+    session: SessionInfo | null
+    snapshot: Snapshot | null
     onEditEntries: () => void
   } = $props()
 
@@ -55,13 +59,14 @@
     {/if}
   </section>
 
-  {#if entries !== null}
+  {#if session && snapshot}
     <section>
       <h3>エントリーリスト</h3>
       <div class="row">
-        <span>{entries === 0 ? 'まだありません' : `${entries} 台`}</span>
+        <span>{snapshot.entries.length === 0 ? 'まだありません' : `${snapshot.entries.length} 台`}</span>
         <button type="button" onclick={onEditEntries}>エントリーリストを編集</button>
       </div>
+      <AutoQueueSettings {session} {snapshot} />
     </section>
   {/if}
 
