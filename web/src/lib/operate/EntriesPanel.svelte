@@ -229,7 +229,7 @@
           {#if queued.has(entry.car)}
             <span class="badge queued">列</span>
           {:else if done}
-            <span class="badge" title="この本目はもう列に入れたので、自動では入れません">入れ済み</span>
+            <span class="badge" title="この本目はもう列に並んだので、自動では入れません">並び済み</span>
           {:else if i < cursor}
             <span class="badge" title="「ここから」より上なので、自動では入れません">飛ばした</span>
           {/if}
