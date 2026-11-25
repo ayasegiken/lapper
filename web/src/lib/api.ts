@@ -24,8 +24,8 @@ export async function fetchActiveSession(): Promise<ActiveSession> {
   return request('GET', '/api/active-session')
 }
 
-/** 計測中のセッションを切り替える。今の計測中のセッションが中断していなければ断られる。 */
-export async function setActiveSession(session: number): Promise<ActiveSession> {
+/** 計測を始める・切り替える（`null` なら終える）。今の計測中のセッションが中断していなければ断られる。 */
+export async function setActiveSession(session: number | null): Promise<ActiveSession> {
   return request('PUT', '/api/active-session', { session })
 }
 

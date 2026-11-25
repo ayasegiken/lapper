@@ -7,6 +7,7 @@
 //! 列が足りなければ送り手 [`AUTO_SOURCE`] の `Enqueue` を追記する。
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -29,8 +30,10 @@ pub struct Hub {
     store: Mutex<Store>,
     sessions: RwLock<BTreeMap<i64, Arc<Session>>>,
     /// 計測中のセッション。計測ボックスの入力はここに入れ、画面はこれに付いていく。
-    /// セッションを作るとそれになり、運営の画面で切り替えられる（[`Hub::set_active_session`]）。
+    /// 運営の画面で計測を始めたときだけ決まる（[`Hub::set_active_session`]）。保存しないので、起動した直後は計測していない。
     active: RwLock<Option<i64>>,
+    /// 計測していない間に届いて、記録せずに捨てた計測ボックスの通過の数。計測を始めると 0 に戻す。
+    ignored_passages: AtomicU64,
 }
 
 struct Session {
@@ -80,15 +83,11 @@ impl Hub {
         for loaded in store.load()? {
             sessions.insert(loaded.info.id, Arc::new(Session::new(loaded)));
         }
-        // 決めていなければ（版 2 までのデータベース）、いちばん新しいセッション
-        let active = store
-            .active_session()?
-            .filter(|id| sessions.contains_key(id))
-            .or_else(|| sessions.keys().next_back().copied());
         Ok(Hub {
             store: Mutex::new(store),
             sessions: RwLock::new(sessions),
-            active: RwLock::new(active),
+            active: RwLock::new(None),
+            ignored_passages: AtomicU64::new(0),
         })
     }
 
@@ -100,13 +99,12 @@ impl Hub {
             .gate_names
             .unwrap_or_else(|| default_gate_names(&new.config.course));
         let created_at = unix_millis();
-        let id = {
-            let store = self.store.lock().unwrap();
-            let id = store.create_session(&new.name, &new.config, &gate_names, created_at)?;
-            // 作ったセッションを計測中にする
-            store.set_active_session(id)?;
-            id
-        };
+        let id = self.store.lock().unwrap().create_session(
+            &new.name,
+            &new.config,
+            &gate_names,
+            created_at,
+        )?;
         let info = SessionInfo {
             id,
             name: new.name,
@@ -122,8 +120,6 @@ impl Hub {
             numbers: CarNumbers::default(),
         }));
         self.sessions.write().unwrap().insert(id, session);
-        // 画面と計測ボックスの入力から見えるのは、セッションを入れた後
-        *self.active.write().unwrap() = Some(id);
         Ok(info)
     }
 
@@ -142,24 +138,38 @@ impl Hub {
         *self.active.read().unwrap()
     }
 
-    /// 計測中のセッションを切り替える。今の計測中のセッションが中断していなければ断る
-    /// （計測ボックスの入力の行き先が、走行の途中で変わらないように）。
-    pub fn set_active_session(&self, id: i64) -> Result<()> {
-        self.get(id)?;
+    /// 計測を始める（`Some`、ほかのセッションからの切り替えを含む）か、終える（`None`）。
+    /// 今の計測中のセッションが中断していなければ断る（計測ボックスの入力の行き先が、走行の途中で変わらないように）。
+    pub fn set_active_session(&self, id: Option<i64>) -> Result<()> {
+        if let Some(id) = id {
+            self.get(id)?;
+        }
         let mut active = self.active.write().unwrap();
-        if *active == Some(id) {
+        if *active == id {
             return Ok(());
         }
         if let Some(current) = *active
             && self.snapshot(current)?.outcome.suspended_since.is_none()
         {
             return Err(Error::Conflict(format!(
-                "timing is running in session {current}; suspend it before switching"
+                "timing is running in session {current}; suspend it first"
             )));
         }
-        self.store.lock().unwrap().set_active_session(id)?;
-        *active = Some(id);
+        *active = id;
+        if id.is_some() {
+            self.ignored_passages.store(0, Ordering::Relaxed);
+        }
         Ok(())
+    }
+
+    /// 計測していない間に届いた計測ボックスの通過を、記録せずに捨てたことを数える。
+    pub fn ignore_passage(&self) {
+        self.ignored_passages.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 計測していない間に捨てた計測ボックスの通過の数（最後に計測を始めてから）。
+    pub fn ignored_passages(&self) -> u64 {
+        self.ignored_passages.load(Ordering::Relaxed)
     }
 
     /// イベントを追記して結果を計算し直す。届き済みの番号のイベント（再送）は無視する。
@@ -739,24 +749,36 @@ mod tests {
     }
 
     #[test]
-    fn the_active_session_follows_new_sessions_and_switches_only_when_suspended() {
+    fn timing_starts_only_when_asked_and_switches_only_when_suspended() {
         let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
-        assert_eq!(hub.active_session(), None);
         let first = hub.create_session(new_session()).unwrap().id;
         let second = hub.create_session(new_session()).unwrap().id;
-        // 作ったセッションが計測中になる
-        assert_eq!(hub.active_session(), Some(second));
-        assert!(matches!(hub.set_active_session(99), Err(Error::NotFound)));
-        // 中断していなければ切り替えられない
+        // 作っただけでは計測しない
+        assert_eq!(hub.active_session(), None);
         assert!(matches!(
-            hub.set_active_session(first),
-            Err(Error::Conflict(m)) if m.contains(&format!("session {second}"))
+            hub.set_active_session(Some(99)),
+            Err(Error::NotFound)
         ));
-        hub.set_active_session(second).unwrap();
+        hub.ignore_passage();
+        hub.set_active_session(Some(second)).unwrap();
+        assert_eq!(hub.active_session(), Some(second));
+        assert_eq!(hub.ignored_passages(), 0);
+        // 中断していなければ、切り替えも終わりもできない
+        for next in [Some(first), None] {
+            assert!(matches!(
+                hub.set_active_session(next),
+                Err(Error::Conflict(m)) if m.contains(&format!("session {second}"))
+            ));
+        }
+        hub.set_active_session(Some(second)).unwrap();
         hub.append(second, numbered(0, vec![Event::Suspend { at: 0 }]))
             .unwrap();
-        hub.set_active_session(first).unwrap();
+        hub.set_active_session(Some(first)).unwrap();
         assert_eq!(hub.active_session(), Some(first));
+        hub.append(first, numbered(0, vec![Event::Suspend { at: 0 }]))
+            .unwrap();
+        hub.set_active_session(None).unwrap();
+        assert_eq!(hub.active_session(), None);
     }
 
     fn input(number: &str) -> EntryInput {
@@ -832,21 +854,6 @@ mod tests {
             ));
         }
         assert!(hub.snapshot(id).unwrap().numbers.is_empty());
-    }
-
-    #[test]
-    fn the_active_session_is_kept_in_the_store() {
-        let store = Store::open_in_memory().unwrap();
-        let config = new_session().config;
-        let first = store
-            .create_session("a", &config, &BTreeMap::new(), 0)
-            .unwrap();
-        store
-            .create_session("b", &config, &BTreeMap::new(), 0)
-            .unwrap();
-        store.set_active_session(first).unwrap();
-        let hub = Hub::open(store).unwrap();
-        assert_eq!(hub.active_session(), Some(first));
     }
 
     #[test]

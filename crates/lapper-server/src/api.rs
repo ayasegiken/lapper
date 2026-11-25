@@ -6,7 +6,7 @@
 //! | POST | `/api/sessions` | セッションを作る（[`NewSession`]） |
 //! | GET | `/api/sessions/{id}` | セッションの情報 |
 //! | GET | `/api/active-session` | 計測中のセッション（[`ActiveSession`]） |
-//! | PUT | `/api/active-session` | 計測中のセッションを切り替える（[`SetActiveSession`]）。今の計測中のセッションが中断していなければ 409 |
+//! | PUT | `/api/active-session` | 計測を始める・切り替える・終える（[`SetActiveSession`]）。今の計測中のセッションが中断していなければ 409 |
 //! | POST | `/api/sessions/{id}/events` | イベントを追記する（[`AppendEvents`]）。届き済みの番号のイベントは無視する |
 //! | POST | `/api/sessions/{id}/clock` | コースの時計の時刻を知らせる（[`ClockSync`]） |
 //! | PUT | `/api/sessions/{id}/entries` | エントリーリストを置き換える（[`EntryInput`] の配列）。置き換えた [`Entry`] の配列を返す |
@@ -173,6 +173,7 @@ async fn stream(
             let heartbeat = Heartbeat {
                 clock: hub.clock(id).ok().flatten(),
                 active: hub.active_session(),
+                ignored_passages: hub.ignored_passages(),
             };
             let data = serde_json::to_string(&heartbeat).expect("heartbeat is serializable");
             Ok(SseEvent::default().event("heartbeat").data(data))

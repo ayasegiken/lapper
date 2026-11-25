@@ -2,7 +2,8 @@
 //!
 //! やり取りの形は [`lapper_protocol`]。届いた通過は、計測中のセッション（[`Hub::active_session`]）に追記する
 //! （送り手は「ボックスの ID / 起動の ID」、番号はボックスの連番、通過記録の ID はサーバーが付ける）。
-//! 保存できたら Ack を返す。セッションがないなどで保存できなければ返さないので、ボックスが後で送り直す。
+//! 保存できたら Ack を返す。保存できなければ返さないので、ボックスが後で送り直す。
+//! 計測していない（計測中のセッションがない）間の通過は、記録せずに Ack を返す（ボックスに捨てさせる）。
 
 use std::io;
 use std::sync::Arc;
@@ -76,11 +77,14 @@ async fn connection(hub: Arc<Hub>, stream: TcpStream) -> io::Result<()> {
     Ok(())
 }
 
-/// 通過を計測中のセッションに追記する。保存できた（届き済みだった場合も含む）なら `true`。
+/// 通過を計測中のセッションに追記する。保存できた（届き済みだった場合も含む）か、計測していないので捨てたなら `true`。
 fn record(hub: &Hub, source: &str, seq: u64, input: u16, time: Micros) -> bool {
     let Some(session) = hub.active_session() else {
-        eprintln!("box: no session to record passage {seq} in");
-        return false;
+        // 計測していない間の通過は記録しない。Ack を返して、ボックスに捨てさせる
+        // （計測を始めたときに、溜まっていた通過がまとめて入らないように）
+        hub.ignore_passage();
+        eprintln!("box: not timing; ignored passage {seq} from {source}");
+        return true;
     };
     let event = Event::Passage(Passage {
         // サーバーが付け直す（new_id）

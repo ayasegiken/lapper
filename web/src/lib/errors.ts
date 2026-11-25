@@ -6,8 +6,8 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
     (cars) => `中断で止まった車（${cars}）の再出走の処理が終わっていないので、再開できません`,
   ],
   [
-    /^conflict: timing is running in session (\d+); suspend it before switching$/,
-    (id) => `セッション ${id} が計測中なので切り替えられません。先に中断してください`,
+    /^conflict: timing is running in session (\d+); suspend it first$/,
+    (id) => `セッション ${id} で計測している（中断していない）ので、切り替えも終わりもできません。先に中断してください`,
   ],
   [/^not found$/, () => 'セッションが見つかりません'],
   [/car number "(.*)" is entered twice/, (number) => `#${number} がエントリーリストに 2 回あります`],

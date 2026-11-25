@@ -1,7 +1,6 @@
 //! 計測ボックスからの入力を、実際に TCP でつないで確かめる。
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use lapper_core::*;
 use lapper_protocol::{BoxMessage, ServerMessage, decode, encode};
@@ -29,10 +28,17 @@ fn session(hub: &Hub) -> i64 {
     .id
 }
 
+/// セッションを作って計測を始める。
+fn timing(hub: &Hub) -> i64 {
+    let id = session(hub);
+    hub.set_active_session(Some(id)).unwrap();
+    id
+}
+
 #[tokio::test]
 async fn passages_are_recorded_once_and_acknowledged() {
     let (hub, stream) = start().await;
-    let id = session(&hub);
+    let id = timing(&hub);
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     let mut send = async |message: BoxMessage| {
@@ -81,8 +87,9 @@ async fn passages_are_recorded_once_and_acknowledged() {
 }
 
 #[tokio::test]
-async fn passages_are_not_acknowledged_without_a_session() {
+async fn passages_are_dropped_while_not_timing() {
     let (hub, stream) = start().await;
+    let id = session(&hub);
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     let hello = BoxMessage::Hello {
@@ -96,26 +103,37 @@ async fn passages_are_not_acknowledged_without_a_session() {
     };
     writer.write_all(encode(&hello).as_bytes()).await.unwrap();
     writer.write_all(encode(&passage).as_bytes()).await.unwrap();
-    // セッションがないので保存できず、Ack は返らない
-    let waited = tokio::time::timeout(Duration::from_millis(200), lines.next_line()).await;
-    assert!(waited.is_err(), "unexpected reply: {waited:?}");
-
-    // セッションを作ってから送り直すと、保存されて Ack が返る
-    let id = session(&hub);
-    writer.write_all(encode(&passage).as_bytes()).await.unwrap();
+    // 計測していないので記録せず、Ack を返して捨てさせる
     let line = lines.next_line().await.unwrap().unwrap();
     assert_eq!(
         decode::<ServerMessage>(&line).unwrap(),
         ServerMessage::Ack { seq: 0 }
     );
+    assert_eq!(hub.snapshot(id).unwrap().events, 0);
+    assert_eq!(hub.ignored_passages(), 1);
+
+    // 計測を始めた後の通過は記録する
+    hub.set_active_session(Some(id)).unwrap();
+    let passage = BoxMessage::Passage {
+        seq: 1,
+        input: 0,
+        time: 2 * SECOND,
+    };
+    writer.write_all(encode(&passage).as_bytes()).await.unwrap();
+    let line = lines.next_line().await.unwrap().unwrap();
+    assert_eq!(
+        decode::<ServerMessage>(&line).unwrap(),
+        ServerMessage::Ack { seq: 1 }
+    );
     assert_eq!(hub.snapshot(id).unwrap().events, 1);
+    assert_eq!(hub.ignored_passages(), 0);
 }
 
 #[tokio::test]
 async fn passages_go_to_the_active_session() {
     let (hub, stream) = start().await;
     let first = session(&hub);
-    let second = session(&hub);
+    let second = timing(&hub);
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     let hello = BoxMessage::Hello {
@@ -129,7 +147,7 @@ async fn passages_go_to_the_active_session() {
         time: SECOND * (seq as Micros + 1),
     };
 
-    // 作ったばかりの 2 つ目が計測中
+    // 計測を始めた 2 つ目に入る
     writer
         .write_all(encode(&passage(0)).as_bytes())
         .await
@@ -152,7 +170,7 @@ async fn passages_go_to_the_active_session() {
         },
     )
     .unwrap();
-    hub.set_active_session(first).unwrap();
+    hub.set_active_session(Some(first)).unwrap();
     writer
         .write_all(encode(&passage(1)).as_bytes())
         .await

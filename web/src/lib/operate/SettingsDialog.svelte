@@ -1,8 +1,10 @@
 <!--
   運営の画面の設定。2 つのタブに分ける。
-  - 走行セッション: 計測中のセッションの切り替え、エントリーリスト（自動で待ち列に入れるかと、編集の EntriesDialog を開くボタン）。
+  - 走行セッション: 計測の開始・切り替え・終了、エントリーリスト（自動で待ち列に入れるかと、編集の EntriesDialog を開くボタン）。
     計測中のセッションはサーバーが 1 つ持ち、計測ボックスの入力とすべての端末の画面がそれに付いていく。
-    計測中（中断していない間）は切り替えられない。中断中でも、切り替える前に影響を伝えて確かめる。
+    計測は明示的に始めたときだけ始まる（起動した直後や、セッションを作っただけでは計測しない）。
+    計測していなければ、この端末で表示するセッションを選べる。
+    計測している（中断していない）間は切り替えも終わりもできない。中断中でも、前に影響を伝えて確かめる。
   - 画面設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
 <script lang="ts">
@@ -18,6 +20,7 @@
     selectedId = $bindable(),
     session,
     snapshot,
+    active,
     onEditEntries,
   }: {
     open: boolean
@@ -26,47 +29,74 @@
     /** 選んでいるセッションと、その結果（読み込む前は `null`）。 */
     session: SessionInfo | null
     snapshot: Snapshot | null
+    /** 計測中のセッション（計測していなければ `null`）。 */
+    active: number | null
     onEditEntries: () => void
   } = $props()
 
   let dialog: HTMLDialogElement
   let tab = $state<'session' | 'screen'>('session')
 
-  /** 計測中（中断していない）。セッションを切り替えられない。 */
-  let timing = $derived(snapshot !== null && snapshot.outcome.suspended_since === null)
+  /** 計測中のセッションで、中断していない。切り替えも終わりもできない。 */
+  let running = $derived(active !== null && active === session?.id && snapshot?.outcome.suspended_since === null)
+  let activeSession = $derived(sessions.find((s) => s.id === active) ?? null)
 
   function sessionName(s: SessionInfo): string {
     return `${s.id}. ${s.name}`
   }
 
-  let switching = $state(false)
+  let busy = $state(false)
+
+  /** 計測を始める・切り替える・終える。うまくいかなければ理由を出して `false` を返す。 */
+  async function setTiming(next: number | null): Promise<boolean> {
+    busy = true
+    try {
+      await setActiveSession(next)
+      if (next !== null) selectedId = next
+      return true
+    } catch (e) {
+      alert(`変えられませんでした（${e instanceof Error ? e.message : String(e)}）`)
+      return false
+    } finally {
+      busy = false
+    }
+  }
 
   /** 計測中のセッションを切り替える。切り替えた後のことを伝えて確かめ、やめたら選択を戻す。 */
-  async function switchSession(select: HTMLSelectElement) {
+  async function switchTiming(select: HTMLSelectElement) {
     const next = sessions.find((s) => s.id === Number(select.value))
-    if (!next || next.id === selectedId) return
+    if (!next || next.id === active) return
     const lines = [
-      `計測中のセッションを「${sessionName(next)}」に切り替えますか？`,
+      `計測するセッションを「${sessionName(next)}」に切り替えますか？`,
       '',
-      '・計測ボックスの通過は、切り替えた先のセッションに入ります。',
+      '・計測ボックスの通過は、切り替えた先のセッションに記録します。',
       '・すべての端末の画面（運営の画面、見る人向けの画面）が、切り替えた先のセッションに切り替わります。',
       '・手動の通過、出走待ち、ペナルティ、コースアウトなどの操作も、切り替えた先のセッションに入ります。',
-      session ? `・今のセッション「${sessionName(session)}」は中断したまま残ります。` : '',
+      activeSession ? `・今のセッション「${sessionName(activeSession)}」は中断したまま残ります。` : '',
     ]
-    if (!confirm(lines.join('\n').trim())) {
-      select.value = String(selectedId)
-      return
-    }
-    switching = true
-    try {
-      await setActiveSession(next.id)
-      selectedId = next.id
-    } catch (e) {
-      select.value = String(selectedId)
-      alert(`切り替えられませんでした（${e instanceof Error ? e.message : String(e)}）`)
-    } finally {
-      switching = false
-    }
+    if (!confirm(lines.join('\n').trim()) || !(await setTiming(next.id))) select.value = String(active)
+  }
+
+  function startTiming() {
+    if (!session) return
+    const lines = [
+      `「${sessionName(session)}」で計測を始めますか？`,
+      '',
+      '・ここからの計測ボックスの通過を、このセッションに記録します。',
+      '・すべての端末の画面が、このセッションに切り替わります。',
+    ]
+    if (confirm(lines.join('\n'))) void setTiming(session.id)
+  }
+
+  function stopTiming() {
+    if (!activeSession) return
+    const lines = [
+      `「${sessionName(activeSession)}」の計測を終えますか？`,
+      '',
+      '・ここからの計測ボックスの通過は、どのセッションにも記録しません。',
+      '・セッションは中断したまま残ります。また計測を始めることもできます。',
+    ]
+    if (confirm(lines.join('\n'))) void setTiming(null)
   }
 
   $effect(() => {
@@ -113,27 +143,52 @@
   {#if tab === 'session'}
     <div id="settings-session" role="tabpanel">
       <section>
-        <h3>計測中のセッション</h3>
+        <h3>計測</h3>
         {#if sessions.length === 0}
           <p class="muted">セッションがありません。</p>
-        {:else}
-          <select
-            value={selectedId}
-            disabled={timing || switching}
-            onchange={(e) => switchSession(e.currentTarget)}
-            aria-label="セッション"
-          >
-            {#each sessions as s (s.id)}
-              <option value={s.id}>{sessionName(s)}</option>
-            {/each}
-          </select>
-          {#if timing}
-            <p class="note">計測中は切り替えられません。切り替えるときは、下の帯の「中断する」で中断してください。</p>
+        {:else if active !== null}
+          <div class="row">
+            <label class="count">
+              計測中
+              <select
+                value={active}
+                disabled={running || busy}
+                onchange={(e) => switchTiming(e.currentTarget)}
+                aria-label="計測するセッション"
+              >
+                {#each sessions as s (s.id)}
+                  <option value={s.id}>{sessionName(s)}</option>
+                {/each}
+              </select>
+            </label>
+            <button type="button" disabled={running || busy} onclick={stopTiming}>計測を終える</button>
+          </div>
+          {#if running}
+            <p class="note">
+              計測している間は、切り替えも終わりもできません。下の帯の「中断する」で中断してから操作してください。
+            </p>
           {:else}
             <p class="muted hint">
-              計測ボックスの通過は、ここで選んだセッションに入ります。すべての端末の画面も、このセッションに付いていきます。
+              計測ボックスの通過は、計測中のセッションに記録します。すべての端末の画面も、このセッションに付いていきます。
             </p>
           {/if}
+        {:else}
+          <div class="row">
+            <label class="count">
+              表示
+              <select bind:value={selectedId} disabled={busy} aria-label="表示するセッション">
+                {#each sessions as s (s.id)}
+                  <option value={s.id}>{sessionName(s)}</option>
+                {/each}
+              </select>
+            </label>
+            <button type="button" class="primary" disabled={!session || busy} onclick={startTiming}>
+              このセッションで計測を始める
+            </button>
+          </div>
+          <p class="muted hint">
+            計測していません。計測ボックスの通過は記録しません。計測を始めるまでの間も、エントリーリストの準備などはできます。
+          </p>
         {/if}
       </section>
 
@@ -275,6 +330,9 @@
   }
   .hint {
     margin: 0.5rem 0 0;
+  }
+  .primary {
+    font-weight: bold;
   }
   .note {
     margin: 0.5rem 0 0;

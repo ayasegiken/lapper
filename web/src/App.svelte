@@ -27,20 +27,23 @@
 
   let session = $derived(sessions.find((s) => s.id === selectedId) ?? null)
 
-  /** 計測中のセッション（サーバーが決める。計測ボックスの入力はここに入る）。 */
+  /** 計測中のセッション（運営の画面で計測を始めたセッション。計測ボックスの入力はここに入る）。計測していなければ `null`。 */
   let active = $state<number | null>(null)
+  /** 計測していない間に捨てた計測ボックスの通過の数。 */
+  let ignoredPassages = $state(0)
   /** 最後に知った計測中のセッション。変わったときだけ付いていくため（$state にしない）。 */
   let lastActive: number | null = null
 
   /**
-   * 計測中のセッションに付いていく。運営の画面はいつも計測中のセッションを出す。
+   * 計測中のセッションに付いていく。運営の画面は、計測している間はいつも計測中のセッションを出す
+   * （計測していなければ、設定で選んだセッション）。
    * 見る人向けの画面は、計測中のセッションが変わったときだけ切り替える（その間は、過去のセッションを選んで見られる）。
    */
   function follow(next: number | null) {
-    if (next === null) return
     const changed = next !== lastActive
     lastActive = next
     active = next
+    if (next === null) return
     if (!sessions.some((s) => s.id === next)) void loadSessions()
     if (hash === OPERATE ? selectedId !== next : changed) selectedId = next
   }
@@ -52,8 +55,9 @@
       loadError = null
       if (current.session !== null && sessions.some((s) => s.id === current.session)) {
         follow(current.session)
-      } else if (selectedId === null && sessions.length > 0) {
-        selectedId = sessions[0].id
+      } else {
+        follow(null)
+        if (selectedId === null && sessions.length > 0) selectedId = sessions[0].id
       }
     } catch (e) {
       loadError = String(e)
@@ -94,6 +98,7 @@
       },
       (heartbeat) => {
         courseClock.set(heartbeat.clock)
+        ignoredPassages = heartbeat.ignored_passages
         follow(heartbeat.active)
       },
     )
@@ -113,7 +118,17 @@
 />
 
 {#if hash === OPERATE}
-  <OperatorScreen {sessions} bind:selectedId {session} {snapshot} {connection} {lostAt} {loadError} />
+  <OperatorScreen
+    {sessions}
+    bind:selectedId
+    {session}
+    {snapshot}
+    {connection}
+    {lostAt}
+    {loadError}
+    {active}
+    {ignoredPassages}
+  />
 {:else}
   <header>
     <h1>lapper</h1>

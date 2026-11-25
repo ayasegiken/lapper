@@ -29,7 +29,9 @@ pub struct Loaded {
 /// - 2: エントリーリストと自動の列入れを足した（1 からは表を足すだけで移れる）
 /// - 3: 計測中のセッションを足した（1 と 2 からは表を足すだけで移れる）
 /// - 4: 数字だけでない車番と車の対応を足した（1〜3 からは表を足すだけで移れる）
-pub const VERSION: i64 = 4;
+/// - 5: 計測中のセッションを保存しないようにし（起動した直後は計測していない）、運営パスコードを足した
+///   （1〜4 からは表を足し、計測中のセッションの表を消すだけで移れる）
+pub const VERSION: i64 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -73,9 +75,10 @@ CREATE TABLE IF NOT EXISTS car_numbers (
     PRIMARY KEY (session_id, number),
     UNIQUE (session_id, car)
 );
-CREATE TABLE IF NOT EXISTS active_session (
-    singleton  INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ
-    session_id INTEGER NOT NULL REFERENCES sessions (id)
+CREATE TABLE IF NOT EXISTS operator_passcode (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ
+    salt      TEXT    NOT NULL, -- ランダムな値（16 進）
+    hash      TEXT    NOT NULL  -- salt とパスコードの SHA-256（16 進）
 );
 ";
 
@@ -109,8 +112,9 @@ impl Store {
             conn.execute_batch(SCHEMA)?;
             conn.pragma_update(None, "user_version", VERSION)?;
         } else if (1..VERSION).contains(&version) {
-            // 前の版からは、新しい表を足すだけ
+            // 前の版からは、新しい表を足し、使わなくなった表を消すだけ
             conn.execute_batch(SCHEMA)?;
+            conn.execute_batch("DROP TABLE IF EXISTS active_session")?;
             conn.pragma_update(None, "user_version", VERSION)?;
         } else if version != VERSION {
             return Err(Error::DbVersion(version));
@@ -136,25 +140,6 @@ impl Store {
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
-    }
-
-    /// 計測中のセッション（計測ボックスの入力を入れるセッション）。まだ決めていなければ `None`。
-    pub fn active_session(&self) -> Result<Option<i64>> {
-        Ok(self
-            .conn
-            .query_row("SELECT session_id FROM active_session", [], |row| {
-                row.get(0)
-            })
-            .optional()?)
-    }
-
-    pub fn set_active_session(&self, session: i64) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO active_session (singleton, session_id) VALUES (1, ?1)
-             ON CONFLICT (singleton) DO UPDATE SET session_id = excluded.session_id",
-            [session],
-        )?;
-        Ok(())
     }
 
     /// 送り手 `source` のイベントをまとめて追記し、追記したイベントを返す。
@@ -397,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn version_2_databases_are_upgraded() {
+    fn version_3_databases_are_upgraded() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             SCHEMA
@@ -406,16 +391,33 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        conn.pragma_update(None, "user_version", 2).unwrap();
+        // 版 3 で足した、計測中のセッションの表（版 5 で消した）
+        conn.execute_batch(
+            "CREATE TABLE active_session (singleton INTEGER PRIMARY KEY, session_id INTEGER NOT NULL);
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
         let store = Store::init(conn).unwrap();
+        let tables: Vec<String> = store
+            .conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert!(
+            !tables.contains(&"active_session".to_string()),
+            "{tables:?}"
+        );
+        assert!(
+            tables.contains(&"operator_passcode".to_string()),
+            "{tables:?}"
+        );
         let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
         let id = store
             .create_session("test", &config, &BTreeMap::new(), 0)
             .unwrap();
-        assert_eq!(store.active_session().unwrap(), None);
-        store.set_active_session(id).unwrap();
-        store.set_active_session(id).unwrap();
-        assert_eq!(store.active_session().unwrap(), Some(id));
         store
             .add_car_number(id, "12A", CarId(crate::numbers::LABELED_BASE))
             .unwrap();

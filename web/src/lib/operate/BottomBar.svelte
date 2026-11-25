@@ -18,11 +18,14 @@
     session,
     snapshot,
     connection,
+    timing,
     onSettings,
   }: {
     session: SessionInfo
     snapshot: Snapshot | null
     connection: ConnectionState
+    /** このセッションで計測している。計測していなければ、手動の通過を記録しない。 */
+    timing: boolean
     onSettings: () => void
   } = $props()
 
@@ -91,14 +94,16 @@
   $effect(() => () => clearTimeout(timer))
 
   let suspended = $derived(snapshot?.outcome.suspended_since != null)
+  /** 手動の通過を記録できない理由（記録できるなら `null`）。 */
+  let noPass = $derived(!timing ? '計測していない' : suspended ? '中断中' : null)
 
   // Ctrl+数字: その番目のゲートの手動の通過
   $effect(() => {
     keyboard.pass = (index) => {
       const target = gates[index]
       if (!target) return
-      if (suspended) {
-        keyboard.say('中断中は手動の通過を記録できません')
+      if (noPass) {
+        keyboard.say(`${noPass}ので手動の通過を記録できません`)
         return
       }
       pass(target.gate)
@@ -180,14 +185,13 @@
   <div class="center">
     <div class="gates" role="group" aria-label="手動の通過">
       {#each gates as { gate, positions: at } (gate)}
-        <button type="button" class="gate" disabled={suspended} onclick={() => pass(gate)}>
+        <button type="button" class="gate" disabled={noPass !== null} onclick={() => pass(gate)}>
           <span class="name">{gateName(gate)}</span>
           {#if snapshot}
             {#each at as position (position)}
               <span class="expected">
-                {#if at.length > 1}{positionName(position, positions)}: {/if}{suspended
-                  ? '中断中'
-                  : expectedAt(snapshot, position, positions)}
+                {#if at.length > 1}{positionName(position, positions)}: {/if}{noPass ??
+                  expectedAt(snapshot, position, positions)}
               </span>
             {/each}
           {/if}
@@ -204,8 +208,8 @@
         </button>
       {:else if undone}
         <span>{undone}</span>
-      {:else if suspended}
-        <span class="hint">中断中は手動の通過を記録できません</span>
+      {:else if noPass}
+        <span class="hint">{noPass}ので手動の通過を記録できません</span>
       {:else}
         <span class="hint">ゲートのボタンを押した瞬間を、その通過として記録します</span>
       {/if}

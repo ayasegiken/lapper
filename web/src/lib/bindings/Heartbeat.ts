@@ -9,6 +9,10 @@ export type Heartbeat = {
  */
 clock: number | null, 
 /**
- * 計測中のセッションの ID（[`ActiveSession`]）。画面は、これが変わったら付いていく。
+ * 計測中のセッションの ID（[`ActiveSession`]）。画面は、これが変わったら付いていく。計測していなければ `None`。
  */
-active: number | null, };
+active: number | null, 
+/**
+ * 計測していない間に届いて、記録せずに捨てた計測ボックスの通過の数（最後に計測を始めてから）。
+ */
+ignored_passages: number, };

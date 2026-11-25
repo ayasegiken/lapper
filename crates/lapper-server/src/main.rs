@@ -16,8 +16,8 @@ options:
   --listen ADDR      address to listen on (default: 0.0.0.0:3000)
   --web DIR          built web pages to serve (default: web/dist)
   --box ADDR         accept timing boxes over TCP (e.g. 0.0.0.0:4000);
-                     their passages go to the active session (the newest
-                     session, or the one chosen on the operator screen)
+                     their passages go to the session where timing was
+                     started on the operator screen (dropped until then)
 
 new session (inputs: 0 start, 1-2 intermediates, 3 finish):
   --new-session NAME     create an empty session named NAME

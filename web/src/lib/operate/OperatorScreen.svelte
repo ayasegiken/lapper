@@ -23,6 +23,7 @@
   import RecentPanel from './RecentPanel.svelte'
   import SettingsDialog from './SettingsDialog.svelte'
   import SuspensionBanner from './SuspensionBanner.svelte'
+  import TimingBanner from './TimingBanner.svelte'
   import TimesCompactPanel from './TimesCompactPanel.svelte'
 
   let {
@@ -33,6 +34,8 @@
     connection,
     lostAt,
     loadError,
+    active,
+    ignoredPassages,
   }: {
     sessions: SessionInfo[]
     selectedId: number | null
@@ -41,7 +44,14 @@
     connection: ConnectionState
     lostAt: Date | null
     loadError: string | null
+    /** 計測中のセッション（計測していなければ `null`）。 */
+    active: number | null
+    /** 計測していない間に捨てた計測ボックスの通過の数。 */
+    ignoredPassages: number
   } = $props()
+
+  /** 表示しているセッションで計測している。 */
+  let timing = $derived(session !== null && session.id === active)
 
   /** いちばん狭い列がこれより狭くなるなら、列を減らして縦に並べる（ピクセル）。 */
   const MIN_COLUMN = 280
@@ -120,6 +130,9 @@
     </p>
   {/if}
 
+  {#if session && !timing}
+    <TimingBanner {session} {ignoredPassages} />
+  {/if}
   {#if session && snapshot}
     <SuspensionBanner {session} {snapshot} />
   {/if}
@@ -143,7 +156,7 @@
   </main>
 
   {#if session}
-    <BottomBar {session} {snapshot} {connection} onSettings={() => (settingsOpen = true)} />
+    <BottomBar {session} {snapshot} {connection} {timing} onSettings={() => (settingsOpen = true)} />
   {:else}
     <footer class="bare">
       <button type="button" onclick={() => (settingsOpen = true)}>設定</button>
@@ -157,6 +170,7 @@
   bind:selectedId
   {session}
   {snapshot}
+  {active}
   onEditEntries={() => {
     settingsOpen = false
     entriesOpen = true
