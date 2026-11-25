@@ -8,7 +8,7 @@
   import { normalizePasscode, operator } from '../operator.svelte'
 
   /** パスコードの長さ（サーバーの passcode::LEN と同じ）。 */
-  const MIN = 6
+  const MIN = 4
   const MAX = 64
 
   let dialog: HTMLDialogElement

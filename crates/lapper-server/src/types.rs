@@ -148,7 +148,7 @@ pub struct OperatorStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SetPasscode {
-    /// 新しいパスコード（半角の英数字と記号、6〜64 文字）。
+    /// 新しいパスコード（半角の英数字と記号、4〜64 文字）。
     pub passcode: String,
 }
 

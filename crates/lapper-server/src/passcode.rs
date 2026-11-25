@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{Error, Result};
 
 /// パスコードの長さの範囲（文字数）。
-pub const LEN: std::ops::RangeInclusive<usize> = 6..=64;
+pub const LEN: std::ops::RangeInclusive<usize> = 4..=64;
 
 /// 保存したパスコード（salt とハッシュ）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,9 +87,9 @@ mod tests {
 
     #[test]
     fn rejects_short_long_or_non_ascii_passcodes() {
-        for bad in ["12345", &"x".repeat(65), "パスコード123456", "has space"] {
+        for bad in ["123", &"x".repeat(65), "パスコード1234", "has space"] {
             assert!(matches!(check(bad), Err(Error::BadRequest(_))), "{bad}");
         }
-        check("123456").unwrap();
+        check("1234").unwrap();
     }
 }

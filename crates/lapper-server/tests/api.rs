@@ -371,7 +371,7 @@ async fn writes_need_the_operator_passcode() {
         &app,
         "PUT",
         "/api/operator/passcode",
-        Some(set("short")),
+        Some(set("abc")),
         Some("first-1"),
     )
     .await;
