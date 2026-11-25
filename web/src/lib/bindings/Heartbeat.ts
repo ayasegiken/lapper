@@ -7,4 +7,8 @@ export type Heartbeat = {
 /**
  * 今のコースの時刻の見積もり。コースの時計がまだ動いていなければ `None`。
  */
-clock: number | null, };
+clock: number | null, 
+/**
+ * 計測中のセッションの ID（[`ActiveSession`]）。画面は、これが変わったら付いていく。
+ */
+active: number | null, };

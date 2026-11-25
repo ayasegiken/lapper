@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fetchSessions, subscribe, type ConnectionState } from './lib/api'
+  import { fetchActiveSession, fetchSessions, subscribe, type ConnectionState } from './lib/api'
   import type { SessionInfo } from './lib/bindings/SessionInfo'
   import type { Snapshot } from './lib/bindings/Snapshot'
   import { courseClock } from './lib/clock.svelte'
@@ -26,12 +26,32 @@
 
   let session = $derived(sessions.find((s) => s.id === selectedId) ?? null)
 
+  /** 計測中のセッション（サーバーが決める。計測ボックスの入力はここに入る）。 */
+  let active = $state<number | null>(null)
+  /** 最後に知った計測中のセッション。変わったときだけ付いていくため（$state にしない）。 */
+  let lastActive: number | null = null
+
+  /**
+   * 計測中のセッションに付いていく。運営の画面はいつも計測中のセッションを出す。
+   * 見る人向けの画面は、計測中のセッションが変わったときだけ切り替える（その間は、過去のセッションを選んで見られる）。
+   */
+  function follow(next: number | null) {
+    if (next === null) return
+    const changed = next !== lastActive
+    lastActive = next
+    active = next
+    if (!sessions.some((s) => s.id === next)) void loadSessions()
+    if (hash === OPERATE ? selectedId !== next : changed) selectedId = next
+  }
+
   async function loadSessions() {
     try {
-      sessions = await fetchSessions()
+      const [list, current] = await Promise.all([fetchSessions(), fetchActiveSession()])
+      sessions = list
       loadError = null
-      // 未選択なら最新のセッションを選ぶ
-      if (selectedId === null && sessions.length > 0) {
+      if (current.session !== null && sessions.some((s) => s.id === current.session)) {
+        follow(current.session)
+      } else if (selectedId === null && sessions.length > 0) {
         selectedId = sessions[0].id
       }
     } catch (e) {
@@ -67,7 +87,10 @@
         }
         connection = state
       },
-      (clock) => courseClock.set(clock),
+      (heartbeat) => {
+        courseClock.set(heartbeat.clock)
+        follow(heartbeat.active)
+      },
     )
     return () => {
       unsubscribe()
@@ -76,7 +99,13 @@
   })
 </script>
 
-<svelte:window onhashchange={() => (hash = location.hash || '#queue')} />
+<svelte:window
+  onhashchange={() => {
+    hash = location.hash || '#queue'
+    // 運営の画面は、計測中のセッションを出す
+    if (hash === OPERATE && active !== null) selectedId = active
+  }}
+/>
 
 {#if hash === OPERATE}
   <OperatorScreen {sessions} bind:selectedId {session} {snapshot} {connection} {lostAt} {loadError} />
@@ -86,7 +115,7 @@
     {#if sessions.length > 0}
       <select bind:value={selectedId} aria-label="セッション">
         {#each sessions as s (s.id)}
-          <option value={s.id}>{s.id}. {s.name}</option>
+          <option value={s.id}>{s.id}. {s.name}{s.id === active ? '（計測中）' : ''}</option>
         {/each}
       </select>
     {/if}

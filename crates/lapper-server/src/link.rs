@@ -1,6 +1,6 @@
 //! 計測ボックスからの入力（TCP）。
 //!
-//! やり取りの形は [`lapper_protocol`]。届いた通過は、いちばん新しいセッションに追記する
+//! やり取りの形は [`lapper_protocol`]。届いた通過は、計測中のセッション（[`Hub::active_session`]）に追記する
 //! （送り手は「ボックスの ID / 起動の ID」、番号はボックスの連番、通過記録の ID はサーバーが付ける）。
 //! 保存できたら Ack を返す。セッションがないなどで保存できなければ返さないので、ボックスが後で送り直す。
 
@@ -66,7 +66,7 @@ async fn connection(hub: Arc<Hub>, stream: TcpStream) -> io::Result<()> {
                 }
             }
             BoxMessage::Clock { time } => {
-                if let Some(session) = hub.latest_session() {
+                if let Some(session) = hub.active_session() {
                     // セッションは消えないので、ここでは失敗しない
                     let _ = hub.set_clock(session, time);
                 }
@@ -76,9 +76,9 @@ async fn connection(hub: Arc<Hub>, stream: TcpStream) -> io::Result<()> {
     Ok(())
 }
 
-/// 通過をいちばん新しいセッションに追記する。保存できた（届き済みだった場合も含む）なら `true`。
+/// 通過を計測中のセッションに追記する。保存できた（届き済みだった場合も含む）なら `true`。
 fn record(hub: &Hub, source: &str, seq: u64, input: u16, time: Micros) -> bool {
-    let Some(session) = hub.latest_session() else {
+    let Some(session) = hub.active_session() else {
         eprintln!("box: no session to record passage {seq} in");
         return false;
     };

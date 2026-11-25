@@ -1,10 +1,12 @@
 <!--
   運営の画面の設定。2 つのタブに分ける。
-  - 走行セッション: セッションの選択、エントリーリスト（自動で待ち列に入れるかと、編集の EntriesDialog を開くボタン）。
-    セッションは、計測中（中断していない間）は切り替えられない。中断中でも、切り替える前に影響を伝えて確かめる。
+  - 走行セッション: 計測中のセッションの切り替え、エントリーリスト（自動で待ち列に入れるかと、編集の EntriesDialog を開くボタン）。
+    計測中のセッションはサーバーが 1 つ持ち、計測ボックスの入力とすべての端末の画面がそれに付いていく。
+    計測中（中断していない間）は切り替えられない。中断中でも、切り替える前に影響を伝えて確かめる。
   - 画面設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
 <script lang="ts">
+  import { setActiveSession } from '../api'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import AutoQueueSettings from './AutoQueueSettings.svelte'
@@ -37,24 +39,33 @@
     return `${s.id}. ${s.name}`
   }
 
-  /** セッションを切り替える。切り替えた後のことを伝えて確かめ、やめたら選択を戻す。 */
-  function switchSession(select: HTMLSelectElement) {
+  let switching = $state(false)
+
+  /** 計測中のセッションを切り替える。切り替えた後のことを伝えて確かめ、やめたら選択を戻す。 */
+  async function switchSession(select: HTMLSelectElement) {
     const next = sessions.find((s) => s.id === Number(select.value))
     if (!next || next.id === selectedId) return
-    const newest = sessions.reduce((a, b) => (b.id > a.id ? b : a))
     const lines = [
-      `セッションを「${sessionName(next)}」に切り替えますか？`,
+      `計測中のセッションを「${sessionName(next)}」に切り替えますか？`,
       '',
-      '・この端末の画面と操作（手動の通過、出走待ち、ペナルティ、コースアウトなど）は、切り替えた先のセッションに向きます。',
-      next.id === newest.id
-        ? '・計測ボックスの通過は、このセッション（いちばん新しいセッション）に入ります。'
-        : `・計測ボックスの通過は、切り替えた先ではなく、いちばん新しいセッション「${sessionName(newest)}」に入ります。`,
-      session ? `・今のセッション「${sessionName(session)}」は中断したままです。ほかの端末の画面は切り替わりません。` : '',
+      '・計測ボックスの通過は、切り替えた先のセッションに入ります。',
+      '・すべての端末の画面（運営の画面、見る人向けの画面）が、切り替えた先のセッションに切り替わります。',
+      '・手動の通過、出走待ち、ペナルティ、コースアウトなどの操作も、切り替えた先のセッションに入ります。',
+      session ? `・今のセッション「${sessionName(session)}」は中断したまま残ります。` : '',
     ]
-    if (confirm(lines.join('\n').trim())) {
-      selectedId = next.id
-    } else {
+    if (!confirm(lines.join('\n').trim())) {
       select.value = String(selectedId)
+      return
+    }
+    switching = true
+    try {
+      await setActiveSession(next.id)
+      selectedId = next.id
+    } catch (e) {
+      select.value = String(selectedId)
+      alert(`切り替えられませんでした（${e instanceof Error ? e.message : String(e)}）`)
+    } finally {
+      switching = false
     }
   }
 
@@ -102,13 +113,13 @@
   {#if tab === 'session'}
     <div id="settings-session" role="tabpanel">
       <section>
-        <h3>セッション</h3>
+        <h3>計測中のセッション</h3>
         {#if sessions.length === 0}
           <p class="muted">セッションがありません。</p>
         {:else}
           <select
             value={selectedId}
-            disabled={timing}
+            disabled={timing || switching}
             onchange={(e) => switchSession(e.currentTarget)}
             aria-label="セッション"
           >
@@ -118,6 +129,10 @@
           </select>
           {#if timing}
             <p class="note">計測中は切り替えられません。切り替えるときは、下の帯の「中断する」で中断してください。</p>
+          {:else}
+            <p class="muted hint">
+              計測ボックスの通過は、ここで選んだセッションに入ります。すべての端末の画面も、このセッションに付いていきます。
+            </p>
           {/if}
         {/if}
       </section>
@@ -257,6 +272,9 @@
     border-color: var(--line);
     border-bottom-color: var(--background);
     background: var(--background);
+  }
+  .hint {
+    margin: 0.5rem 0 0;
   }
   .note {
     margin: 0.5rem 0 0;

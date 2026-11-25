@@ -1,5 +1,6 @@
 // lapper-server の API とのやり取り。
 
+import type { ActiveSession } from './bindings/ActiveSession'
 import type { AutoQueue } from './bindings/AutoQueue'
 import type { AutoQueueChange } from './bindings/AutoQueueChange'
 import type { Entry } from './bindings/Entry'
@@ -14,6 +15,16 @@ export async function fetchSessions(): Promise<SessionInfo[]> {
     throw new Error(`GET /api/sessions: ${response.status}`)
   }
   return response.json()
+}
+
+/** 計測中のセッション（計測ボックスの入力が入り、画面が付いていくセッション）。 */
+export async function fetchActiveSession(): Promise<ActiveSession> {
+  return request('GET', '/api/active-session')
+}
+
+/** 計測中のセッションを切り替える。今の計測中のセッションが中断していなければ断られる。 */
+export async function setActiveSession(session: number): Promise<ActiveSession> {
+  return request('PUT', '/api/active-session', { session })
 }
 
 export async function fetchSnapshot(session: number): Promise<Snapshot> {
@@ -50,7 +61,7 @@ const SILENCE = 6_000
 
 /**
  * セッションの計算結果を購読する（SSE）。接続時と、結果が変わるたびに `onSnapshot` が呼ばれる。
- * `heartbeat` が届くたびに、コースの時刻の見積もりで `onClock` が呼ばれる。
+ * `heartbeat`（コースの時刻の見積もりと、計測中のセッション）が届くたびに `onHeartbeat` が呼ばれる。
  * 接続が切れるとブラウザーが自動でつなぎ直す。戻り値の関数で購読をやめる。
  *
  * サーバーの電源が落ちたり Wi-Fi の圏外に出たりして接続が黙って途絶えると、EventSource は気付かない。
@@ -60,7 +71,7 @@ export function subscribe(
   session: number,
   onSnapshot: (snapshot: Snapshot) => void,
   onState: (state: ConnectionState) => void,
-  onClock: (clock: number | null) => void = () => {},
+  onHeartbeat: (heartbeat: Heartbeat) => void = () => {},
 ): () => void {
   let source: EventSource
   let lastHeard = Date.now()
@@ -78,8 +89,7 @@ export function subscribe(
     })
     source.addEventListener('heartbeat', (event) => {
       lastHeard = Date.now()
-      const heartbeat: Heartbeat = JSON.parse(event.data)
-      onClock(heartbeat.clock)
+      onHeartbeat(JSON.parse(event.data))
     })
   }
 

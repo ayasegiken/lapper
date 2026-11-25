@@ -25,7 +25,8 @@ pub struct Loaded {
 ///
 /// - 1: セッションとイベント
 /// - 2: エントリーリストと自動の列入れを足した（1 からは表を足すだけで移れる）
-pub const VERSION: i64 = 2;
+/// - 3: 計測中のセッションを足した（1 と 2 からは表を足すだけで移れる）
+pub const VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -62,6 +63,10 @@ CREATE TABLE IF NOT EXISTS auto_queue (
     next_index INTEGER NOT NULL,
     heat_start INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS active_session (
+    singleton  INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ
+    session_id INTEGER NOT NULL REFERENCES sessions (id)
+);
 ";
 
 pub struct Store {
@@ -93,8 +98,8 @@ impl Store {
             }
             conn.execute_batch(SCHEMA)?;
             conn.pragma_update(None, "user_version", VERSION)?;
-        } else if version == 1 {
-            // 1 から 2 へは、新しい表を足すだけ
+        } else if version == 1 || version == 2 {
+            // 1 と 2 からは、新しい表を足すだけ
             conn.execute_batch(SCHEMA)?;
             conn.pragma_update(None, "user_version", VERSION)?;
         } else if version != VERSION {
@@ -121,6 +126,25 @@ impl Store {
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// 計測中のセッション（計測ボックスの入力を入れるセッション）。まだ決めていなければ `None`。
+    pub fn active_session(&self) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT session_id FROM active_session", [], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    pub fn set_active_session(&self, session: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO active_session (singleton, session_id) VALUES (1, ?1)
+             ON CONFLICT (singleton) DO UPDATE SET session_id = excluded.session_id",
+            [session],
+        )?;
+        Ok(())
     }
 
     /// 送り手 `source` のイベントをまとめて追記し、追記したイベントを返す。
@@ -339,6 +363,28 @@ mod tests {
         let loaded = store.load().unwrap();
         assert_eq!(loaded[0].entries, entries);
         assert_eq!(loaded[0].auto, auto);
+    }
+
+    #[test]
+    fn version_2_databases_are_upgraded() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            SCHEMA
+                .split("CREATE TABLE IF NOT EXISTS active_session")
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        let store = Store::init(conn).unwrap();
+        let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
+        let id = store
+            .create_session("test", &config, &BTreeMap::new(), 0)
+            .unwrap();
+        assert_eq!(store.active_session().unwrap(), None);
+        store.set_active_session(id).unwrap();
+        store.set_active_session(id).unwrap();
+        assert_eq!(store.active_session().unwrap(), Some(id));
     }
 
     #[test]

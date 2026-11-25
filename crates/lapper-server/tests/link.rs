@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use lapper_core::*;
 use lapper_protocol::{BoxMessage, ServerMessage, decode, encode};
-use lapper_server::types::NewSession;
+use lapper_server::types::{AppendEvents, NewSession, NumberedEvent};
 use lapper_server::{Hub, Store, link};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -109,4 +109,55 @@ async fn passages_are_not_acknowledged_without_a_session() {
         ServerMessage::Ack { seq: 0 }
     );
     assert_eq!(hub.snapshot(id).unwrap().events, 1);
+}
+
+#[tokio::test]
+async fn passages_go_to_the_active_session() {
+    let (hub, stream) = start().await;
+    let first = session(&hub);
+    let second = session(&hub);
+    let (reader, mut writer) = stream.into_split();
+    let mut lines = BufReader::new(reader).lines();
+    let hello = BoxMessage::Hello {
+        box_id: "box-1".into(),
+        boot: "b1".into(),
+    };
+    writer.write_all(encode(&hello).as_bytes()).await.unwrap();
+    let passage = |seq: u64| BoxMessage::Passage {
+        seq,
+        input: 0,
+        time: SECOND * (seq as Micros + 1),
+    };
+
+    // 作ったばかりの 2 つ目が計測中
+    writer
+        .write_all(encode(&passage(0)).as_bytes())
+        .await
+        .unwrap();
+    lines.next_line().await.unwrap().unwrap();
+    assert_eq!(hub.snapshot(second).unwrap().events, 1);
+
+    // 中断して 1 つ目に切り替えると、そちらに入る
+    hub.append(
+        second,
+        AppendEvents {
+            source: "operator".into(),
+            events: vec![NumberedEvent {
+                seq: 0,
+                event: Event::Suspend { at: 0 },
+                at_now: true,
+                new_id: false,
+                age_ms: 0,
+            }],
+        },
+    )
+    .unwrap();
+    hub.set_active_session(first).unwrap();
+    writer
+        .write_all(encode(&passage(1)).as_bytes())
+        .await
+        .unwrap();
+    lines.next_line().await.unwrap().unwrap();
+    assert_eq!(hub.snapshot(first).unwrap().events, 1);
+    assert_eq!(hub.snapshot(second).unwrap().events, 2);
 }

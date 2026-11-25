@@ -5,6 +5,8 @@
 //! | GET | `/api/sessions` | セッションの一覧（新しい順） |
 //! | POST | `/api/sessions` | セッションを作る（[`NewSession`]） |
 //! | GET | `/api/sessions/{id}` | セッションの情報 |
+//! | GET | `/api/active-session` | 計測中のセッション（[`ActiveSession`]） |
+//! | PUT | `/api/active-session` | 計測中のセッションを切り替える（[`SetActiveSession`]）。今の計測中のセッションが中断していなければ 409 |
 //! | POST | `/api/sessions/{id}/events` | イベントを追記する（[`AppendEvents`]）。届き済みの番号のイベントは無視する |
 //! | POST | `/api/sessions/{id}/clock` | コースの時計の時刻を知らせる（[`ClockSync`]） |
 //! | PUT | `/api/sessions/{id}/entries` | エントリーリストを置き換える（[`Entry`] の配列） |
@@ -31,8 +33,8 @@ use tower_http::set_header::SetResponseHeader;
 use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::types::{
-    AppendEvents, Appended, AutoQueue, AutoQueueChange, ClockSync, Entry, Heartbeat, NewSession,
-    SessionInfo, Snapshot,
+    ActiveSession, AppendEvents, Appended, AutoQueue, AutoQueueChange, ClockSync, Entry, Heartbeat,
+    NewSession, SessionInfo, SetActiveSession, Snapshot,
 };
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
@@ -43,6 +45,10 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
     let api = Router::new()
         .route("/sessions", get(list_sessions).post(create_session))
         .route("/sessions/{id}", get(get_session))
+        .route(
+            "/active-session",
+            get(get_active_session).put(set_active_session),
+        )
         .route("/sessions/{id}/events", post(append_events))
         .route("/sessions/{id}/clock", post(set_clock))
         .route("/sessions/{id}/entries", put(set_entries))
@@ -81,6 +87,22 @@ async fn get_session(
     UrlPath(id): UrlPath<i64>,
 ) -> Result<Json<SessionInfo>> {
     Ok(Json(hub.session(id)?))
+}
+
+async fn get_active_session(State(hub): State<Arc<Hub>>) -> Json<ActiveSession> {
+    Json(ActiveSession {
+        session: hub.active_session(),
+    })
+}
+
+async fn set_active_session(
+    State(hub): State<Arc<Hub>>,
+    Json(body): Json<SetActiveSession>,
+) -> Result<Json<ActiveSession>> {
+    hub.set_active_session(body.session)?;
+    Ok(Json(ActiveSession {
+        session: hub.active_session(),
+    }))
 }
 
 async fn append_events(
@@ -138,9 +160,11 @@ async fn stream(
     let start = tokio::time::Instant::now() + HEARTBEAT;
     let heartbeats =
         IntervalStream::new(tokio::time::interval_at(start, HEARTBEAT)).map(move |_| {
-            let clock = hub.clock(id).ok().flatten();
-            let data =
-                serde_json::to_string(&Heartbeat { clock }).expect("heartbeat is serializable");
+            let heartbeat = Heartbeat {
+                clock: hub.clock(id).ok().flatten(),
+                active: hub.active_session(),
+            };
+            let data = serde_json::to_string(&heartbeat).expect("heartbeat is serializable");
             Ok(SseEvent::default().event("heartbeat").data(data))
         });
     Ok(Sse::new(snapshots.merge(heartbeats)))

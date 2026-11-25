@@ -90,6 +90,24 @@ pub struct ClockSync {
 pub struct Heartbeat {
     /// 今のコースの時刻の見積もり。コースの時計がまだ動いていなければ `None`。
     pub clock: Option<Micros>,
+    /// 計測中のセッションの ID（[`ActiveSession`]）。画面は、これが変わったら付いていく。
+    pub active: Option<i64>,
+}
+
+/// 計測中のセッション。計測ボックスの入力はここに入り、画面はこれに付いていく。
+/// セッションを作るとそれになり、運営の画面で切り替えられる（今の計測中のセッションが中断しているときだけ）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ActiveSession {
+    /// セッションがまだなければ `None`。
+    pub session: Option<i64>,
+}
+
+/// 計測中のセッションを切り替える要求。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetActiveSession {
+    pub session: i64,
 }
 
 /// あるセッションの、ある時点の計算結果。結果が変わるたびに SSE で配る。
