@@ -28,47 +28,14 @@ export const MAX_COLUMNS = 4
 export const MAX_PANELS = 2
 export const MAX_WIDTH = 3
 
-/** ひな形。最初のものが既定。 */
-export const templates: { name: string; layout: Layout }[] = [
-  {
-    name: '標準',
-    layout: {
-      columns: [
-        { panels: ['queue', 'entries'], width: 1 },
-        { panels: ['course', 'recent'], width: 1 },
-        { panels: ['times-compact'], width: 1 },
-      ],
-    },
-  },
-  {
-    name: '計時担当',
-    layout: {
-      columns: [
-        { panels: ['course', 'recent'], width: 3 },
-        { panels: ['passages'], width: 2 },
-        { panels: ['times-compact'], width: 2 },
-      ],
-    },
-  },
-  {
-    name: '列の担当',
-    layout: {
-      columns: [
-        { panels: ['entries'], width: 3 },
-        { panels: ['queue', 'course'], width: 2 },
-      ],
-    },
-  },
-  {
-    name: 'タイム表を広く',
-    layout: {
-      columns: [
-        { panels: ['course', 'queue'], width: 1 },
-        { panels: ['times'], width: 2 },
-      ],
-    },
-  },
-]
+/** 初期の配置（「初期の配置に戻す」で戻る）。 */
+export const DEFAULT_LAYOUT: Layout = {
+  columns: [
+    { panels: ['queue', 'entries'], width: 1 },
+    { panels: ['course', 'recent'], width: 1 },
+    { panels: ['times-compact'], width: 1 },
+  ],
+}
 
 const KEY = 'lapper.layout'
 
@@ -106,14 +73,14 @@ function load(): Layout {
   } catch {
     // 読めなくても、既定の配置で使える
   }
-  return copy(templates[0].layout)
+  return copy(DEFAULT_LAYOUT)
 }
 
 class LayoutStore {
   current = $state<Layout>(load())
 
-  apply(layout: Layout) {
-    this.current = copy(layout)
+  reset() {
+    this.current = copy(DEFAULT_LAYOUT)
     this.save()
   }
 
@@ -121,11 +88,20 @@ class LayoutStore {
   setColumnCount(count: number) {
     const columns = this.current.columns.slice(0, count)
     while (columns.length < count) {
-      const used = new Set(columns.flatMap((c) => c.panels))
-      const unused = (Object.keys(panels) as PanelId[]).find((p) => !used.has(p)) ?? 'times-compact'
-      columns.push({ panels: [unused], width: 1 })
+      columns.push({ panels: [unusedPanel(columns)], width: 1 })
     }
     this.current.columns = columns
+    this.save()
+  }
+
+  /** 列の行の数（1 か 2）を変える。2 行にするときは、下の行にまだどの列にも出していないものを置く。 */
+  setRowCount(column: number, rows: number) {
+    const target = this.current.columns[column]
+    if (rows <= 1) {
+      target.panels.splice(1)
+    } else if (target.panels.length < 2) {
+      target.panels.push(unusedPanel(this.current.columns, target.panels[0]))
+    }
     this.save()
   }
 
@@ -136,6 +112,13 @@ class LayoutStore {
       // 保存できなくても、このページの中では使える
     }
   }
+}
+
+/** まだどの列にも出していないもの（すべて出していれば、`not` 以外のもの）。 */
+function unusedPanel(columns: Column[], not?: PanelId): PanelId {
+  const ids = Object.keys(panels) as PanelId[]
+  const used = new Set(columns.flatMap((c) => c.panels))
+  return ids.find((p) => !used.has(p)) ?? ids.find((p) => p !== not) ?? ids[0]
 }
 
 export const layout = new LayoutStore()

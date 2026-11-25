@@ -1,10 +1,10 @@
 <!--
-  運営の画面の設定。セッションの選択と、列の配置（列の数、各列に出すもの、幅の比、ひな形）。
+  運営の画面の設定。セッションの選択と、列の配置（列の数、各列の行の数と出すもの、幅の比）。
   列の配置は、この端末（ブラウザー）に覚える。
 -->
 <script lang="ts">
   import type { SessionInfo } from '../bindings/SessionInfo'
-  import { layout, MAX_COLUMNS, MAX_PANELS, MAX_WIDTH, panels, templates, type PanelId } from './layout.svelte'
+  import { layout, MAX_COLUMNS, MAX_PANELS, MAX_WIDTH, panels, type PanelId } from './layout.svelte'
 
   let {
     open = $bindable(),
@@ -22,12 +22,7 @@
   const panelIds = Object.keys(panels) as PanelId[]
 
   function setPanel(column: number, slot: number, value: string) {
-    const target = layout.current.columns[column]
-    if (value === '') {
-      target.panels.splice(slot, 1)
-    } else {
-      target.panels[slot] = value as PanelId
-    }
+    layout.current.columns[column].panels[slot] = value as PanelId
     layout.save()
   }
 </script>
@@ -55,43 +50,42 @@
     <h3>列の配置</h3>
     <p class="muted">この端末に覚えます。画面の幅が足りないときは、列を減らして縦に並べます。</p>
 
-    <div class="templates" role="group" aria-label="ひな形">
-      {#each templates as t (t.name)}
-        <button type="button" onclick={() => layout.apply(t.layout)}>{t.name}</button>
-      {/each}
+    <div class="row">
+      <label class="count">
+        列の数
+        <select
+          value={layout.current.columns.length}
+          onchange={(e) => layout.setColumnCount(Number(e.currentTarget.value))}
+        >
+          {#each Array.from({ length: MAX_COLUMNS }, (_, i) => i + 1) as n (n)}
+            <option value={n}>{n}</option>
+          {/each}
+        </select>
+      </label>
+      <button type="button" onclick={() => layout.reset()}>初期の配置に戻す</button>
     </div>
-
-    <label class="count">
-      列の数
-      <select
-        value={layout.current.columns.length}
-        onchange={(e) => layout.setColumnCount(Number(e.currentTarget.value))}
-      >
-        {#each Array.from({ length: MAX_COLUMNS }, (_, i) => i + 1) as n (n)}
-          <option value={n}>{n}</option>
-        {/each}
-      </select>
-    </label>
 
     <div class="columns">
       {#each layout.current.columns as column, c (c)}
         <fieldset>
           <legend>{c + 1} 列目</legend>
-          {#each Array.from({ length: MAX_PANELS }, (_, i) => i) as slot (slot)}
-            <!-- 2 つ目は、1 つ目があるときだけ選べる -->
-            {#if slot <= column.panels.length && slot < MAX_PANELS}
-              <label>
-                {slot === 0 ? '上' : '下'}
-                <select value={column.panels[slot] ?? ''} onchange={(e) => setPanel(c, slot, e.currentTarget.value)}>
-                  {#if slot > 0}
-                    <option value="">なし</option>
-                  {/if}
-                  {#each panelIds as id (id)}
-                    <option value={id}>{panels[id]}</option>
-                  {/each}
-                </select>
-              </label>
-            {/if}
+          <label>
+            行の数
+            <select value={column.panels.length} onchange={(e) => layout.setRowCount(c, Number(e.currentTarget.value))}>
+              {#each Array.from({ length: MAX_PANELS }, (_, i) => i + 1) as n (n)}
+                <option value={n}>{n} 行</option>
+              {/each}
+            </select>
+          </label>
+          {#each column.panels as panel, slot (slot)}
+            <label>
+              {column.panels.length === 1 ? '出すもの' : slot === 0 ? '上' : '下'}
+              <select value={panel} onchange={(e) => setPanel(c, slot, e.currentTarget.value)}>
+                {#each panelIds as id (id)}
+                  <option value={id}>{panels[id]}</option>
+                {/each}
+              </select>
+            </label>
           {/each}
           <label>
             幅
@@ -113,8 +107,8 @@
   </section>
 
   <section>
-    <h3>ほかの画面</h3>
-    <p><a href="#queue">見る人向けの画面（出走待ち、タイム表）</a></p>
+    <h3>ほかの画面を見る</h3>
+    <p><a href="#queue" target="_blank" rel="noopener">見る人向けの画面（出走待ち、タイム表）</a>（新しいタブで開きます）</p>
   </section>
 </dialog>
 
@@ -154,9 +148,11 @@
     color: var(--muted);
     font-size: 0.875rem;
   }
-  .templates {
+  .row {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
     gap: 0.5rem;
     margin-bottom: 0.75rem;
   }
@@ -164,7 +160,6 @@
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
-    margin-bottom: 0.75rem;
   }
   .columns {
     display: grid;
