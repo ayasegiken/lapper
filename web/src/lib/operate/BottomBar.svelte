@@ -184,7 +184,9 @@
           {#if snapshot}
             {#each at as position (position)}
               <span class="expected">
-                {#if at.length > 1}{positionName(position, positions)}: {/if}{expectedAt(snapshot, position, positions)}
+                {#if at.length > 1}{positionName(position, positions)}: {/if}{suspended
+                  ? '中断中'
+                  : expectedAt(snapshot, position, positions)}
               </span>
             {/each}
           {/if}

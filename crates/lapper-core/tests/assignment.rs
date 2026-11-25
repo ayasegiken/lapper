@@ -903,6 +903,9 @@ fn requeueing_or_reporting_finishes_the_rerun() {
         }
     ));
     assert_eq!(run_of(&outcome, b).result, RunResult::Dnf);
+    // 再出走にしなかった走行も、中断で止まった走行として分かる
+    assert_eq!(run_of(&outcome, a).stopped_at, Some(s(30.0)));
+    assert_eq!(run_of(&outcome, b).stopped_at, Some(s(30.0)));
     assert_eq!(outcome.awaiting_rerun().count(), 0);
 
     log.push(Event::Resume { at: s(50.0) });
@@ -926,6 +929,7 @@ fn runs_finished_before_the_suspension_are_kept() {
 
     let outcome = compute(&two_intermediates(), &log.events, None);
     assert_eq!(run_of(&outcome, a).result, RunResult::Time(s(30.0)));
+    assert_eq!(run_of(&outcome, a).stopped_at, None);
     assert_eq!(outcome.awaiting_rerun().count(), 0);
     assert_eq!(outcome.runs.len(), 1);
     assert_eq!(

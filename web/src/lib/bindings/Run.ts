@@ -19,4 +19,9 @@ passes: Array<Slot>, status: RunStatus, penalty: Penalty, result: RunResult,
 /**
  * 確認を促す目印。
  */
-flags: Array<RunFlag>, };
+flags: Array<RunFlag>, 
+/**
+ * 中断した時点でコース上にいた走行なら、その中断の時刻。再出走にした走行（[`OffCause::Suspended`]）のほか、
+ * 中断の後のコースアウトの報告で再出走にしなかった走行も含む。
+ */
+stopped_at: number | null, };

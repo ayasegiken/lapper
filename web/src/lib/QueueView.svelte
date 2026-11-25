@@ -11,6 +11,7 @@
   import { keyboard } from './operate/keyboard.svelte'
   import { outbox } from './outbox.svelte'
   import { movable as movableIn, queueOrder } from './queueOrder.svelte'
+  import { rerunCars } from './run'
 
   let {
     session,
@@ -21,6 +22,11 @@
   /** 運営の画面では、並べ替えを送ってから結果に反映されるまでの間、送った後の列を出す（queueOrder）。 */
   let queue = $derived(operating ? queueOrder.current(snapshot.outcome.queue) : snapshot.outcome.queue)
   let carInput = $state<number | null>(null)
+  /** 再出走を待っている車と、列の中のその位置（同じ車が 2 回以上いれば先のほう）。 */
+  let reruns = $derived(rerunCars(snapshot))
+  function isRerun(i: number): boolean {
+    return reruns.has(queue[i]) && queue.indexOf(queue[i]) === i
+  }
   /** キーボードで選んでいる位置。 */
   let selected = $derived(operating && keyboard.shown ? keyboard.queueIndex(queue) : -1)
 
@@ -48,12 +54,23 @@
     from: number
     pointer: number
     startY: number
+    /** 指の今の縦の位置。 */
+    clientY: number
+    /** つかんだ時点からの縦のずれ（指の動きと、欄のスクロールの分）。 */
     dy: number
     /** つかんだ時点の、各行の縦の中心。 */
     centers: number[]
     /** ほかの行をずらす量（つかんだ行の高さと行の間隔）。 */
     shift: number
+    /** 列を囲むスクロールする欄と、つかんだ時点のスクロールの位置。 */
+    scroller: HTMLElement
+    startScroll: number
   } | null>(null)
+
+  /** 欄の上下の端からこの距離（ピクセル）に指が入ると、自動でスクロールする。 */
+  const EDGE = 48
+  /** 自動のスクロールの最大の速さ（ピクセル毎秒）。指が欄の端にあるとき。 */
+  const MAX_SPEED = 800
 
   /** 落とす位置（つかんだ車を除いた列での位置）。 */
   let dropAt = $derived.by(() => {
@@ -69,19 +86,66 @@
     const rows = [...list.children] as HTMLElement[]
     const rects = rows.map((r) => r.getBoundingClientRect())
     const gap = parseFloat(getComputedStyle(list).rowGap) || 0
+    const scroller = scrollParent(list)
     drag = {
       from: i,
       pointer: event.pointerId,
       startY: event.clientY,
+      clientY: event.clientY,
       dy: 0,
       centers: rects.map((r) => r.top + r.height / 2),
       shift: rects[i].height + gap,
+      scroller,
+      startScroll: scroller.scrollTop,
     }
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    const id = ++scrollLoop
+    requestAnimationFrame((now) => autoScroll(id, now))
   }
 
   function follow(event: PointerEvent) {
-    if (drag?.pointer === event.pointerId) drag.dy = event.clientY - drag.startY
+    if (drag?.pointer !== event.pointerId) return
+    drag.clientY = event.clientY
+    updateOffset()
+  }
+
+  function updateOffset() {
+    if (!drag) return
+    drag.dy = drag.clientY - drag.startY + (drag.scroller.scrollTop - drag.startScroll)
+  }
+
+  /** 自動のスクロールの番号（つかみ直したときに、前のつかみのスクロールを止めるため）。 */
+  let scrollLoop = 0
+
+  /** 指が欄の上下の端の近くにある間、欄をスクロールする（欄の外の位置へ動かせるように）。 */
+  function autoScroll(id: number, last: number) {
+    if (!drag || id !== scrollLoop) return
+    requestAnimationFrame((now) => {
+      if (!drag || id !== scrollLoop) return
+      const { scroller, clientY } = drag
+      const page = scroller === document.scrollingElement
+      const rect = page ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect()
+      // 端に近いほど速く（端から EDGE の位置で 0、端で最大）。描画の間隔によらないよう、経過時間をかける
+      let depth = 0
+      if (clientY < rect.top + EDGE) depth = -(rect.top + EDGE - clientY) / EDGE
+      else if (clientY > rect.bottom - EDGE) depth = (clientY - (rect.bottom - EDGE)) / EDGE
+      depth = Math.max(-1, Math.min(1, depth))
+      const step = Math.round(depth * MAX_SPEED * Math.min(now - last, 100) / 1000)
+      if (step !== 0) {
+        scroller.scrollTop += step
+        updateOffset()
+      }
+      autoScroll(id, now)
+    })
+  }
+
+  /** いちばん近い、縦にスクロールできる祖先（なければページ）。 */
+  function scrollParent(element: HTMLElement): HTMLElement {
+    for (let e = element.parentElement; e; e = e.parentElement) {
+      const overflow = getComputedStyle(e).overflowY
+      if ((overflow === 'auto' || overflow === 'scroll') && e.scrollHeight > e.clientHeight) return e
+    }
+    return (document.scrollingElement as HTMLElement | null) ?? document.documentElement
   }
 
   function drop(event: PointerEvent) {
@@ -147,7 +211,7 @@
           >
           <span class="order">{i === 0 ? '次' : i + 1}</span>
           <span class="who">
-            <span class="car">{car}</span>
+            <span class="car">{car}{#if isRerun(i)}<span class="rerun">再出走</span>{/if}</span>
             <EntryName {snapshot} {car} />
           </span>
           <span class="actions">
@@ -178,6 +242,7 @@
   <section class="next" aria-label="次の車">
     <span class="label">次</span>
     <span class="car">{queue[0]}</span>
+    {#if isRerun(0)}<span class="rerun large">再出走</span>{/if}
     <EntryName {snapshot} car={queue[0]} large />
   </section>
   {#if queue.length > 1}
@@ -185,6 +250,7 @@
       {#each queue.slice(1) as car, i (i)}
         <li>
           <span>{car}</span>
+          {#if isRerun(i + 1)}<span class="rerun">再出走</span>{/if}
           <EntryName {snapshot} {car} />
         </li>
       {/each}
@@ -333,6 +399,24 @@
   .actions {
     display: flex;
     gap: 0.25rem;
+  }
+  /* 中断で止まって走り直す車 */
+  .rerun {
+    margin-left: 0.375rem;
+    padding: 0 0.3rem;
+    border-radius: 0.25rem;
+    font-size: 0.75rem;
+    font-weight: bold;
+    vertical-align: middle;
+    color: var(--text);
+    background: var(--warn-surface);
+  }
+  .rerun.large {
+    margin-left: 0;
+    font-size: 1.25rem;
+  }
+  .chips .rerun {
+    margin-left: 0;
   }
   .count,
   .empty {

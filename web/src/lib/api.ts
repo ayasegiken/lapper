@@ -6,6 +6,7 @@ import type { Entry } from './bindings/Entry'
 import type { Heartbeat } from './bindings/Heartbeat'
 import type { SessionInfo } from './bindings/SessionInfo'
 import type { Snapshot } from './bindings/Snapshot'
+import { describeError } from './errors'
 
 export async function fetchSessions(): Promise<SessionInfo[]> {
   const response = await fetch('/api/sessions')
@@ -37,7 +38,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   })
   if (!response.ok) {
     const text = await response.text().catch(() => '')
-    throw new Error(text || `${method} ${path}: ${response.status}`)
+    throw new Error(text ? describeError(text) : `${method} ${path}: ${response.status}`)
   }
   return response.json()
 }

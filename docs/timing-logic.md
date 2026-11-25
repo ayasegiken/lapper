@@ -94,6 +94,8 @@
 - `RunResult`: `Time`（ペナルティ込み）/ `MissCourse` / `Dnf` / `Rerun`（中断で止まった）/ `Running`。
   タイム = ゴール − スタート + パイロンタッチの回数 × `pylon_penalty`。
 - `PassageReport`: 通過記録ごとの扱い（`Assigned` / `Debounced` / `Void` / `Orphan` / `Suspended`）。
+- `Run::stopped_at`: 中断した時点でコース上にいた走行なら、その中断の時刻。再出走にした走行のほか、中断の後にコースアウトを
+  報告した走行（報告のポジションを通過した時点で外れるので、状態だけでは中断で止まったと分からない）も含む。
 - `Outcome::suspended_since`: ログの最後の時点で中断中なら、中断した時刻。
 - `Outcome::standings()`: 車ごとのベストタイム。再出走になった走行は数えない。
 

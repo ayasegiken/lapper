@@ -5,6 +5,7 @@
 
 import type { AppendEvents } from './bindings/AppendEvents'
 import type { Event } from './bindings/Event'
+import { describeError } from './errors'
 
 /**
  * 送る操作。
@@ -112,8 +113,8 @@ async function post({ session, body, createdAt }: Request): Promise<Result> {
   if (response.status >= 500) {
     return { type: 'retry' }
   }
-  const message = (await response.text()) || `HTTP ${response.status}`
-  return { type: 'rejected', message }
+  const text = await response.text()
+  return { type: 'rejected', message: text ? describeError(text) : `HTTP ${response.status}` }
 }
 
 // crypto.randomUUID() は https か localhost でしか使えない（会場ではラズパイに http でつなぐ）ので、乱数から作る

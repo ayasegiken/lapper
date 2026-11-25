@@ -43,13 +43,26 @@ export function withHeats(runs: Run[]): { run: Run; heat: number | null }[] {
   })
 }
 
-/** 今の中断で止まった（中断した時点でコース上にいた）走行。中断中でなければ空。 */
+/** 今の中断で止まった（中断した時点でコース上にいた）走行。再出走にしなかった走行も含む。中断中でなければ空。 */
 export function stoppedRuns(snapshot: Snapshot): Run[] {
   const since = snapshot.outcome.suspended_since
   if (since === null) return []
-  return snapshot.outcome.runs.filter(
-    (r) => r.status.type === 'Off' && r.status.cause.type === 'Suspended' && r.status.at === since,
-  )
+  return snapshot.outcome.runs.filter((r) => r.stopped_at === since)
+}
+
+/**
+ * 再出走を待っている車（その車の最後の走行が、中断で止まって列に戻した走行）。列に同じ車が 2 回以上いれば、先のほうが再出走。
+ */
+export function rerunCars(snapshot: Snapshot): Set<number> {
+  const last = new Map<number, Run>()
+  for (const run of snapshot.outcome.runs) {
+    if (run.car != null) last.set(run.car, run)
+  }
+  const cars = new Set<number>()
+  for (const [car, run] of last) {
+    if (run.status.type === 'Off' && run.status.cause.type === 'Suspended' && run.status.cause.requeued) cars.add(car)
+  }
+  return cars
 }
 
 /** 再出走の処理が終わっていない走行（中断で止まり、列に戻しても、再出走なしにしてもいない）。 */

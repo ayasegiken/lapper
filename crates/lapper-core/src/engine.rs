@@ -312,6 +312,7 @@ struct RunState {
     status: RunStatus,
     report: Option<Report>,
     flags: Vec<RunFlag>,
+    stopped_at: Option<Micros>,
 }
 
 impl RunState {
@@ -383,15 +384,30 @@ impl<'a> State<'a> {
 
     /// 時刻 `t` で中断する。コース上の走行は再出走として外す。コースアウトの報告がある走行は、報告どおり外す
     /// （再出走にしない）。
+    ///
+    /// 中断の後に報告した走行は、報告のポジションを通過した時点ですでに外れているが、報告がなければコース上にいたので、
+    /// 中断で止まった走行として印を付ける（`stopped_at`）。
     fn suspend(&mut self, t: Micros) {
         if self.suspended_since.is_some() {
             return;
         }
         self.suspended_since = Some(t);
         for run in &mut self.runs {
+            let reported_later = matches!(
+                run.status,
+                RunStatus::Off {
+                    cause: OffCause::Reported,
+                    ..
+                }
+            ) && run.report.is_some_and(|r| r.at >= t);
+            // 前の中断で止まった走行は、その中断のまま
+            if reported_later && run.stopped_at.is_none() {
+                run.stopped_at = Some(t);
+            }
             if run.status != RunStatus::Running {
                 continue;
             }
+            run.stopped_at = Some(t);
             let cause = match run.report {
                 Some(_) => OffCause::Reported,
                 None => OffCause::Suspended { requeued: false },
@@ -605,6 +621,7 @@ impl<'a> State<'a> {
             status: RunStatus::Running,
             report,
             flags: Vec::new(),
+            stopped_at: None,
         };
         if report.is_some_and(|r| r.last_position == 0) {
             run.take_off(OffCause::Reported, time);
@@ -688,6 +705,7 @@ fn finish(
                 penalty,
                 result: RunResult::Running,
                 flags: r.flags,
+                stopped_at: r.stopped_at,
             };
             run.result = result(config, &run);
             run

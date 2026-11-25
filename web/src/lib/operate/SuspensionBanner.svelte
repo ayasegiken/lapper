@@ -1,6 +1,7 @@
 <!--
   中断中に運営の画面の上に出す帯。中断した時点でコース上にいた車ごとに、再出走の処理をする。
-  「列に戻す」は列の先頭（先に戻した再出走の車の後ろ）に入れ、「再出走なし」はコースアウトの報告として DNF にする。
+  「列に戻す」は列の先頭（先に戻した再出走の車の後ろ）に入れ、「再出走なし」はコースアウトの報告として DNF にする
+  （「取り消す」で報告を取り消すと、処理の前に戻る）。
   処理が終わっていない車があるうちは、再開できない（下の帯の「再開する」）。
 -->
 <script lang="ts">
@@ -16,7 +17,7 @@
 
   let since = $derived(snapshot.outcome.suspended_since)
   let stopped = $derived(stoppedRuns(snapshot).filter((r) => r.car != null))
-  let waiting = $derived(stopped.filter((r) => !requeued(r)))
+  let waiting = $derived(stopped.filter((r) => !requeued(r) && !noRerun(r)))
   let positions = $derived(session.config.course.length)
 
   /** 処理を送って、結果に反映されるのを待っている走行（二重に押さないように）。送り終えたら空にする。 */
@@ -27,6 +28,11 @@
 
   function requeued(run: Run): boolean {
     return run.status.type === 'Off' && run.status.cause.type === 'Suspended' && run.status.cause.requeued
+  }
+
+  /** 再出走にしなかった（コースアウトを報告した）。 */
+  function noRerun(run: Run): boolean {
+    return run.status.type === 'Off' && run.status.cause.type === 'Reported'
   }
 
   /** 列の先頭に戻す。先に戻した再出走の車がいれば、その後ろ（スタートの順を保つ）。 */
@@ -42,12 +48,18 @@
     ])
   }
 
-  function noRerun(run: Run) {
+  function skipRerun(run: Run) {
     if (!confirm(`${carName(run)} を再出走にせず、コースアウト（DNF）にしますか？`)) return
     sent = new Set([...sent, run.id])
     outbox.send(session.id, [
       { event: { type: 'ReportOff', run: run.id, last_position: lastPosition(run), at: 0 }, atNow: true },
     ])
+  }
+
+  /** 再出走なしを取り消して、処理の前に戻す。 */
+  function cancelSkip(run: Run) {
+    sent = new Set([...sent, run.id])
+    outbox.send(session.id, [{ event: { type: 'CancelReport', run: run.id } }])
   }
 </script>
 
@@ -72,12 +84,17 @@
             <span class="where">{positionName(lastPosition(run), positions)}の後で中断</span>
             {#if requeued(run)}
               <span class="done">列に戻しました（再出走）</span>
+            {:else if noRerun(run)}
+              <span class="done">再出走なし（DNF）</span>
+              <span class="actions">
+                <button type="button" disabled={sent.has(run.id)} onclick={() => cancelSkip(run)}>取り消す</button>
+              </span>
             {:else}
               <span class="actions">
                 <button type="button" class="primary" disabled={sent.has(run.id)} onclick={() => requeue(run)}
                   >列に戻す（再出走）</button
                 >
-                <button type="button" disabled={sent.has(run.id)} onclick={() => noRerun(run)}>再出走なし（DNF）</button>
+                <button type="button" disabled={sent.has(run.id)} onclick={() => skipRerun(run)}>再出走なし（DNF）</button>
               </span>
             {/if}
           </li>
