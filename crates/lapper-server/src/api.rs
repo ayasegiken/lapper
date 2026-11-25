@@ -151,6 +151,7 @@ impl IntoResponse for Error {
         let status = match self {
             Error::NotFound => StatusCode::NOT_FOUND,
             Error::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Error::Conflict(_) => StatusCode::CONFLICT,
             Error::DbVersion(_) | Error::Db(_) | Error::Json(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }

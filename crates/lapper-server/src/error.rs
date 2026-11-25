@@ -6,6 +6,8 @@ pub enum Error {
     NotFound,
     /// 入力の内容がおかしい。
     BadRequest(String),
+    /// 今の状態では受け付けられない（再出走の処理が終わる前の再開など）。
+    Conflict(String),
     /// データベースの形式の版が、このサーバーと合わない。
     DbVersion(i64),
     Db(rusqlite::Error),
@@ -19,6 +21,7 @@ impl fmt::Display for Error {
         match self {
             Error::NotFound => write!(f, "not found"),
             Error::BadRequest(message) => write!(f, "bad request: {message}"),
+            Error::Conflict(message) => write!(f, "conflict: {message}"),
             Error::DbVersion(version) => write!(
                 f,
                 "unsupported database version {version} (expected {}); use a new database file",

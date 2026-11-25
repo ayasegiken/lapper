@@ -2,4 +2,4 @@
 import type { PassageId } from "./PassageId";
 import type { RunId } from "./RunId";
 
-export type Disposition = { "type": "Assigned", run: RunId, position: number, } | { "type": "Debounced", by: PassageId, } | { "type": "Void" } | { "type": "Orphan" };
+export type Disposition = { "type": "Assigned", run: RunId, position: number, } | { "type": "Debounced", by: PassageId, } | { "type": "Void" } | { "type": "Suspended" } | { "type": "Orphan" };

@@ -19,11 +19,11 @@
   let auto = $derived(snapshot.auto_queue)
   let entries = $derived(snapshot.entries)
   let queued = $derived(new Set(snapshot.outcome.queue))
-  /** 車ごとの走行の数。 */
+  /** 車ごとの走行の数（再出走になった走行は数えない）。 */
   let runs = $derived.by(() => {
     const counts = new Map<number, number>()
     for (const run of snapshot.outcome.runs) {
-      if (run.car != null) counts.set(run.car, (counts.get(run.car) ?? 0) + 1)
+      if (run.car != null && run.result.type !== 'Rerun') counts.set(run.car, (counts.get(run.car) ?? 0) + 1)
     }
     return counts
   })

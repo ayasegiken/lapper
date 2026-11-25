@@ -54,6 +54,8 @@
         return '無効'
       case 'Orphan':
         return '未割当'
+      case 'Suspended':
+        return '中断中（割り当てない）'
     }
   }
 
@@ -220,7 +222,8 @@
   }
   /* 割り当てられなかった反応を目立たせる */
   tr.Debounced,
-  tr.Void {
+  tr.Void,
+  tr.Suspended {
     color: var(--muted);
   }
   tr.Orphan td {

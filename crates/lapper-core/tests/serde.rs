@@ -83,6 +83,18 @@ fn moving_to_the_end_of_the_queue_has_no_before() {
 }
 
 #[test]
+fn suspension_events_have_a_time() {
+    assert_eq!(
+        serde_json::to_value(Event::Suspend { at: 5 }).unwrap(),
+        json!({ "type": "Suspend", "at": 5 })
+    );
+    assert_eq!(
+        serde_json::to_value(Event::Resume { at: 6 }).unwrap(),
+        json!({ "type": "Resume", "at": 6 })
+    );
+}
+
+#[test]
 fn config_round_trips_through_json() {
     let mut config = Config::new(Course::new(vec![S, G]).unwrap());
     config.gates.insert(

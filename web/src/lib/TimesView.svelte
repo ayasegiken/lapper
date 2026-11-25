@@ -8,6 +8,7 @@
   import { formatClock, formatTime, positionName } from './format'
   import { describePenalty } from './penalty.svelte'
   import PenaltyEditor from './PenaltyEditor.svelte'
+  import { withHeats } from './run'
 
   let {
     session,
@@ -19,18 +20,8 @@
   let positions = $derived(course.length)
   let segments = $derived(course.slice(1).map((gate, i) => `${gateName(course[i])}–${gateName(gate)}`))
 
-  /** 走行と、その車の何本目か（スタートの順）。 */
-  let rows = $derived.by(() => {
-    const counts = new Map<number, number>()
-    return snapshot.outcome.runs
-      .map((run) => {
-        if (run.car == null) return { run, heat: null }
-        const heat = (counts.get(run.car) ?? 0) + 1
-        counts.set(run.car, heat)
-        return { run, heat }
-      })
-      .toReversed()
-  })
+  /** 走行と、その車の何本目か（新しい順）。 */
+  let rows = $derived(withHeats(snapshot.outcome.runs).toReversed())
 
   function gateName(gate: number): string {
     return session.gate_names[gate] ?? `ゲート ${gate}`
@@ -59,6 +50,8 @@
         return 'MC'
       case 'Dnf':
         return 'DNF'
+      case 'Rerun':
+        return '再出走'
     }
   }
 
@@ -77,6 +70,8 @@
             return 'コースアウト（推定: 次の車がスタート）'
           case 'TimedOut':
             return '時間切れ（推定）'
+          case 'Suspended':
+            return s.cause.requeued ? '中断で止まった（列に戻した）' : '中断で止まった（再出走の処理待ち）'
         }
     }
   }
@@ -105,7 +100,8 @@
 
   /** 確認が必要な走行か（推定による状態、または表に出す目印がある）。 */
   function needsReview(run: Run): boolean {
-    return (run.status.type === 'Off' && run.status.cause.type !== 'Reported') || shownFlags(run).length > 0
+    const cause = run.status.type === 'Off' ? run.status.cause.type : null
+    return cause === 'PushedOut' || cause === 'TimedOut' || shownFlags(run).length > 0
   }
 </script>
 

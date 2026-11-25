@@ -19,4 +19,8 @@ passages: Array<PassageReport>,
 /**
  * 出走待ちの列（先頭から）。
  */
-queue: Array<CarId>, warnings: Array<Warning>, };
+queue: Array<CarId>, 
+/**
+ * 中断中なら、中断した時刻（ログの最後の時点で）。
+ */
+suspended_since: number | null, warnings: Array<Warning>, };

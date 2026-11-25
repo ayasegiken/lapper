@@ -5,22 +5,12 @@
   import { formatTime } from '../format'
   import EntryName from '../EntryName.svelte'
   import { describePenalty } from '../penalty.svelte'
-  import { resultText } from '../run'
+  import { resultText, withHeats } from '../run'
 
   let { snapshot, positions }: { snapshot: Snapshot; positions: number } = $props()
 
-  /** 走行と、その車の何本目か（スタートの順）。 */
-  let rows = $derived.by(() => {
-    const counts = new Map<number, number>()
-    return snapshot.outcome.runs
-      .map((run) => {
-        if (run.car == null) return { run, heat: null }
-        const heat = (counts.get(run.car) ?? 0) + 1
-        counts.set(run.car, heat)
-        return { run, heat }
-      })
-      .toReversed()
-  })
+  /** 走行と、その車の何本目か（新しい順）。 */
+  let rows = $derived(withHeats(snapshot.outcome.runs).toReversed())
 
   /** ペナルティなしのタイム（ゴールしていなければ `null`）。 */
   function total(run: Run): number | null {
@@ -35,7 +25,14 @@
       case 'Finished':
         return ''
       case 'Off':
-        return run.status.cause.type === 'Reported' ? 'コースアウト' : 'コースアウト（推定）'
+        switch (run.status.cause.type) {
+          case 'Reported':
+            return 'コースアウト'
+          case 'Suspended':
+            return '中断'
+          default:
+            return 'コースアウト（推定）'
+        }
     }
   }
 </script>

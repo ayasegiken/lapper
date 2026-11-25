@@ -42,6 +42,14 @@ pub enum Event {
     CancelReport { run: RunId },
     /// ペナルティを設定する（加算ではなく置き換え）。
     SetPenalty { run: RunId, penalty: Penalty },
+    /// 計測を中断する（パイロンを直す、コースの障害を取り除くなど）。
+    ///
+    /// `at` から次の `Resume` までの通過は、記録だけ残してどの走行にも割り当てない（スタートも受け付けない）。
+    /// `at` の時点でコース上にいた走行は、再出走として外す（[`OffCause::Suspended`](crate::OffCause::Suspended)）。
+    /// すでに中断中なら何もしない。
+    Suspend { at: Micros },
+    /// 中断から再開する。中断中でなければ何もしない。
+    Resume { at: Micros },
 }
 
 /// 通過記録。

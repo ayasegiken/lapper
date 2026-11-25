@@ -1,6 +1,6 @@
 <!--
   運営の画面の下の帯。中央に手動の通過のボタン（押した瞬間をそのゲートの通過として記録する）と直前の通過の取り消し、
-  左に設定を開くボタンとモード・接続の状態。
+  左に設定を開くボタンとモード・接続の状態、右に中断の切り替え。
   タブレットを持ったときに親指が来る左右の角を避けて、通過のボタンは中央に寄せる。
 -->
 <script lang="ts">
@@ -9,7 +9,7 @@
   import type { Snapshot } from '../bindings/Snapshot'
   import { positionName } from '../format'
   import { outbox } from '../outbox.svelte'
-  import { expectedAt } from '../run'
+  import { awaitingRerun, carName, expectedAt } from '../run'
 
   let {
     session,
@@ -86,6 +86,31 @@
   }
 
   $effect(() => () => clearTimeout(timer))
+
+  let suspended = $derived(snapshot?.outcome.suspended_since != null)
+
+  function suspend() {
+    if (!snapshot) return
+    const running = snapshot.outcome.runs.filter((r) => r.status.type === 'Running')
+    const note =
+      running.length > 0 ? `コース上の ${running.map(carName).join('、')} は再出走になります。` : ''
+    if (!confirm(`計測を中断しますか？${note}中断中の反応は、どの車にも割り当てません。`)) return
+    outbox.send(session.id, [{ event: { type: 'Suspend', at: 0 }, atNow: true }])
+  }
+
+  function resume() {
+    if (!snapshot) return
+    const waiting = awaitingRerun(snapshot)
+    if (waiting.length > 0) {
+      alert(
+        `再出走の処理が終わっていない車があります（${waiting.map(carName).join('、')}）。` +
+          '上の帯で「列に戻す」か「再出走なし」を選んでから再開してください。',
+      )
+      return
+    }
+    if (!confirm('計測を再開しますか？ここからの反応は車に割り当てます（コース上に人がいないことを確かめてください）。')) return
+    outbox.send(session.id, [{ event: { type: 'Resume', at: 0 }, atNow: true }])
+  }
 </script>
 
 <footer>
@@ -111,7 +136,7 @@
   <div class="center">
     <div class="gates" role="group" aria-label="手動の通過">
       {#each gates as { gate, positions: at } (gate)}
-        <button type="button" class="gate" onclick={() => pass(gate)}>
+        <button type="button" class="gate" disabled={suspended} onclick={() => pass(gate)}>
           <span class="name">{gateName(gate)}</span>
           {#if snapshot}
             {#each at as position (position)}
@@ -131,6 +156,8 @@
         </button>
       {:else if undone}
         <span>{undone}</span>
+      {:else if suspended}
+        <span class="hint">中断中は手動の通過を記録できません</span>
       {:else}
         <span class="hint">ゲートのボタンを押した瞬間を、その通過として記録します</span>
       {/if}
@@ -138,7 +165,15 @@
   </div>
 
   <!-- 左の列と同じ幅を取って、通過のボタンを中央に置く -->
-  <div class="side" aria-hidden="true"></div>
+  <div class="side end">
+    {#if snapshot}
+      {#if suspended}
+        <button type="button" class="toggle resume" onclick={resume}>再開する</button>
+      {:else}
+        <button type="button" class="toggle" onclick={suspend}>中断する</button>
+      {/if}
+    {/if}
+  </div>
 </footer>
 
 <style>
@@ -160,6 +195,19 @@
   }
   .settings {
     min-height: 2.75rem;
+  }
+  .end {
+    justify-content: flex-end;
+  }
+  .toggle {
+    min-width: 7rem;
+    min-height: 2.75rem;
+  }
+  .toggle.resume {
+    font-weight: bold;
+    color: var(--warn);
+    border-color: var(--warn);
+    background: var(--warn-surface);
   }
   .status {
     display: flex;
@@ -237,8 +285,8 @@
       order: -1;
       flex-basis: 100%;
     }
-    .side[aria-hidden='true'] {
-      display: none;
+    .end {
+      flex: 0 0 auto;
     }
   }
 </style>

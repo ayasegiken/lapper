@@ -12,6 +12,8 @@ pub struct Outcome {
     pub passages: Vec<PassageReport>,
     /// 出走待ちの列（先頭から）。
     pub queue: Vec<CarId>,
+    /// 中断中なら、中断した時刻（ログの最後の時点で）。
+    pub suspended_since: Option<Micros>,
     pub warnings: Vec<Warning>,
 }
 
@@ -111,6 +113,11 @@ pub enum OffCause {
     PushedOut { by: RunId },
     /// 最大走行時間を超えた（推定）。
     TimedOut,
+    /// 中断した時点でコース上にいたので、再出走にした。結果は [`RunResult::Rerun`]。
+    ///
+    /// `requeued` は、中断の後にその車を出走待ちの列に入れたか（再出走の処理が終わったか）。
+    /// 再出走にしないときは、コースアウトを報告する（`Reported` になり、結果は DNF）。
+    Suspended { requeued: bool },
 }
 
 impl RunStatus {
@@ -140,6 +147,8 @@ pub enum RunResult {
     Time(Micros),
     MissCourse,
     Dnf,
+    /// 中断で走行が止まったので、走り直す。走行の数に数えない。
+    Rerun,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +204,19 @@ impl Run {
     pub fn needs_review(&self) -> bool {
         self.status.is_estimated() || !self.flags.is_empty()
     }
+
+    /// 中断で止まった走行のうち、再出走の処理（列に戻すか、コースアウトの報告で再出走にしない）が終わっていないものか。
+    /// 車のない走行は、走り直す車がいないので処理は要らない。
+    pub fn awaits_rerun(&self) -> bool {
+        self.car.is_some()
+            && matches!(
+                self.status,
+                RunStatus::Off {
+                    cause: OffCause::Suspended { requeued: false },
+                    ..
+                }
+            )
+    }
 }
 
 /// 通過記録とその扱い。
@@ -230,6 +252,8 @@ pub enum Disposition {
     },
     /// `SetVoid` で無効にされた。
     Void,
+    /// 中断中の通過なので、どの走行にも割り当てなかった。
+    Suspended,
     /// どの走行にも割り当てられなかった。誤反応か、割り当ての誤りの可能性がある。
     Orphan,
 }
@@ -283,11 +307,20 @@ impl Outcome {
             .filter(|p| p.disposition == Disposition::Orphan)
     }
 
+    /// 再出走の処理が終わっていない走行（[`Run::awaits_rerun`]）。
+    pub fn awaiting_rerun(&self) -> impl Iterator<Item = &Run> {
+        self.runs.iter().filter(|r| r.awaits_rerun())
+    }
+
     /// 車ごとのベストタイム。タイムのある車をタイム順に、その後にタイムのない車を車の順に並べる。
+    /// 再出走になった走行は数えない。
     pub fn standings(&self) -> Vec<Standing> {
         let mut by_car: Vec<Standing> = Vec::new();
         for run in &self.runs {
             let Some(car) = run.car else { continue };
+            if run.result == RunResult::Rerun {
+                continue;
+            }
             let index = match by_car.iter().position(|s| s.car == car) {
                 Some(i) => i,
                 None => {

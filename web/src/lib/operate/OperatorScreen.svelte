@@ -16,6 +16,7 @@
   import { layout, panels, type PanelId } from './layout.svelte'
   import RecentPanel from './RecentPanel.svelte'
   import SettingsDialog from './SettingsDialog.svelte'
+  import SuspensionBanner from './SuspensionBanner.svelte'
   import TimesCompactPanel from './TimesCompactPanel.svelte'
 
   let {
@@ -92,6 +93,10 @@
       操作を受け付けられませんでした（{outbox.error}）
       <button type="button" onclick={() => outbox.dismissError()}>閉じる</button>
     </p>
+  {/if}
+
+  {#if session && snapshot}
+    <SuspensionBanner {session} {snapshot} />
   {/if}
 
   <main bind:clientWidth={width} class:fits style:grid-template-columns={template}>

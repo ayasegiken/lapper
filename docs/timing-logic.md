@@ -34,6 +34,7 @@
 | `ReportOff` | コースアウト / リタイアの報告。最後に通過したポジションと報告の時刻 |
 | `CancelReport` | 報告を取り消す |
 | `SetPenalty` | パイロンタッチの回数、ミスコース、DNF を設定する（置き換え） |
+| `Suspend` / `Resume` | 計測を中断する / 再開する。`at` の時刻で効く。中断中の `Suspend`、中断していないときの `Resume` は何もしない |
 
 走行は、その走行を始めたスタートの通過記録の ID（`RunId`）で指す。同じ対象への訂正が複数あれば、ログで後のものが優先される。
 
@@ -48,7 +49,7 @@
 
 ### 2. 時刻順の割り当て
 
-残った通過記録と、出走待ちの列の操作を時刻順に処理する（同じ時刻なら列の操作が先）。各時刻の処理の前に、
+残った通過記録と、出走待ちの列の操作、中断・再開を時刻順に処理する（同じ時刻なら列の操作が先）。各時刻の処理の前に、
 最大走行時間（`max_run_time`）か最大区間タイム（`max_segment`）を超えた走行を時間切れとして外し、
 報告の時刻を過ぎた走行を報告済みとして外す。
 
@@ -77,14 +78,24 @@
 **報告**: `ReportOff` の走行は、報告のポジションを通過した時点（すでに通過していればその時点）か、報告の時刻の
 早い方で外れる。報告のポジションより先と、報告の時刻より後の通過は受け取らない。
 
+**中断**: `Suspend` の時刻から `Resume` の時刻までの通過は、どの走行にも割り当てない（`Suspended`。スタートも受け付けない）。
+中断と同じ時刻の通過は中断中として扱う。中断した時点で走行中の走行は外す。
+
+- 報告のない走行は再出走（`OffCause::Suspended`、結果は `Rerun`）。中断の後にその車を列に入れる（`Enqueue`）と、
+  再出走の処理が終わったことになる（`requeued: true`。同じ車の走行が複数あれば古いものから）。
+- 再出走にしないときは、コースアウトを報告する。報告のある走行は、報告どおり外れる（結果は DNF）。
+- `Run::awaits_rerun()` / `Outcome::awaiting_rerun()`: 車のある再出走の走行のうち、処理が終わっていないもの。
+  サーバーは、これが残っているうちは `Resume` を受け付けない。
+
 ### 3. 結果
 
 - `Run`: 車と車の決まり方、ポジションごとの通過、状態、ペナルティ、結果、目印。
-- `RunStatus`: `Running` / `Finished` / `Off`（`Reported`、推定の `PushedOut`・`TimedOut`）。
-- `RunResult`: `Time`（ペナルティ込み）/ `MissCourse` / `Dnf` / `Running`。
+- `RunStatus`: `Running` / `Finished` / `Off`（`Reported`、推定の `PushedOut`・`TimedOut`、中断による `Suspended`）。
+- `RunResult`: `Time`（ペナルティ込み）/ `MissCourse` / `Dnf` / `Rerun`（中断で止まった）/ `Running`。
   タイム = ゴール − スタート + パイロンタッチの回数 × `pylon_penalty`。
-- `PassageReport`: 通過記録ごとの扱い（`Assigned` / `Debounced` / `Void` / `Orphan`）。
-- `Outcome::standings()`: 車ごとのベストタイム。
+- `PassageReport`: 通過記録ごとの扱い（`Assigned` / `Debounced` / `Void` / `Orphan` / `Suspended`）。
+- `Outcome::suspended_since`: ログの最後の時点で中断中なら、中断した時刻。
+- `Outcome::standings()`: 車ごとのベストタイム。再出走になった走行は数えない。
 
 ### 目印（確認を促す）
 

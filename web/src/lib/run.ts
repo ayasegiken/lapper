@@ -25,7 +25,38 @@ export function resultText(run: Run): string {
       return 'MC'
     case 'Dnf':
       return 'DNF'
+    case 'Rerun':
+      return '再出走'
   }
+}
+
+/**
+ * 走行と、その車の何本目か（スタートの順、車なしは `null`）。再出走になった走行は数えず、走り直した走行と同じ本目にする。
+ */
+export function withHeats(runs: Run[]): { run: Run; heat: number | null }[] {
+  const counts = new Map<number, number>()
+  return runs.map((run) => {
+    if (run.car == null) return { run, heat: null }
+    const heat = (counts.get(run.car) ?? 0) + 1
+    if (run.result.type !== 'Rerun') counts.set(run.car, heat)
+    return { run, heat }
+  })
+}
+
+/** 今の中断で止まった（中断した時点でコース上にいた）走行。中断中でなければ空。 */
+export function stoppedRuns(snapshot: Snapshot): Run[] {
+  const since = snapshot.outcome.suspended_since
+  if (since === null) return []
+  return snapshot.outcome.runs.filter(
+    (r) => r.status.type === 'Off' && r.status.cause.type === 'Suspended' && r.status.at === since,
+  )
+}
+
+/** 再出走の処理が終わっていない走行（中断で止まり、列に戻しても、再出走なしにしてもいない）。 */
+export function awaitingRerun(snapshot: Snapshot): Run[] {
+  return snapshot.outcome.runs.filter(
+    (r) => r.car != null && r.status.type === 'Off' && r.status.cause.type === 'Suspended' && !r.status.cause.requeued,
+  )
 }
 
 /** 次にポジション `position` を通過すると見込まれる車の説明。 */

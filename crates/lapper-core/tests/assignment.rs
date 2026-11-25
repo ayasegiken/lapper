@@ -816,3 +816,121 @@ fn strict_mode_relies_on_course_out_reports() {
     assert_eq!(run_b.status, RunStatus::Finished);
     assert_eq!(run_b.result, RunResult::Time(s(30.0)));
 }
+
+#[test]
+fn suspension_holds_passages_and_reruns_cars_on_course() {
+    let mut log = Log::default();
+    for car in 1..=3 {
+        log.queue(car, 0.0);
+    }
+    let a = log.pass(S, 10.0);
+    log.pass(I1, 30.0);
+    let b = log.pass(S, 31.0);
+    log.push(Event::Suspend { at: s(40.0) });
+    // 中断中の通過（走っていた車と、ゲートを横切った係の人）
+    let held = [log.pass(I2, 50.0), log.pass(I1, 52.0), log.pass(S, 55.0)];
+
+    let outcome = compute(&two_intermediates(), &log.events, None);
+    assert_eq!(outcome.suspended_since, Some(s(40.0)));
+    for start in [a, b] {
+        let run = run_of(&outcome, start);
+        assert_eq!(
+            run.status,
+            RunStatus::Off {
+                cause: OffCause::Suspended { requeued: false },
+                at: s(40.0)
+            }
+        );
+        assert_eq!(run.result, RunResult::Rerun);
+        assert!(run.awaits_rerun());
+    }
+    assert_eq!(outcome.awaiting_rerun().count(), 2);
+    for id in held {
+        assert_eq!(
+            outcome.passage(id).unwrap().disposition,
+            Disposition::Suspended
+        );
+    }
+    // スタートを受け付けないので、列は減らない
+    assert_eq!(outcome.queue, vec![CarId(3)]);
+
+    log.push(Event::Resume { at: s(100.0) });
+    let c = log.pass(S, 110.0);
+    let outcome = compute(&two_intermediates(), &log.events, None);
+    assert_eq!(outcome.suspended_since, None);
+    assert_eq!(run_of(&outcome, c).car, Some(CarId(3)));
+    assert_eq!(run_of(&outcome, c).status, RunStatus::Running);
+    // 再出走になった走行は走行の数に数えない
+    assert!(outcome.standings().iter().all(|st| st.car == CarId(3)));
+}
+
+#[test]
+fn requeueing_or_reporting_finishes_the_rerun() {
+    let mut log = Log::default();
+    log.queue(1, 0.0);
+    log.queue(2, 0.0);
+    let a = log.pass(S, 10.0);
+    let b = log.pass(S, 20.0);
+    log.push(Event::Suspend { at: s(30.0) });
+    // 1 は列に戻して再出走、2 は再出走にしない（コースアウトしていた）
+    log.queue(3, 35.0);
+    log.queue(1, 40.0);
+    log.push(Event::MoveInQueue {
+        car: CarId(1),
+        before: Some(CarId(3)),
+        at: s(40.0),
+    });
+    log.push(Event::ReportOff {
+        run: RunId(b),
+        last_position: 0,
+        at: s(41.0),
+    });
+
+    let outcome = compute(&two_intermediates(), &log.events, None);
+    assert_eq!(
+        run_of(&outcome, a).status,
+        RunStatus::Off {
+            cause: OffCause::Suspended { requeued: true },
+            at: s(30.0)
+        }
+    );
+    assert_eq!(run_of(&outcome, a).result, RunResult::Rerun);
+    assert!(matches!(
+        run_of(&outcome, b).status,
+        RunStatus::Off {
+            cause: OffCause::Reported,
+            ..
+        }
+    ));
+    assert_eq!(run_of(&outcome, b).result, RunResult::Dnf);
+    assert_eq!(outcome.awaiting_rerun().count(), 0);
+
+    log.push(Event::Resume { at: s(50.0) });
+    let rerun = log.pass(S, 60.0);
+    let outcome = compute(&two_intermediates(), &log.events, None);
+    assert_eq!(run_of(&outcome, rerun).car, Some(CarId(1)));
+}
+
+#[test]
+fn runs_finished_before_the_suspension_are_kept() {
+    let mut log = Log::default();
+    log.queue(1, 0.0);
+    let a = log.pass(S, 10.0);
+    log.pass(I1, 20.0);
+    log.pass(I2, 30.0);
+    log.pass(G, 40.0);
+    // 中断と同じ時刻の通過は中断中として扱う。もう一度中断しても、始めの中断のまま
+    log.push(Event::Suspend { at: s(50.0) });
+    let at_suspension = log.pass(S, 50.0);
+    log.push(Event::Suspend { at: s(60.0) });
+
+    let outcome = compute(&two_intermediates(), &log.events, None);
+    assert_eq!(run_of(&outcome, a).result, RunResult::Time(s(30.0)));
+    assert_eq!(outcome.awaiting_rerun().count(), 0);
+    assert_eq!(outcome.runs.len(), 1);
+    assert_eq!(
+        outcome.passage(at_suspension).unwrap().disposition,
+        Disposition::Suspended
+    );
+    assert_eq!(outcome.suspended_since, Some(s(50.0)));
+}

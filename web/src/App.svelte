@@ -105,6 +105,9 @@
       サーバーとつながっていません（{lostAt.toLocaleTimeString()} から）。表示は古いままです。
     </p>
   {/if}
+  {#if snapshot?.outcome.suspended_since != null}
+    <p class="suspended" role="status">中断中です。再開までお待ちください。</p>
+  {/if}
 
   <nav>
     {#each views as view (view.hash)}
@@ -151,6 +154,15 @@
     background: var(--surface);
   }
   .mode.strict {
+    background: var(--warn-surface);
+  }
+  .suspended {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    font-size: 1.5rem;
+    font-weight: bold;
+    text-align: center;
+    color: var(--warn);
     background: var(--warn-surface);
   }
   .lost {

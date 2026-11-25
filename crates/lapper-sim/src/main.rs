@@ -322,6 +322,7 @@ fn print_passages(sim: &Simulation, outcome: &Outcome) {
             Disposition::Debounced { by } => format!("debounced by {by}"),
             Disposition::Void => "void".into(),
             Disposition::Orphan => "orphan".into(),
+            Disposition::Suspended => "suspended".into(),
         };
         println!(
             "{:>6} {:>4} {:>10} | {:<22} | {}",
@@ -340,6 +341,7 @@ fn result_text(run: &Run) -> String {
         RunResult::Running => "running".into(),
         RunResult::MissCourse => "MC".into(),
         RunResult::Dnf => "DNF".into(),
+        RunResult::Rerun => "rerun".into(),
     }
 }
 
@@ -351,6 +353,7 @@ fn status_text(run: &Run) -> String {
             OffCause::Reported => "reported",
             OffCause::PushedOut { .. } => "pushed out",
             OffCause::TimedOut => "timed out",
+            OffCause::Suspended { .. } => "suspended",
         },
     };
     if run.flags.is_empty() {

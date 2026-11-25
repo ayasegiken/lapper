@@ -127,6 +127,8 @@ impl Hub {
     }
 
     /// イベントを追記して結果を計算し直す。届き済みの番号のイベント（再送）は無視する。
+    ///
+    /// 中断中に `Resume` が来たとき、その直前の時点で再出走の処理が終わっていない走行があれば、要求全体を断る。
     pub fn append(&self, id: i64, append: AppendEvents) -> Result<Appended> {
         let AppendEvents { source, mut events } = append;
         if source.trim().is_empty() {
@@ -166,6 +168,7 @@ impl Hub {
                 next_id = PassageId(next_id.0 + 1);
             }
         }
+        check_resume(&session.info, &state.log, &events)?;
         if stamped && state.clock.is_none() {
             // 計測ボックスの時刻が届いていなくても、ここからサーバーの時計でコースの時計を進める
             state.clock = Some(Clock::new(after_passages.unwrap_or(0)));
@@ -363,13 +366,46 @@ impl State {
     }
 }
 
+/// 要求の中に `Resume` があれば、その直前の時点（ログとそれまでのイベント）で中断中かつ再出走の処理が終わっていない
+/// 走行があるときに断る。
+fn check_resume(info: &SessionInfo, log: &[Event], events: &[NumberedEvent]) -> Result<()> {
+    let Some(i) = events
+        .iter()
+        .position(|e| matches!(e.event, Event::Resume { .. }))
+    else {
+        return Ok(());
+    };
+    let before: Vec<Event> = log
+        .iter()
+        .cloned()
+        .chain(events[..i].iter().map(|e| e.event.clone()))
+        .collect();
+    let outcome = compute(&info.config, &before, None);
+    if outcome.suspended_since.is_none() {
+        return Ok(());
+    }
+    let cars: Vec<String> = outcome
+        .awaiting_rerun()
+        .filter_map(|run| run.car.map(|car| format!("#{}", car.0)))
+        .collect();
+    if cars.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Conflict(format!(
+        "cars stopped by the suspension have not been requeued or reported off: {}",
+        cars.join(", ")
+    )))
+}
+
 /// 時刻（`at`）を持つイベントなら、その時刻への可変参照を返す。
 fn at_mut(event: &mut Event) -> Option<&mut Micros> {
     match event {
         Event::Enqueue { at, .. }
         | Event::Dequeue { at, .. }
         | Event::MoveInQueue { at, .. }
-        | Event::ReportOff { at, .. } => Some(at),
+        | Event::ReportOff { at, .. }
+        | Event::Suspend { at }
+        | Event::Resume { at } => Some(at),
         _ => None,
     }
 }
@@ -555,6 +591,39 @@ mod tests {
         other.source = "other".into();
         let appended = hub.append(id, other).unwrap();
         assert_eq!((appended.accepted, appended.events), (1, 4));
+    }
+
+    #[test]
+    fn resuming_waits_until_stopped_cars_are_handled() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        let enqueue = |car, at| Event::Enqueue {
+            car: CarId(car),
+            at,
+        };
+        hub.append(
+            id,
+            numbered(
+                0,
+                vec![
+                    enqueue(7, 0),
+                    pass(1, S, 10 * SECOND),
+                    Event::Suspend { at: 20 * SECOND },
+                ],
+            ),
+        )
+        .unwrap();
+        let resume = |seq| numbered(seq, vec![Event::Resume { at: 30 * SECOND }]);
+        // #7 は中断でコース上にいたまま
+        assert!(matches!(hub.append(id, resume(3)), Err(Error::Conflict(m)) if m.contains("#7")));
+        assert_eq!(hub.snapshot(id).unwrap().events, 3);
+        // 同じ要求の中で先に列に戻せば、再開できる
+        let mut both = numbered(3, vec![enqueue(7, 25 * SECOND)]);
+        both.events.extend(resume(4).events);
+        hub.append(id, both).unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(snapshot.outcome.suspended_since, None);
+        assert_eq!(snapshot.outcome.queue, vec![CarId(7)]);
     }
 
     #[test]
