@@ -113,7 +113,7 @@
       {:else if id === 'recent'}
         <RecentPanel {session} {snapshot} />
       {:else if id === 'times-compact'}
-        <TimesCompactPanel {snapshot} positions={session.config.course.length} />
+        <TimesCompactPanel session={session.id} {snapshot} positions={session.config.course.length} />
       {:else if id === 'times'}
         <TimesView {session} {snapshot} operating={true} />
       {:else if id === 'passages'}

@@ -1,4 +1,8 @@
-<!-- タイム表の縮小版。直近の走行を、車番、本目、タイム、ペナルティ、結果だけで出す（新しい順）。 -->
+<!--
+  タイム表の縮小版。直近の走行を、車番、本目、タイム、ペナルティ、結果だけで出す（新しい順）。
+  行の「⋮」を押すと、その行の下にペナルティの入力を開く（もう一度押すか Esc で閉じる）。何度か続けて押せるよう、入力しても閉じない。
+  走行中の車には DNF を出さない（コース上の車の欄と同じ。外すなら「コースアウト」）。
+-->
 <script lang="ts">
   import type { Run } from '../bindings/Run'
   import type { Snapshot } from '../bindings/Snapshot'
@@ -6,9 +10,22 @@
   import { carLabel } from '../car.svelte'
   import EntryName from '../EntryName.svelte'
   import { describePenalty } from '../penalty.svelte'
-  import { resultText, withHeats } from '../run'
+  import PenaltyEditor from '../PenaltyEditor.svelte'
+  import { carName, resultText, withHeats } from '../run'
 
-  let { snapshot, positions }: { snapshot: Snapshot; positions: number } = $props()
+  let { session, snapshot, positions }: { session: number; snapshot: Snapshot; positions: number } = $props()
+
+  /** ペナルティの入力を開いている走行。 */
+  let open = $state<number | null>(null)
+
+  function closeOnEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || open === null) return
+    // 運営の画面のキーボードの操作には渡さない
+    event.stopPropagation()
+    const id = open
+    open = null
+    document.querySelector<HTMLElement>(`[data-penalty-toggle="${id}"]`)?.focus()
+  }
 
   /** 走行と、その車の何本目か（新しい順）。 */
   let rows = $derived(withHeats(snapshot.outcome.runs).toReversed())
@@ -49,6 +66,7 @@
         <th class="num">タイム</th>
         <th>ペナルティ</th>
         <th class="num">結果</th>
+        <th><span class="visually-hidden">操作</span></th>
       </tr>
     </thead>
     <tbody>
@@ -63,7 +81,25 @@
           <td class="num">{time == null ? note(run) : formatTime(time)}</td>
           <td>{describePenalty(run.penalty)}</td>
           <td class="num result">{resultText(run)}</td>
+          <td class="more">
+            <button
+              type="button"
+              data-penalty-toggle={run.id}
+              aria-label="{carName(run)} のペナルティを入れる"
+              aria-expanded={open === run.id}
+              aria-controls="penalty-{run.id}"
+              onkeydown={closeOnEscape}
+              onclick={() => (open = open === run.id ? null : run.id)}>⋮</button
+            >
+          </td>
         </tr>
+        {#if open === run.id}
+          <tr class="menu" id="penalty-{run.id}" onkeydown={closeOnEscape}>
+            <td colspan="6">
+              <PenaltyEditor {session} {run} dnf={run.status.type !== 'Running'} />
+            </td>
+          </tr>
+        {/if}
       {/each}
     </tbody>
   </table>
@@ -76,7 +112,7 @@
   }
   th,
   td {
-    padding: 0.25rem 0.375rem;
+    padding: 0.25rem;
     border-bottom: 1px solid var(--line);
     text-align: left;
     white-space: nowrap;
@@ -100,5 +136,39 @@
   }
   .empty {
     color: var(--muted);
+  }
+  .more {
+    width: 1%;
+    padding: 0;
+    text-align: right;
+  }
+  /* 狭い列でも表が収まるよう、幅は詰める（押しやすさは高さで保つ） */
+  .more button {
+    min-width: 2rem;
+    min-height: 2.75rem;
+    padding: 0;
+    font-size: 1.25rem;
+    line-height: 1;
+    border: none;
+    background: none;
+    color: var(--muted);
+  }
+  .more button[aria-expanded='true'] {
+    color: var(--text);
+    background: var(--surface);
+  }
+  tr.menu td {
+    padding: 0.375rem 0.5rem 0.5rem;
+    white-space: normal;
+    color: var(--text);
+    background: var(--surface);
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 </style>
