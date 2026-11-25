@@ -1,6 +1,6 @@
 <!--
   出走待ちの列。先頭（次にスタートする車）を大きく表示し、スタート地点の表示を兼ねる。
-  運営の画面では縦の一覧にして、車を外す・並べ替える（取っ手をつかんで動かすか、▲▼）。車を入れるのは、欄の見出しの
+  運営の画面では縦の一覧にして、車を外す・並べ替える（取っ手をつかんで動かす）。車を入れるのは、欄の見出しの
   「割り込み」（operate/CutInDialog）、エントリーリスト、キーボードから。
 -->
 <script lang="ts">
@@ -8,6 +8,7 @@
   import type { Snapshot } from './bindings/Snapshot'
   import EntryName from './EntryName.svelte'
   import { carLabel, carNumbers } from './car.svelte'
+  import { edgeScroll, scrollParent } from './dragScroll'
   import { dequeue } from './operate/actions'
   import { keyboard } from './operate/keyboard.svelte'
   import { movable as movableIn, queueOrder } from './queueOrder.svelte'
@@ -58,11 +59,6 @@
     startScroll: number
   } | null>(null)
 
-  /** 欄の上下の端からこの距離（ピクセル）に指が入ると、自動でスクロールする。 */
-  const EDGE = 48
-  /** 自動のスクロールの最大の速さ（ピクセル毎秒）。指が欄の端にあるとき。 */
-  const MAX_SPEED = 800
-
   /** 落とす位置（つかんだ車を除いた列での位置）。 */
   let dropAt = $derived.by(() => {
     if (!drag) return null
@@ -90,8 +86,8 @@
       startScroll: scroller.scrollTop,
     }
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
-    const id = ++scrollLoop
-    requestAnimationFrame((now) => autoScroll(id, now))
+    stopScroll?.()
+    stopScroll = edgeScroll(scroller, () => drag?.clientY ?? 0, updateOffset)
   }
 
   function follow(event: PointerEvent) {
@@ -105,50 +101,22 @@
     drag.dy = drag.clientY - drag.startY + (drag.scroller.scrollTop - drag.startScroll)
   }
 
-  /** 自動のスクロールの番号（つかみ直したときに、前のつかみのスクロールを止めるため）。 */
-  let scrollLoop = 0
-
-  /** 指が欄の上下の端の近くにある間、欄をスクロールする（欄の外の位置へ動かせるように）。 */
-  function autoScroll(id: number, last: number) {
-    if (!drag || id !== scrollLoop) return
-    requestAnimationFrame((now) => {
-      if (!drag || id !== scrollLoop) return
-      const { scroller, clientY } = drag
-      const page = scroller === document.scrollingElement
-      const rect = page ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect()
-      // 端に近いほど速く（端から EDGE の位置で 0、端で最大）。描画の間隔によらないよう、経過時間をかける
-      let depth = 0
-      if (clientY < rect.top + EDGE) depth = -(rect.top + EDGE - clientY) / EDGE
-      else if (clientY > rect.bottom - EDGE) depth = (clientY - (rect.bottom - EDGE)) / EDGE
-      depth = Math.max(-1, Math.min(1, depth))
-      const step = Math.round(depth * MAX_SPEED * Math.min(now - last, 100) / 1000)
-      if (step !== 0) {
-        scroller.scrollTop += step
-        updateOffset()
-      }
-      autoScroll(id, now)
-    })
-  }
-
-  /** いちばん近い、縦にスクロールできる祖先（なければページ）。 */
-  function scrollParent(element: HTMLElement): HTMLElement {
-    for (let e = element.parentElement; e; e = e.parentElement) {
-      const overflow = getComputedStyle(e).overflowY
-      if ((overflow === 'auto' || overflow === 'scroll') && e.scrollHeight > e.clientHeight) return e
-    }
-    return (document.scrollingElement as HTMLElement | null) ?? document.documentElement
-  }
+  /** 指が欄の端の近くにある間のスクロールを止める。 */
+  let stopScroll: (() => void) | null = null
+  $effect(() => () => stopScroll?.())
 
   function drop(event: PointerEvent) {
     if (drag?.pointer !== event.pointerId) return
     const { from } = drag
     const to = dropAt
     drag = null
+    stopScroll?.()
     if (to !== null && to !== from) move(from, to)
   }
 
   function cancel() {
     drag = null
+    stopScroll?.()
   }
 
   /** 行の縦のずれ。つかんだ行は指に付いていき、間の行は 1 行ぶん詰める。 */
@@ -193,18 +161,6 @@
             <EntryName {snapshot} {car} />
           </span>
           <span class="actions">
-            <button
-              type="button"
-              aria-label="{carLabel(car)} を 1 つ前へ"
-              disabled={i === 0 || !movable(i)}
-              onclick={() => move(i, i - 1)}>▲</button
-            >
-            <button
-              type="button"
-              aria-label="{carLabel(car)} を 1 つ後ろへ"
-              disabled={i === queue.length - 1 || !movable(i)}
-              onclick={() => move(i, i + 1)}>▼</button
-            >
             <button type="button" class="remove" aria-label="{carLabel(car)} を列から外す" onclick={() => dequeue(session, car)}
               >×</button
             >

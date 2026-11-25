@@ -4,4 +4,4 @@ import type { CarId } from "./CarId";
 /**
  * 自動の列入れの変更。
  */
-export type AutoQueueChange = { "type": "SetEnabled", enabled: boolean, } | { "type": "SetDepth", depth: number, } | { "type": "SetNext", car: CarId, } | { "type": "NextHeat", from: number, };
+export type AutoQueueChange = { "type": "SetEnabled", enabled: boolean, } | { "type": "SetDepth", depth: number, } | { "type": "SetNext", car: CarId | null, } | { "type": "NextHeat", from: number, };

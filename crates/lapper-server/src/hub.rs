@@ -358,7 +358,7 @@ impl Hub {
         state.auto = auto;
         self.fill_queue(&session, &mut state)?;
         session.publish(&state);
-        Ok(state.auto.view(&state.entries))
+        Ok(state.auto.view(&state.entries, &state.log))
     }
 
     /// 自動の列入れが有効で、列が足りなければ、エントリー順に車を列に入れる。
@@ -557,7 +557,7 @@ fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
         events: state.log.len(),
         outcome: compute(&info.config, &state.log, state.clock.map(|c| c.time)),
         entries: state.entries.clone(),
-        auto_queue: state.auto.view(&state.entries),
+        auto_queue: state.auto.view(&state.entries, &state.log),
         numbers: state.numbers.list(),
     }
 }

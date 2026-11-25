@@ -1,15 +1,18 @@
 <!--
   運営の画面の「エントリーリスト」。自動の列入れの状態（何本目か、次に入れる車）と、エントリーの一覧。
-  一覧から車を手で列に入れたり、自動の列入れで次に入れる車を選んだりする。
+  一覧の中の「ここから列に入れる」の棒が、自動の列入れで次に見る位置。自動で列に入れると 1 つずつ下がり、
+  取っ手をつかんで上下に動かすと、どこから入れるかを手で変えられる。一覧から車を手で列に入れることもできる。
   自動の列入れの切り替えとエントリーリストの編集は、設定（AutoQueueSettings、EntriesDialog）で行う。
 -->
 <script lang="ts">
   import { changeAutoQueue } from '../api'
+  import type { AutoQueue } from '../bindings/AutoQueue'
   import type { AutoQueueChange } from '../bindings/AutoQueueChange'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import { entryOf } from '../entries'
   import { carLabel, carNumbers } from '../car.svelte'
+  import { edgeScroll, scrollParent } from '../dragScroll'
   import { enqueue as enqueueCar } from './actions'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
@@ -17,6 +20,8 @@
   let auto = $derived(snapshot.auto_queue)
   let entries = $derived(snapshot.entries)
   let queued = $derived(new Set(snapshot.outcome.queue))
+  /** この本目ですでに列に入れた車（自動の列入れは飛ばす）。 */
+  let thisHeat = $derived(new Set(auto.this_heat))
   /** 車ごとの走行の数（再出走になった走行は数えない）。 */
   let runs = $derived.by(() => {
     const counts = new Map<number, number>()
@@ -25,7 +30,6 @@
     }
     return counts
   })
-  let next = $derived(entryOf(snapshot, auto.next))
 
   let busy = $state(false)
   let error = $state<string | null>(null)
@@ -54,22 +58,148 @@
   function enqueue(car: number) {
     enqueueCar(session, car)
   }
+
+  // ---- 「ここから列に入れる」の棒
+
+  let list = $state<HTMLOListElement>()
+  let bar = $state<HTMLElement>()
+  let drag = $state<{
+    pointer: number
+    startY: number
+    /** 指の今の縦の位置。 */
+    clientY: number
+    /** つかんだ時点からの縦のずれ（指の動きと、欄のスクロールの分）。 */
+    dy: number
+    /** つかんだ時点の棒の位置を、棒がないとしたときの縦の位置で。 */
+    base: number
+    /** つかんだ時点の各行の縦の中心を、棒がないとしたときの位置で。 */
+    centers: number[]
+    scroller: HTMLElement
+    startScroll: number
+  } | null>(null)
+  /** 送った棒の位置。結果に反映されるまで出しておく（`from` は送ったときの状態）。 */
+  let pending = $state<{ index: number; from: AutoQueue } | null>(null)
+  $effect(() => {
+    if (pending && auto !== pending.from) pending = null
+  })
+
+  /** 動かしている棒を落とす位置（その位置のエントリーの前。エントリーの数なら最後）。 */
+  let target = $derived.by(() => {
+    if (!drag) return null
+    const y = drag.base + drag.dy
+    return drag.centers.filter((c) => c < y).length
+  })
+  /** 画面に出す棒の位置。 */
+  let cursor = $derived(Math.min(target ?? pending?.index ?? auto.next_index, entries.length))
+  /** 棒の位置から入れるとしたときに、次に入る車（この本目ですでに入れた車は飛ばす）。 */
+  let nextAt = $derived(entries.findIndex((e, i) => i >= cursor && !thisHeat.has(e.car)))
+  let next = $derived(nextAt === -1 ? undefined : entries[nextAt])
+
+  /** 棒をこの位置に動かす。 */
+  function setCursor(index: number) {
+    if (index === auto.next_index && pending === null) return
+    pending = { index, from: auto }
+    void change({ type: 'SetNext', car: entries[index]?.car ?? null }).then((ok) => {
+      if (!ok) pending = null
+    })
+  }
+
+  function grab(event: PointerEvent) {
+    if (!list || !bar || event.button !== 0) return
+    event.preventDefault()
+    const rows = [...list.querySelectorAll<HTMLElement>(':scope > li.entry')]
+    if (rows.length === 0) return
+    const at = cursor
+    const gap = parseFloat(getComputedStyle(list).rowGap) || 0
+    // 棒より下の行は、棒の高さと行の間隔の分だけ下にある
+    const height = bar.getBoundingClientRect().height + gap
+    const rects = rows.map((r) => r.getBoundingClientRect())
+    const scroller = scrollParent(list)
+    drag = {
+      pointer: event.pointerId,
+      startY: event.clientY,
+      clientY: event.clientY,
+      dy: 0,
+      base: at < rects.length ? rects[at].top - height - gap / 2 : rects[rects.length - 1].bottom + gap / 2,
+      centers: rects.map((r, j) => r.top + r.height / 2 - (j >= at ? height : 0)),
+      scroller,
+      startScroll: scroller.scrollTop,
+    }
+    ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    stopScroll?.()
+    stopScroll = edgeScroll(scroller, () => drag?.clientY ?? 0, updateOffset)
+  }
+
+  function follow(event: PointerEvent) {
+    if (drag?.pointer !== event.pointerId) return
+    drag.clientY = event.clientY
+    updateOffset()
+  }
+
+  function updateOffset() {
+    if (!drag) return
+    drag.dy = drag.clientY - drag.startY + (drag.scroller.scrollTop - drag.startScroll)
+  }
+
+  /** 指が欄の端の近くにある間のスクロールを止める。 */
+  let stopScroll: (() => void) | null = null
+  $effect(() => () => stopScroll?.())
+
+  function drop(event: PointerEvent) {
+    if (drag?.pointer !== event.pointerId) return
+    const to = target
+    drag = null
+    stopScroll?.()
+    if (to !== null) setCursor(to)
+  }
+
+  function cancel() {
+    drag = null
+    stopScroll?.()
+  }
+
+  /** 取っ手にフォーカスがあるときの ↑↓（1 つずつ）、Home（先頭）、End（最後）。 */
+  function key(event: KeyboardEvent) {
+    const to =
+      event.key === 'ArrowUp'
+        ? cursor - 1
+        : event.key === 'ArrowDown'
+          ? cursor + 1
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? entries.length
+              : null
+    if (to === null || event.altKey || event.ctrlKey || event.metaKey) return
+    // 運営の画面のキーボードの操作（↑↓ で出走待ちの車を選ぶ）に渡さない
+    event.preventDefault()
+    event.stopPropagation()
+    const clamped = Math.max(0, Math.min(entries.length, to))
+    if (clamped !== cursor) setCursor(clamped)
+  }
+
+  /** 棒の説明（画面の読み上げ用）。 */
+  let cursorText = $derived(
+    cursor >= entries.length
+      ? `${auto.heat} 本目はここまで`
+      : `${cursor + 1} 番目の ${carLabel(entries[cursor].car)} から`,
+  )
 </script>
 
 <p class="status" class:off={!auto.enabled}>
   <strong>{auto.heat} 本目</strong>
   {#if entries.length === 0}
     エントリーリストがありません。下の帯の「設定」の「エントリーリストを編集」から入れてください。
-  {:else if auto.next !== null}
-    次に入れる車: {carLabel(auto.next)}{next?.name ? ` ${next.name}` : ''}
-    {#if auto.enabled && queued.has(auto.next)}
+  {:else if next}
+    次に入れる車: {carLabel(next.car)}{next.name ? ` ${next.name}` : ''}
+    {#if auto.enabled && queued.has(next.car)}
       （前の本目の分がまだ列にいるので、スタートするまで待ちます）
     {/if}
   {:else}
-    {auto.heat} 本目のエントリーをすべて列に入れました。
+    {auto.heat} 本目に列に入れる車は残っていません。
   {/if}
   {#if entries.length > 0}
-    <button type="button" class="heat" class:primary={auto.next === null} disabled={busy} onclick={nextHeat}>
+    <button type="button" class="heat" class:primary={!next} disabled={busy} onclick={nextHeat}>
       {auto.heat + 1} 本目を始める
     </button>
   {/if}
@@ -79,9 +209,16 @@
 {/if}
 
 {#if entries.length > 0}
-  <ol class="list">
+  <!-- 棒は 1 つの要素のまま、CSS の order で行の間に置く（つかんでいる間に作り直されないように） -->
+  <ol class="list" bind:this={list}>
     {#each entries as entry, i (entry.car)}
-      <li class:next={auto.next === entry.car}>
+      {@const done = thisHeat.has(entry.car)}
+      <li
+        class="entry"
+        class:next={nextAt === i}
+        class:skip={i >= cursor && done && !queued.has(entry.car)}
+        style:order={i < cursor ? i : i + 1}
+      >
         <span class="order">{i + 1}</span>
         <span class="car">{carNumbers.label(entry.car)}</span>
         <span class="who">
@@ -89,20 +226,16 @@
           <span class="name">{entry.name}</span>
         </span>
         <span class="state">
-          {#if queued.has(entry.car)}<span class="badge queued">列</span>{/if}
-          {#if runs.get(entry.car)}<span class="badge">{runs.get(entry.car)} 本</span>{/if}
+          {#if queued.has(entry.car)}
+            <span class="badge queued">列</span>
+          {:else if done}
+            <span class="badge" title="この本目はもう列に入れたので、自動では入れません">入れ済み</span>
+          {:else if i < cursor}
+            <span class="badge" title="「ここから」より上なので、自動では入れません">飛ばした</span>
+          {/if}
+          {#if runs.get(entry.car)}<span class="badge runs">{runs.get(entry.car)} 本</span>{/if}
         </span>
         <span class="actions">
-          {#if auto.next === entry.car}
-            <span class="marker">次</span>
-          {:else}
-            <button
-              type="button"
-              aria-label="{carLabel(entry.car)} を、自動の列入れで次に入れる車にする"
-              disabled={busy}
-              onclick={() => change({ type: 'SetNext', car: entry.car })}>次に</button
-            >
-          {/if}
           <button
             type="button"
             aria-label="{carLabel(entry.car)} を出走待ちの列の最後に入れる"
@@ -112,9 +245,37 @@
         </span>
       </li>
     {/each}
+    <li class="cursor" class:off={!auto.enabled} class:dragging={drag !== null} style:order={cursor} bind:this={bar}>
+      <span
+        class="grip"
+        role="slider"
+        tabindex="0"
+        aria-label="自動の列入れで次に見る位置"
+        aria-orientation="vertical"
+        aria-valuemin={0}
+        aria-valuemax={entries.length}
+        aria-valuenow={cursor}
+        aria-valuetext={cursorText}
+        title="つかんで上下に動かすと、どこから列に入れるかを変えられます"
+        onpointerdown={grab}
+        onpointermove={follow}
+        onpointerup={drop}
+        onpointercancel={cancel}
+        onlostpointercapture={cancel}
+        onkeydown={key}>⠿</span
+      >
+      <span class="label">
+        {#if cursor >= entries.length}
+          {auto.heat} 本目はここまで
+        {:else if auto.enabled}
+          次はここから列に入れる
+        {:else}
+          ここから列に入れる（自動の列入れは止まっています）
+        {/if}
+      </span>
+    </li>
   </ol>
 {/if}
-
 
 <style>
   button {
@@ -152,7 +313,7 @@
     padding: 0;
     list-style: none;
   }
-  .list li {
+  .entry {
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -160,9 +321,13 @@
     border-bottom: 1px solid var(--line);
     font-variant-numeric: tabular-nums;
   }
-  .list li.next {
+  .entry.next {
     border-radius: 0.375rem;
     background: var(--surface);
+  }
+  /* 「ここから」より下でも、この本目はもう入れたので飛ばす車 */
+  .entry.skip {
+    color: var(--muted);
   }
   .order {
     min-width: 1.75rem;
@@ -222,14 +387,55 @@
     min-width: 3rem;
     padding: 0 0.5rem;
   }
-  .marker {
-    min-width: 3rem;
+
+  /* 「ここから列に入れる」の棒: 細い横線と、つかむ取っ手、説明 */
+  .cursor {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    color: var(--accent);
+    font-size: 0.75rem;
     font-weight: bold;
-    text-align: center;
   }
-  /* 狭い列では、状態を省いて操作のボタンを残す */
+  .cursor::after {
+    content: '';
+    flex: 1;
+    height: 2px;
+    border-radius: 1px;
+    background: currentColor;
+  }
+  .cursor.off {
+    color: var(--muted);
+  }
+  .grip {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* 線は細いが、指でつかめるよう取っ手は大きく取る */
+    width: 2.75rem;
+    height: 2.75rem;
+    border: 2px solid currentColor;
+    border-radius: 0.5rem;
+    font-size: 1.25rem;
+    background: var(--background);
+    /* 取っ手の上では、指で動かしても画面をスクロールしない */
+    touch-action: none;
+    cursor: grab;
+  }
+  .grip:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .dragging .grip {
+    cursor: grabbing;
+    background: var(--accent-surface);
+  }
+  .label {
+    white-space: nowrap;
+  }
+  /* 狭い列では、走行の数を省いて、列に入れるかどうかの印と操作のボタンを残す */
   @container (max-width: 26rem) {
-    .state {
+    .runs {
       display: none;
     }
   }
