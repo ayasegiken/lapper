@@ -4,6 +4,7 @@
 //! |---|---|---|
 //! | GET | `/api/sessions` | セッションの一覧（新しい順） |
 //! | POST | `/api/sessions` | セッションを作る（[`NewSession`]） |
+//! | POST | `/api/sessions/setup` | セッションを作る（[`SessionSetup`]。コースは標準の入力端子の割り当て） |
 //! | GET | `/api/sessions/{id}` | セッションの情報 |
 //! | GET | `/api/active-session` | 計測中のセッション（[`ActiveSession`]） |
 //! | PUT | `/api/active-session` | 計測を始める・切り替える・終える（[`SetActiveSession`]）。今の計測中のセッションが中断していなければ 409 |
@@ -35,7 +36,8 @@ use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::types::{
     ActiveSession, AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry,
-    EntryInput, Heartbeat, NewCarNumber, NewSession, SessionInfo, SetActiveSession, Snapshot,
+    EntryInput, Heartbeat, NewCarNumber, NewSession, SessionInfo, SessionSetup, SetActiveSession,
+    Snapshot,
 };
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
@@ -45,6 +47,7 @@ pub const HEARTBEAT: Duration = Duration::from_secs(2);
 pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
     let api = Router::new()
         .route("/sessions", get(list_sessions).post(create_session))
+        .route("/sessions/setup", post(set_up_session))
         .route("/sessions/{id}", get(get_session))
         .route(
             "/active-session",
@@ -81,6 +84,19 @@ async fn create_session(
     State(hub): State<Arc<Hub>>,
     Json(new): Json<NewSession>,
 ) -> Result<(StatusCode, Json<SessionInfo>)> {
+    Ok((StatusCode::CREATED, Json(hub.create_session(new)?)))
+}
+
+async fn set_up_session(
+    State(hub): State<Arc<Hub>>,
+    Json(setup): Json<SessionSetup>,
+) -> Result<(StatusCode, Json<SessionInfo>)> {
+    let config = crate::setup::config(&setup)?;
+    let new = NewSession {
+        name: setup.name.trim().to_string(),
+        config,
+        gate_names: None,
+    };
     Ok((StatusCode::CREATED, Json(hub.create_session(new)?)))
 }
 

@@ -141,7 +141,7 @@
     {#if loadError}
       <p class="message">サーバーに接続できません（{loadError}）</p>
     {:else if sessions.length === 0}
-      <p class="message">セッションがありません。</p>
+      <p class="message">セッションがありません。下の帯の「設定」の「新しいセッションを作る」から作ってください。</p>
     {:else if !session || !snapshot}
       <p class="message">読み込んでいます…</p>
     {:else}

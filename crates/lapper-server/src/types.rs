@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use lapper_core::{CarId, Config, Course, Event, GateId, Micros, Outcome};
+use lapper_core::{CarId, Config, Course, Event, GateId, Micros, Mode, Outcome};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -28,6 +28,27 @@ pub struct NewSession {
     /// ゲートの表示名。省略するとコースから決める（[`default_gate_names`]）。
     #[serde(default)]
     pub gate_names: Option<BTreeMap<GateId, String>>,
+}
+
+/// 画面やコマンドで決めるセッションの設定。コースは計測ボックスの標準の入力端子の割り当てで作る（[`crate::setup`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionSetup {
+    pub name: String,
+    /// 割り当て方（練習会モード / 大会モード）。
+    pub mode: Mode,
+    /// 中間計測地点の数（0〜2）。
+    pub intermediates: usize,
+    /// スタートとゴールが同じ光電管（入力 0）。
+    pub same_gate: bool,
+    /// パイロンタッチ 1 回の加算タイム（0〜60 秒。ミリ秒に丸める）。
+    pub pylon_penalty: Micros,
+    /// 区間ごとの最小タイム（練習会モードで使う）。空ならなし、1 つなら全区間、区間の数だけあれば区間ごと。
+    pub min_segment: Vec<Micros>,
+    /// 同時にコース上にいられる台数（練習会モードで使う）。`None` なら制限なし。
+    pub max_on_course: Option<usize>,
+    /// 最大走行時間（練習会モードで使う）。`None` なら制限なし。
+    pub max_run_time: Option<Micros>,
 }
 
 /// イベントを追記する要求。

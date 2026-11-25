@@ -12,6 +12,7 @@
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import AutoQueueSettings from './AutoQueueSettings.svelte'
+  import SessionSetupDialog from './SessionSetupDialog.svelte'
   import { layout, MAX_COLUMNS, MAX_PANELS, MAX_WIDTH, panels, type PanelId } from './layout.svelte'
 
   let {
@@ -46,6 +47,18 @@
   }
 
   let busy = $state(false)
+  let setupOpen = $state(false)
+  /** 作ったセッションの知らせ。 */
+  let created = $state<string | null>(null)
+
+  function onCreated(info: SessionInfo) {
+    // 計測していなければ、作ったセッションを表示する（計測中なら、計測中のセッションを表示したまま）
+    if (active === null) selectedId = info.id
+    created =
+      active === null
+        ? `「${sessionName(info)}」を作りました。計測するときは「このセッションで計測を始める」を押してください。`
+        : `「${sessionName(info)}」を作りました。計測を切り替えるときは、中断してから上の「計測中」で選んでください。`
+  }
 
   /** 計測を始める・切り替える・終える。うまくいかなければ理由を出して `false` を返す。 */
   async function setTiming(next: number | null): Promise<boolean> {
@@ -102,6 +115,7 @@
   $effect(() => {
     if (open && !dialog.open) {
       tab = 'session'
+      created = null
       dialog.showModal()
     }
     if (!open && dialog.open) dialog.close()
@@ -190,6 +204,10 @@
             計測していません。計測ボックスの通過は記録しません。計測を始めるまでの間も、エントリーリストの準備などはできます。
           </p>
         {/if}
+        <div class="row new">
+          <button type="button" onclick={() => ((created = null), (setupOpen = true))}>新しいセッションを作る</button>
+        </div>
+        {#if created}<p class="created" role="status">{created}</p>{/if}
       </section>
 
       {#if session && snapshot}
@@ -277,6 +295,8 @@
   {/if}
 </dialog>
 
+<SessionSetupDialog bind:open={setupOpen} base={session} {onCreated} />
+
 <style>
   dialog {
     width: min(48rem, calc(100vw - 2rem));
@@ -333,6 +353,14 @@
   }
   .primary {
     font-weight: bold;
+  }
+  .row.new {
+    justify-content: flex-start;
+    margin: 0.75rem 0 0;
+  }
+  .created {
+    margin: 0.5rem 0 0;
+    font-size: 0.875rem;
   }
   .note {
     margin: 0.5rem 0 0;

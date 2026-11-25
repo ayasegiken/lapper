@@ -10,6 +10,7 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
     (id) => `セッション ${id} で計測している（中断していない）ので、切り替えも終わりもできません。先に中断してください`,
   ],
   [/^not found$/, () => 'セッションが見つかりません'],
+  [/session name is empty/, () => 'セッションの名前を入れてください'],
   [/car number "(.*)" is entered twice/, (number) => `#${number} がエントリーリストに 2 回あります`],
   [/car number is empty/, () => '車番が空です'],
   [/car number "(.*)" is longer than (\d+) characters/, (number, max) => `車番「${number}」が ${max} 文字を超えています`],

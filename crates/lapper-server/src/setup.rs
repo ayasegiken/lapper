@@ -1,0 +1,174 @@
+//! 画面やコマンドで決める、セッションの設定（[`SessionSetup`]）から、計測ロジックの設定（[`Config`]）を作る。
+//!
+//! コースは、計測ボックスの標準の入力端子の割り当て（[`lapper_protocol::inputs`]）で作る。
+
+use lapper_core::{Config, MILLISECOND, Micros, SECOND};
+use lapper_protocol::inputs::{self, MAX_INTERMEDIATES};
+
+use crate::error::{Error, Result};
+use crate::types::SessionSetup;
+
+/// セッションの名前の長さの上限（文字数）。
+pub const MAX_NAME_LEN: usize = 100;
+/// パイロンタッチ 1 回の加算タイムの上限。
+pub const MAX_PYLON_PENALTY: Micros = 60 * SECOND;
+/// 最小区間タイムの上限。
+pub const MAX_MIN_SEGMENT: Micros = 600 * SECOND;
+/// 最大走行時間の範囲。
+pub const MAX_RUN_TIME: std::ops::RangeInclusive<Micros> = SECOND..=3600 * SECOND;
+/// 同時走行の上限の上限。
+pub const MAX_ON_COURSE: usize = 50;
+
+/// 設定を確かめて、計測ロジックの設定を作る。
+pub fn config(setup: &SessionSetup) -> Result<Config> {
+    let bad = |message: String| Err(Error::BadRequest(message));
+    if setup.name.trim().is_empty() {
+        return bad("session name is empty".into());
+    }
+    if setup.name.chars().count() > MAX_NAME_LEN {
+        return bad(format!(
+            "session name is longer than {MAX_NAME_LEN} characters"
+        ));
+    }
+    if setup.intermediates > MAX_INTERMEDIATES {
+        return bad(format!("intermediates must be 0 to {MAX_INTERMEDIATES}"));
+    }
+    if !(0..=MAX_PYLON_PENALTY).contains(&setup.pylon_penalty) {
+        return bad(format!(
+            "pylon penalty must be 0 to {} seconds",
+            MAX_PYLON_PENALTY / SECOND
+        ));
+    }
+    let mut config = Config::new(inputs::course(setup.intermediates, setup.same_gate));
+    let segments = config.course.segments();
+    config.mode = setup.mode;
+    config.pylon_penalty = round_to_millis(setup.pylon_penalty);
+    if setup
+        .min_segment
+        .iter()
+        .any(|t| !(0..=MAX_MIN_SEGMENT).contains(t))
+    {
+        return bad(format!(
+            "minimum segment times must be 0 to {} seconds",
+            MAX_MIN_SEGMENT / SECOND
+        ));
+    }
+    config.min_segment = match setup.min_segment.len() {
+        0 => vec![0; segments],
+        1 => vec![setup.min_segment[0]; segments],
+        n if n == segments => setup.min_segment.clone(),
+        n => {
+            return bad(format!(
+                "minimum segment times need 1 or {segments} values for this course, got {n}"
+            ));
+        }
+    };
+    if let Some(n) = setup.max_on_course
+        && !(1..=MAX_ON_COURSE).contains(&n)
+    {
+        return bad(format!("cars on course must be 1 to {MAX_ON_COURSE}"));
+    }
+    config.max_on_course = setup.max_on_course;
+    if let Some(t) = setup.max_run_time
+        && !MAX_RUN_TIME.contains(&t)
+    {
+        return bad(format!(
+            "maximum run time must be {} to {} seconds",
+            MAX_RUN_TIME.start() / SECOND,
+            MAX_RUN_TIME.end() / SECOND
+        ));
+    }
+    config.max_run_time = setup.max_run_time;
+    Ok(config)
+}
+
+/// ミリ秒に丸める（画面の小数の秒から作った値の、浮動小数点の端数を落とす）。
+fn round_to_millis(time: Micros) -> Micros {
+    (time + MILLISECOND / 2).div_euclid(MILLISECOND) * MILLISECOND
+}
+
+#[cfg(test)]
+mod tests {
+    use lapper_core::{GateId, Mode};
+
+    use super::*;
+
+    fn setup() -> SessionSetup {
+        SessionSetup {
+            name: "午前".into(),
+            mode: Mode::Auto,
+            intermediates: 1,
+            same_gate: false,
+            pylon_penalty: 3 * SECOND,
+            min_segment: vec![5 * SECOND],
+            max_on_course: Some(3),
+            max_run_time: Some(180 * SECOND),
+        }
+    }
+
+    #[test]
+    fn builds_the_course_and_settings() {
+        let config = config(&setup()).unwrap();
+        assert_eq!(config.course.gates(), [GateId(0), GateId(1), GateId(3)]);
+        assert_eq!(config.pylon_penalty, 3 * SECOND);
+        assert_eq!(config.min_segment, [5 * SECOND, 5 * SECOND]);
+        assert_eq!(config.max_on_course, Some(3));
+        assert_eq!(config.max_run_time, Some(180 * SECOND));
+
+        let same = SessionSetup {
+            intermediates: 0,
+            same_gate: true,
+            min_segment: vec![],
+            ..setup()
+        };
+        let config = self::config(&same).unwrap();
+        assert_eq!(config.course.gates(), [GateId(0), GateId(0)]);
+        assert_eq!(config.min_segment, [0]);
+    }
+
+    #[test]
+    fn rejects_out_of_range_settings() {
+        let bad = [
+            SessionSetup {
+                name: " ".into(),
+                ..setup()
+            },
+            SessionSetup {
+                intermediates: 3,
+                ..setup()
+            },
+            SessionSetup {
+                pylon_penalty: -1,
+                ..setup()
+            },
+            SessionSetup {
+                min_segment: vec![1, 2, 3],
+                ..setup()
+            },
+            SessionSetup {
+                max_on_course: Some(0),
+                ..setup()
+            },
+            SessionSetup {
+                max_run_time: Some(0),
+                ..setup()
+            },
+        ];
+        for setup in bad {
+            assert!(
+                matches!(config(&setup), Err(Error::BadRequest(_))),
+                "{setup:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pylon_penalty_is_rounded_to_milliseconds() {
+        let config = config(&SessionSetup {
+            pylon_penalty: 2_499_999,
+            ..setup()
+        })
+        .unwrap();
+        assert_eq!(config.pylon_penalty, 2_500_000);
+    }
+}

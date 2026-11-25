@@ -48,6 +48,14 @@
     if (hash === OPERATE ? selectedId !== next : changed) selectedId = next
   }
 
+  /** 一覧にないセッションを選んだら（作ったばかりなど）、一覧を読み直す（同じ ID で何度も読まない）。 */
+  const reloadedFor = new Set<number>()
+  $effect(() => {
+    if (selectedId === null || sessions.some((s) => s.id === selectedId) || reloadedFor.has(selectedId)) return
+    reloadedFor.add(selectedId)
+    void loadSessions()
+  })
+
   async function loadSessions() {
     try {
       const [list, current] = await Promise.all([fetchSessions(), fetchActiveSession()])

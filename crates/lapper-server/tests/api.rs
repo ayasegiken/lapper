@@ -237,3 +237,41 @@ async fn entries_feed_the_queue_in_entry_order() {
     let current = snapshot_of(&app, &base).await;
     assert_eq!(current.numbers, vec![number]);
 }
+
+#[tokio::test]
+async fn sessions_can_be_set_up_without_starting_timing() {
+    let app = app();
+    let setup = json!({
+        "name": " 午後の部 ",
+        "mode": "Strict",
+        "intermediates": 1,
+        "same_gate": false,
+        "pylon_penalty": 3_000_000,
+        "min_segment": [],
+        "max_on_course": null,
+        "max_run_time": null,
+    });
+    let (status, body) = send(&app, "POST", "/api/sessions/setup", Some(setup.clone())).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let session: SessionInfo = serde_json::from_slice(&body).unwrap();
+    assert_eq!(session.name, "午後の部");
+    assert_eq!(session.config.mode, Mode::Strict);
+    assert_eq!(session.config.pylon_penalty, 3 * SECOND);
+    assert_eq!(
+        session.config.course.gates(),
+        [GateId(0), GateId(1), GateId(3)]
+    );
+    assert_eq!(session.gate_names[&GateId(1)], "I1");
+
+    // 作っただけでは計測しない
+    let (_, body) = send(&app, "GET", "/api/active-session", None).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({ "session": null })
+    );
+
+    let mut bad = setup;
+    bad["intermediates"] = json!(5);
+    let (status, _) = send(&app, "POST", "/api/sessions/setup", Some(bad)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

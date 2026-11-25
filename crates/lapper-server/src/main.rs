@@ -3,9 +3,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use lapper_core::{Config, Micros, Mode, SECOND};
-use lapper_protocol::inputs::{self, MAX_INTERMEDIATES};
-use lapper_server::types::NewSession;
-use lapper_server::{Hub, Store, api, feed, link};
+use lapper_protocol::inputs::MAX_INTERMEDIATES;
+use lapper_server::types::{NewSession, SessionSetup};
+use lapper_server::{Hub, Store, api, feed, link, setup};
 use lapper_sim::{Faults, PRESETS, Scenario, generate};
 
 const USAGE: &str = "\
@@ -30,6 +30,11 @@ new session (inputs: 0 start, 1-2 intermediates, 3 finish):
                          segments or one per segment (default: none)
   --max-on-course N      cars allowed on course at once (default: no limit)
   --max-run-time S       runs longer than S seconds time out (default: none)
+  --pylon-penalty S      seconds added per pylon touch (default: 5;
+                         also with --simulate)
+
+Sessions can also be created on the operator screen. Creating a session
+does not start timing; start it on the operator screen.
 
 simulation (creates a new session and feeds it in real time):
   --simulate NAME    busy | single | long
@@ -50,6 +55,7 @@ struct Args {
     min_segment: Option<Vec<Micros>>,
     max_on_course: Option<usize>,
     max_run_time: Option<Micros>,
+    pylon_penalty: Option<Micros>,
     simulate: Option<String>,
     faults: String,
     seed: u64,
@@ -69,6 +75,7 @@ fn parse_args() -> Result<Args, String> {
         min_segment: None,
         max_on_course: None,
         max_run_time: None,
+        pylon_penalty: None,
         simulate: None,
         faults: "light".into(),
         seed: 1,
@@ -102,6 +109,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--max-on-course" => args.max_on_course = Some(number(&value()?)?),
             "--max-run-time" => args.max_run_time = Some(duration(&value()?)?),
+            "--pylon-penalty" => args.pylon_penalty = Some(duration(&value()?)?),
             "--simulate" => args.simulate = Some(value()?),
             "--faults" => args.faults = value()?,
             "--seed" => args.seed = number(&value()?)?,
@@ -122,6 +130,9 @@ fn parse_args() -> Result<Args, String> {
     }
     if args.intermediates.is_some() && !creates_session {
         return Err("--intermediates needs --new-session or --simulate".into());
+    }
+    if args.pylon_penalty.is_some() && !creates_session {
+        return Err("--pylon-penalty needs --new-session or --simulate".into());
     }
     let session_settings = args.same_gate
         || args.min_segment.is_some()
@@ -206,7 +217,7 @@ async fn run(args: Args) -> Result<(), String> {
                     &format!("simulation {preset} / {} / seed {}", args.faults, args.seed),
                     &args,
                 ),
-                config: config(sim.config.clone(), args.strict),
+                config: config(sim.config.clone(), &args)?,
                 gate_names: None,
             })
             .map_err(|e| e.to_string())?;
@@ -241,25 +252,26 @@ async fn run(args: Args) -> Result<(), String> {
     axum::serve(listener, app).await.map_err(|e| e.to_string())
 }
 
-/// `--new-session` で作るセッションの設定。コースは標準の入力端子の割り当て（[`inputs`]）で作る。
+/// `--new-session` で作るセッションの設定。画面から作るときと同じく、[`setup::config`] で作る。
 fn new_session_config(args: &Args) -> Result<Config, String> {
-    let intermediates = args.intermediates.unwrap_or(MAX_INTERMEDIATES);
-    let mut config = Config::new(inputs::course(intermediates, args.same_gate));
-    if let Some(times) = &args.min_segment {
-        let segments = config.course.segments();
-        config.min_segment = match times.len() {
-            1 => vec![times[0]; segments],
-            n if n == segments => times.clone(),
-            n => {
-                return Err(format!(
-                    "--min-segment needs 1 or {segments} values for this course, got {n}"
-                ));
-            }
-        };
-    }
-    config.max_on_course = args.max_on_course;
-    config.max_run_time = args.max_run_time;
-    Ok(self::config(config, args.strict))
+    let setup = SessionSetup {
+        name: args.new_session.clone().unwrap_or_default(),
+        mode: if args.strict {
+            Mode::Strict
+        } else {
+            Mode::Auto
+        },
+        intermediates: args.intermediates.unwrap_or(MAX_INTERMEDIATES),
+        same_gate: args.same_gate,
+        pylon_penalty: args.pylon_penalty.unwrap_or(5 * SECOND),
+        min_segment: args.min_segment.clone().unwrap_or_default(),
+        max_on_course: args.max_on_course,
+        max_run_time: args.max_run_time,
+    };
+    setup::config(&setup).map_err(|e| match e {
+        lapper_server::Error::BadRequest(message) => message,
+        e => e.to_string(),
+    })
 }
 
 /// シミュレーションの想定。`--intermediates` があれば中間の数を変える。
@@ -288,10 +300,20 @@ fn session_name(name: &str, args: &Args) -> String {
     name
 }
 
-/// セッションの設定。`strict` なら大会モード（推定をせずそのまま記録する）にする。
-fn config(mut config: Config, strict: bool) -> Config {
-    if strict {
+/// シミュレーションのセッションの設定。`--strict` なら大会モード（推定をせずそのまま記録する）にし、
+/// `--pylon-penalty` があればパイロンタッチの加算タイムを変える。
+fn config(mut config: Config, args: &Args) -> Result<Config, String> {
+    if args.strict {
         config.mode = Mode::Strict;
     }
-    config
+    if let Some(penalty) = args.pylon_penalty {
+        if !(0..=setup::MAX_PYLON_PENALTY).contains(&penalty) {
+            return Err(format!(
+                "--pylon-penalty must be 0 to {} seconds",
+                setup::MAX_PYLON_PENALTY / SECOND
+            ));
+        }
+        config.pylon_penalty = penalty;
+    }
+    Ok(config)
 }

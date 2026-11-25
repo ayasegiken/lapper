@@ -8,6 +8,7 @@ import type { Entry } from './bindings/Entry'
 import type { EntryInput } from './bindings/EntryInput'
 import type { Heartbeat } from './bindings/Heartbeat'
 import type { SessionInfo } from './bindings/SessionInfo'
+import type { SessionSetup } from './bindings/SessionSetup'
 import type { Snapshot } from './bindings/Snapshot'
 import { describeError } from './errors'
 
@@ -17,6 +18,11 @@ export async function fetchSessions(): Promise<SessionInfo[]> {
     throw new Error(`GET /api/sessions: ${response.status}`)
   }
   return response.json()
+}
+
+/** セッションを作る（コースは計測ボックスの標準の入力端子の割り当て）。作っただけでは計測しない。 */
+export async function setUpSession(setup: SessionSetup): Promise<SessionInfo> {
+  return request('POST', '/api/sessions/setup', setup)
 }
 
 /** 計測中のセッション（計測ボックスの入力が入り、画面が付いていくセッション）。 */
