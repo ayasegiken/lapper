@@ -248,6 +248,10 @@ cargo test -p lapper-server
 
 設定は `.cargo/config.toml`（出力先と、`i64` を `number` にする設定）。
 
+CI（`.github/workflows/ci.yml`）は、`web/src/lib/bindings/` を消してから生成し直し、コミットされたものと違えば失敗にする
+（型を変えて生成し直していない、使わなくなった型のファイルが残っている、など）。
+CI ではほかに、`cargo fmt --check`、`cargo clippy`（警告はエラー）、`cargo test`、画面の `pnpm check` と `pnpm build` を行う。
+
 ## 保存形式（SQLite）
 
 | テーブル | 列 |
