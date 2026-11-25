@@ -1,6 +1,8 @@
 <!--
-  運営の画面の設定。セッションの選択、エントリーリスト（自動で待ち列に入れるかと、編集の EntriesDialog を開くボタン）、列の配置（列の数、各列の行の数と出すもの、幅の比）。
-  列の配置は、この端末（ブラウザー）に覚える。
+  運営の画面の設定。2 つのタブに分ける。
+  - 走行セッション: セッションの選択、エントリーリスト（自動で待ち列に入れるかと、編集の EntriesDialog を開くボタン）。
+    セッションは、計測中（中断していない間）は切り替えられない。中断中でも、切り替える前に影響を伝えて確かめる。
+  - 画面設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
 <script lang="ts">
   import type { SessionInfo } from '../bindings/SessionInfo'
@@ -26,9 +28,41 @@
   } = $props()
 
   let dialog: HTMLDialogElement
+  let tab = $state<'session' | 'screen'>('session')
+
+  /** 計測中（中断していない）。セッションを切り替えられない。 */
+  let timing = $derived(snapshot !== null && snapshot.outcome.suspended_since === null)
+
+  function sessionName(s: SessionInfo): string {
+    return `${s.id}. ${s.name}`
+  }
+
+  /** セッションを切り替える。切り替えた後のことを伝えて確かめ、やめたら選択を戻す。 */
+  function switchSession(select: HTMLSelectElement) {
+    const next = sessions.find((s) => s.id === Number(select.value))
+    if (!next || next.id === selectedId) return
+    const newest = sessions.reduce((a, b) => (b.id > a.id ? b : a))
+    const lines = [
+      `セッションを「${sessionName(next)}」に切り替えますか？`,
+      '',
+      '・この端末の画面と操作（手動の通過、出走待ち、ペナルティ、コースアウトなど）は、切り替えた先のセッションに向きます。',
+      next.id === newest.id
+        ? '・計測ボックスの通過は、このセッション（いちばん新しいセッション）に入ります。'
+        : `・計測ボックスの通過は、切り替えた先ではなく、いちばん新しいセッション「${sessionName(newest)}」に入ります。`,
+      session ? `・今のセッション「${sessionName(session)}」は中断したままです。ほかの端末の画面は切り替わりません。` : '',
+    ]
+    if (confirm(lines.join('\n').trim())) {
+      selectedId = next.id
+    } else {
+      select.value = String(selectedId)
+    }
+  }
 
   $effect(() => {
-    if (open && !dialog.open) dialog.showModal()
+    if (open && !dialog.open) {
+      tab = 'session'
+      dialog.showModal()
+    }
     if (!open && dialog.open) dialog.close()
   })
 
@@ -46,98 +80,131 @@
     <button>閉じる</button>
   </form>
 
-  <section>
-    <h3>セッション</h3>
-    {#if sessions.length === 0}
-      <p class="muted">セッションがありません。</p>
-    {:else}
-      <select bind:value={selectedId} aria-label="セッション">
-        {#each sessions as s (s.id)}
-          <option value={s.id}>{s.id}. {s.name}</option>
-        {/each}
-      </select>
-    {/if}
-  </section>
+  <div class="tabs" role="tablist" aria-label="設定の種類">
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === 'session'}
+      aria-controls="settings-session"
+      class:active={tab === 'session'}
+      onclick={() => (tab = 'session')}>走行セッション</button
+    >
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === 'screen'}
+      aria-controls="settings-screen"
+      class:active={tab === 'screen'}
+      onclick={() => (tab = 'screen')}>画面設定</button
+    >
+  </div>
 
-  {#if session && snapshot}
-    <section>
-      <h3>エントリーリスト</h3>
-      <div class="row">
-        <span>{snapshot.entries.length === 0 ? 'まだありません' : `${snapshot.entries.length} 台`}</span>
-        <button type="button" onclick={onEditEntries}>エントリーリストを編集</button>
-      </div>
-      <AutoQueueSettings {session} {snapshot} />
-    </section>
-  {/if}
-
-  <section>
-    <h3>列の配置</h3>
-    <p class="muted">この端末に覚えます。画面の幅が足りないときは、列を減らして縦に並べます。</p>
-
-    <div class="row">
-      <label class="count">
-        列の数
-        <select
-          value={layout.current.columns.length}
-          onchange={(e) => layout.setColumnCount(Number(e.currentTarget.value))}
-        >
-          {#each Array.from({ length: MAX_COLUMNS }, (_, i) => i + 1) as n (n)}
-            <option value={n}>{n}</option>
-          {/each}
-        </select>
-      </label>
-      <button type="button" onclick={() => layout.reset()}>初期の配置に戻す</button>
-    </div>
-
-    <div class="columns">
-      {#each layout.current.columns as column, c (c)}
-        <fieldset>
-          <legend>{c + 1} 列目</legend>
-          <div class="meta">
-            <label>
-              行の数
-              <select value={column.panels.length} onchange={(e) => layout.setRowCount(c, Number(e.currentTarget.value))}>
-                {#each Array.from({ length: MAX_PANELS }, (_, i) => i + 1) as n (n)}
-                  <option value={n}>{n} 行</option>
-                {/each}
-              </select>
-            </label>
-            <label>
-              幅
-              <select
-                value={column.width}
-                onchange={(e) => {
-                  column.width = Number(e.currentTarget.value)
-                  layout.save()
-                }}
-              >
-                {#each Array.from({ length: MAX_WIDTH }, (_, i) => i + 1) as w (w)}
-                  <option value={w}>{w}</option>
-                {/each}
-              </select>
-            </label>
-          </div>
-          <div class="slots">
-            {#each column.panels as panel, slot (slot)}
-              <label>
-                {column.panels.length === 1 ? '出すもの' : slot === 0 ? '上' : '下'}
-                <select value={panel} onchange={(e) => setPanel(c, slot, e.currentTarget.value)}>
-                  {#each panelIds as id (id)}
-                    <option value={id}>{panels[id]}</option>
-                  {/each}
-                </select>
-              </label>
+  {#if tab === 'session'}
+    <div id="settings-session" role="tabpanel">
+      <section>
+        <h3>セッション</h3>
+        {#if sessions.length === 0}
+          <p class="muted">セッションがありません。</p>
+        {:else}
+          <select
+            value={selectedId}
+            disabled={timing}
+            onchange={(e) => switchSession(e.currentTarget)}
+            aria-label="セッション"
+          >
+            {#each sessions as s (s.id)}
+              <option value={s.id}>{sessionName(s)}</option>
             {/each}
-          </div>
-        </fieldset>
-      {/each}
-    </div>
-  </section>
+          </select>
+          {#if timing}
+            <p class="note">計測中は切り替えられません。切り替えるときは、下の帯の「中断する」で中断してください。</p>
+          {/if}
+        {/if}
+      </section>
 
-  <section>
-    <h3>ほかの画面を見る</h3>
-    <p><a href="#queue" target="_blank" rel="noopener">見る人向けの画面（出走待ち、タイム表）</a>（新しいタブで開きます）</p>
-  </section>
+      {#if session && snapshot}
+        <section>
+          <h3>エントリーリスト</h3>
+          <div class="row">
+            <span>{snapshot.entries.length === 0 ? 'まだありません' : `${snapshot.entries.length} 台`}</span>
+            <button type="button" onclick={onEditEntries}>エントリーリストを編集</button>
+          </div>
+          <AutoQueueSettings {session} {snapshot} />
+        </section>
+      {/if}
+    </div>
+  {:else}
+    <div id="settings-screen" role="tabpanel">
+      <section>
+        <h3>列の配置</h3>
+        <p class="muted">この端末に覚えます。画面の幅が足りないときは、列を減らして縦に並べます。</p>
+
+        <div class="row">
+          <label class="count">
+            列の数
+            <select
+              value={layout.current.columns.length}
+              onchange={(e) => layout.setColumnCount(Number(e.currentTarget.value))}
+            >
+              {#each Array.from({ length: MAX_COLUMNS }, (_, i) => i + 1) as n (n)}
+                <option value={n}>{n}</option>
+              {/each}
+            </select>
+          </label>
+          <button type="button" onclick={() => layout.reset()}>初期の配置に戻す</button>
+        </div>
+
+        <div class="columns">
+          {#each layout.current.columns as column, c (c)}
+            <fieldset>
+              <legend>{c + 1} 列目</legend>
+              <div class="meta">
+                <label>
+                  行の数
+                  <select value={column.panels.length} onchange={(e) => layout.setRowCount(c, Number(e.currentTarget.value))}>
+                    {#each Array.from({ length: MAX_PANELS }, (_, i) => i + 1) as n (n)}
+                      <option value={n}>{n} 行</option>
+                    {/each}
+                  </select>
+                </label>
+                <label>
+                  幅
+                  <select
+                    value={column.width}
+                    onchange={(e) => {
+                      column.width = Number(e.currentTarget.value)
+                      layout.save()
+                    }}
+                  >
+                    {#each Array.from({ length: MAX_WIDTH }, (_, i) => i + 1) as w (w)}
+                      <option value={w}>{w}</option>
+                    {/each}
+                  </select>
+                </label>
+              </div>
+              <div class="slots">
+                {#each column.panels as panel, slot (slot)}
+                  <label>
+                    {column.panels.length === 1 ? '出すもの' : slot === 0 ? '上' : '下'}
+                    <select value={panel} onchange={(e) => setPanel(c, slot, e.currentTarget.value)}>
+                      {#each panelIds as id (id)}
+                        <option value={id}>{panels[id]}</option>
+                      {/each}
+                    </select>
+                  </label>
+                {/each}
+              </div>
+            </fieldset>
+          {/each}
+        </div>
+      </section>
+
+      <section>
+        <h3>ほかの画面を見る</h3>
+        <p><a href="#queue" target="_blank" rel="noopener">見る人向けの画面（出走待ち、タイム表）</a>（新しいタブで開きます）</p>
+      </section>
+    </div>
+  {/if}
 </dialog>
 
 <style>
@@ -169,6 +236,32 @@
     border: 1px solid var(--line);
     border-radius: 0.5rem;
     background: var(--surface);
+  }
+  .tabs {
+    display: flex;
+    gap: 0.25rem;
+    margin-top: 0.75rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .tabs button {
+    margin-bottom: -1px;
+    padding: 0 1rem;
+    border-color: transparent;
+    border-radius: 0.375rem 0.375rem 0 0;
+    color: var(--muted);
+    background: none;
+  }
+  .tabs button.active {
+    font-weight: bold;
+    color: var(--text);
+    border-color: var(--line);
+    border-bottom-color: var(--background);
+    background: var(--background);
+  }
+  .note {
+    margin: 0.5rem 0 0;
+    font-size: 0.875rem;
+    color: var(--warn);
   }
   h3 {
     margin: 0 0 0.5rem;
