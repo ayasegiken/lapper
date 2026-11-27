@@ -130,7 +130,9 @@
   }
 </script>
 
-{#if operating}
+{#if snapshot.outcome.closed_since !== null}
+  <p class="empty closed">このセッションは終わりました。</p>
+{:else if operating}
   {#if queue.length === 0}
     <p class="empty">出走待ちの車はありません。</p>
   {:else}

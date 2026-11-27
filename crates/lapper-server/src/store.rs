@@ -19,6 +19,8 @@ use crate::types::{Entry, NumberedEvent, SessionInfo};
 pub struct Loaded {
     pub info: SessionInfo,
     pub log: Vec<Event>,
+    /// 最後にセッションを終えた（`Close` を受け取った）UNIX 時刻（ミリ秒）。終えたことがなければ `None`。
+    pub closed_at: Option<i64>,
     pub entries: Vec<Entry>,
     pub auto: AutoState,
     pub numbers: CarNumbers,
@@ -236,9 +238,11 @@ impl Store {
                 gate_names: serde_json::from_str(&gate_names)?,
                 created_at,
             };
+            let (log, closed_at) = self.events(id)?;
             sessions.push(Loaded {
                 info,
-                log: self.events(id)?,
+                log,
+                closed_at,
                 entries: self.entries(id)?,
                 auto: self.auto_queue(id)?,
                 numbers: self.car_numbers(id)?,
@@ -343,16 +347,25 @@ impl Store {
         Ok(state.unwrap_or_default())
     }
 
-    fn events(&self, session: i64) -> Result<Vec<Event>> {
+    /// セッションのイベントのログと、最後に `Close` を受け取った時刻。
+    fn events(&self, session: i64) -> Result<(Vec<Event>, Option<i64>)> {
         let mut select = self
             .conn
-            .prepare("SELECT event FROM events WHERE session_id = ?1 ORDER BY seq")?;
-        let rows = select.query_map([session], |row| row.get::<_, String>(0))?;
+            .prepare("SELECT event, received_at FROM events WHERE session_id = ?1 ORDER BY seq")?;
+        let rows = select.query_map([session], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
         let mut events = Vec::new();
+        let mut closed_at = None;
         for row in rows {
-            events.push(serde_json::from_str(&row?)?);
+            let (event, received_at) = row?;
+            let event: Event = serde_json::from_str(&event)?;
+            if matches!(event, Event::Close { .. }) {
+                closed_at = Some(received_at);
+            }
+            events.push(event);
         }
-        Ok(events)
+        Ok((events, closed_at))
     }
 }
 

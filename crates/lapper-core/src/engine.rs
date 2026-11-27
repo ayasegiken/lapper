@@ -5,7 +5,7 @@
 //! 1. 通過記録を集め、遅延を補正し、無効にされたものと二重反応を除く。
 //! 2. 走行への訂正（車の指定、コースアウトの報告、ペナルティ）を、走行の ID ごとにまとめる。
 //! 3. 残った通過記録と、出走待ちの列の操作・中断・再開を時刻順に処理し、通過を走行に割り当てる。
-//!    割り当てと矛盾する通過が来たら、直前の割り当てを付け替える。中断中の通過は割り当てない。
+//!    割り当てと矛盾する通過が来たら、直前の割り当てを付け替える。中断中と、終了した後の通過は割り当てない。
 //! 4. 区間タイムなどを確かめて、確認を促す目印を付ける。
 
 use std::collections::BTreeMap;
@@ -44,7 +44,14 @@ pub fn compute(config: &Config, log: &[Event], now: Option<Micros>) -> Outcome {
             ItemKind::Move { car, before } => state.move_in_queue(car, before, &mut warnings),
             ItemKind::Suspend => state.suspend(item.time),
             ItemKind::Resume => state.suspended_since = None,
-            ItemKind::Passage(k) if state.suspended_since.is_some() => state.held.push(k),
+            ItemKind::Close => state.close(item.time),
+            ItemKind::Reopen => state.reopen(),
+            ItemKind::Passage(k) if state.closed.is_some() => {
+                state.held.push((k, Disposition::Closed))
+            }
+            ItemKind::Passage(k) if state.suspended_since.is_some() => {
+                state.held.push((k, Disposition::Suspended))
+            }
             ItemKind::Passage(k) => {
                 let p = &input.passages[k];
                 state.pass(p.id, p.gate, p.time, &mut warnings);
@@ -94,7 +101,7 @@ struct Input {
     cars: Latest<CarChoice>,
     reports: Latest<Option<Report>>,
     penalties: Latest<Penalty>,
-    /// 出走待ちの列の操作と、中断・再開。(時刻, ログでの位置, 操作)
+    /// 出走待ちの列の操作と、中断・再開、終了・開き直し。(時刻, ログでの位置, 操作)
     queue_ops: Vec<(Micros, usize, ItemKind)>,
 }
 
@@ -154,6 +161,8 @@ impl Input {
                 }
                 Event::Suspend { at } => input.queue_ops.push((at, i, ItemKind::Suspend)),
                 Event::Resume { at } => input.queue_ops.push((at, i, ItemKind::Resume)),
+                Event::Close { at } => input.queue_ops.push((at, i, ItemKind::Close)),
+                Event::Reopen { at } => input.queue_ops.push((at, i, ItemKind::Reopen)),
             }
         }
         for &id in input.void.keys() {
@@ -271,6 +280,8 @@ enum ItemKind {
     },
     Suspend,
     Resume,
+    Close,
+    Reopen,
     /// `Input::passages` の添字。
     Passage(usize),
 }
@@ -280,8 +291,8 @@ struct Item {
     kind: ItemKind,
 }
 
-/// 出走待ちの列の操作（中断・再開を含む）と、残った通過記録を時刻順に並べる。同じ時刻なら列の操作が先
-/// （中断と同じ時刻の通過は、中断中として扱う）。
+/// 出走待ちの列の操作（中断・再開、終了・開き直しを含む）と、残った通過記録を時刻順に並べる。同じ時刻なら列の操作が先
+/// （中断や終了と同じ時刻の通過は、中断中・終了した後として扱う）。
 fn timeline(input: &Input, dispositions: &[Disposition]) -> Vec<Item> {
     let mut keyed: Vec<((Micros, u8, u64), Item)> = Vec::new();
     for &(time, i, kind) in &input.queue_ops {
@@ -350,8 +361,10 @@ struct State<'a> {
     observed: Vec<Vec<Micros>>,
     /// 中断中なら、中断した時刻。
     suspended_since: Option<Micros>,
-    /// 中断中だったので割り当てなかった通過（`Input::passages` の添字）。
-    held: Vec<usize>,
+    /// 終了していれば、終えた時刻と、そのときの出走待ちの列（開き直したら戻す）。
+    closed: Option<(Micros, Vec<CarId>)>,
+    /// 中断中か終了した後だったので割り当てなかった通過（`Input::passages` の添字）と、その扱い。
+    held: Vec<(usize, Disposition)>,
 }
 
 impl<'a> State<'a> {
@@ -363,6 +376,7 @@ impl<'a> State<'a> {
             queue: Vec::new(),
             observed: vec![Vec::new(); config.course.segments()],
             suspended_since: None,
+            closed: None,
             held: Vec::new(),
         }
     }
@@ -388,7 +402,7 @@ impl<'a> State<'a> {
     /// 中断の後に報告した走行は、報告のポジションを通過した時点ですでに外れているが、報告がなければコース上にいたので、
     /// 中断で止まった走行として印を付ける（`stopped_at`）。
     fn suspend(&mut self, t: Micros) {
-        if self.suspended_since.is_some() {
+        if self.suspended_since.is_some() || self.closed.is_some() {
             return;
         }
         self.suspended_since = Some(t);
@@ -413,6 +427,33 @@ impl<'a> State<'a> {
                 None => OffCause::Suspended { requeued: false },
             };
             run.take_off(cause, t);
+        }
+    }
+
+    /// 時刻 `t` でセッションを終える。出走待ちの列は空にして取っておき、中断も終える。
+    /// コース上の走行は外す（報告がある走行は報告どおり）。
+    fn close(&mut self, t: Micros) {
+        if self.closed.is_some() {
+            return;
+        }
+        self.closed = Some((t, std::mem::take(&mut self.queue)));
+        self.suspended_since = None;
+        for run in &mut self.runs {
+            if run.status == RunStatus::Running {
+                let cause = match run.report {
+                    Some(_) => OffCause::Reported,
+                    None => OffCause::Closed,
+                };
+                run.take_off(cause, t);
+            }
+        }
+    }
+
+    /// 開き直す。出走待ちの列を、終えたときのものに戻す（終えている間に入れた車がいれば、その前に）。
+    fn reopen(&mut self) {
+        if let Some((_, mut queue)) = self.closed.take() {
+            queue.append(&mut self.queue);
+            self.queue = queue;
         }
     }
 
@@ -680,11 +721,12 @@ fn finish(
         runs,
         queue,
         suspended_since,
+        closed,
         held,
         ..
     } = state;
-    for k in held {
-        dispositions[k] = Disposition::Suspended;
+    for (k, disposition) in held {
+        dispositions[k] = disposition;
     }
 
     let mut runs: Vec<Run> = runs
@@ -792,6 +834,7 @@ fn finish(
         passages,
         queue,
         suspended_since,
+        closed_since: closed.map(|(t, _)| t),
         warnings,
     }
 }

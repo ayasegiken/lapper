@@ -48,6 +48,8 @@
             return 'コースアウト'
           case 'Suspended':
             return '中断'
+          case 'Closed':
+            return '終了'
           default:
             return 'コースアウト（推定）'
         }

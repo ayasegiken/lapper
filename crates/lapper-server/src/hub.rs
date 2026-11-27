@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use lapper_core::{CarId, Event, MILLISECOND, Micros, PassageId, compute};
+use lapper_core::{
+    CarId, Event, MILLISECOND, Micros, PassageId, PassageSource, RunStatus, compute,
+};
 use tokio::sync::watch;
 
 use crate::autoqueue::{self, AutoState, Picked};
@@ -61,6 +63,8 @@ struct State {
     numbers: CarNumbers,
     /// 自動の列入れが、列にいる車を最後に飛ばしたこと。
     auto_skipped: Option<AutoSkipped>,
+    /// 最後にセッションを終えた（`Close` を受け取った）UNIX 時刻（ミリ秒）。
+    closed_at: Option<i64>,
 }
 
 /// コースの時計のある時刻と、それが分かったときのサーバーの時刻。
@@ -128,6 +132,7 @@ impl Hub {
         let session = Arc::new(Session::new(Loaded {
             info: info.clone(),
             log: Vec::new(),
+            closed_at: None,
             entries: Vec::new(),
             auto: AutoState::default(),
             numbers: CarNumbers::default(),
@@ -153,9 +158,14 @@ impl Hub {
 
     /// 計測を始める（`Some`、ほかのセッションからの切り替えを含む）か、終える（`None`）。
     /// 今の計測中のセッションが中断していなければ断る（計測ボックスの入力の行き先が、走行の途中で変わらないように）。
+    /// 終えたセッションでは始められない（開き直してから始める）。
     pub fn set_active_session(&self, id: Option<i64>) -> Result<()> {
-        if let Some(id) = id {
-            self.get(id)?;
+        if let Some(id) = id
+            && self.snapshot(id)?.outcome.closed_since.is_some()
+        {
+            return Err(Error::Conflict(format!(
+                "session {id} is closed; reopen it first"
+            )));
         }
         let mut active = self.active.write().unwrap();
         if *active == id {
@@ -232,6 +242,9 @@ impl Hub {
     /// イベントを追記して結果を計算し直す。届き済みの番号のイベント（再送）は無視する。
     ///
     /// 中断中に `Resume` が来たとき、その直前の時点で再出走の処理が終わっていない走行があれば、要求全体を断る。
+    /// セッションを終えるとき・終えた後の決まり（[`check_closing`]）に合わないときも、要求全体を断る。
+    ///
+    /// セッションを終えたら、そのセッションで計測していれば計測も終える。
     pub fn append(&self, id: i64, append: AppendEvents) -> Result<Appended> {
         let AppendEvents { source, mut events } = append;
         if source.trim().is_empty() {
@@ -272,19 +285,25 @@ impl Hub {
             }
         }
         check_resume(&session.info, &state.log, &events, &state.numbers)?;
+        check_closing(&session.info, &state.log, &events, &state.numbers, clock)?;
         if stamped && state.clock.is_none() {
             // 計測ボックスの時刻が届いていなくても、ここからサーバーの時計でコースの時計を進める
             state.clock = Some(Clock::new(after_log.unwrap_or(0)));
         }
         // 保存に成功したものだけをメモリーに入れる（保存とメモリーの内容をずらさない）
-        let accepted = self.store.lock().unwrap().append(
-            id,
-            state.log.len(),
-            &source,
-            events,
-            unix_millis(),
-        )?;
+        let received_at = unix_millis();
+        let accepted =
+            self.store
+                .lock()
+                .unwrap()
+                .append(id, state.log.len(), &source, events, received_at)?;
         let count = accepted.len();
+        let closed = accepted
+            .iter()
+            .any(|event| matches!(event, Event::Close { .. }));
+        if closed {
+            state.closed_at = Some(received_at);
+        }
         state.log.extend(accepted);
         if count > 0 {
             self.fill_queue(&session, &mut state)?;
@@ -292,10 +311,18 @@ impl Hub {
         if count > 0 || stamped {
             session.publish(&state);
         }
-        Ok(Appended {
+        let appended = Appended {
             accepted: count,
             events: state.log.len(),
-        })
+        };
+        drop(state);
+        if closed {
+            let mut active = self.active.write().unwrap();
+            if *active == Some(id) {
+                *active = None;
+            }
+        }
+        Ok(appended)
     }
 
     /// 車番の車を返す。数字だけでない車番にまだ車がなければ、割り当てて保存する。
@@ -363,13 +390,17 @@ impl Hub {
         Ok(state.auto.view(&state.entries, &state.log))
     }
 
-    /// 自動の列入れが有効で、列が足りなければ、エントリー順に車を列に入れる。
+    /// 自動の列入れが有効で、列が足りなければ、エントリー順に車を列に入れる。セッションを終えていれば入れない。
     fn fill_queue(&self, session: &Session, state: &mut State) -> Result<()> {
         if !state.auto.enabled {
             return Ok(());
         }
         let now = state.clock.map(|clock| clock.running());
-        let queue = compute(&session.info.config, &state.log, now).queue;
+        let outcome = compute(&session.info.config, &state.log, now);
+        if outcome.closed_since.is_some() {
+            return Ok(());
+        }
+        let queue = outcome.queue;
         let mut auto = state.auto.clone();
         let Picked {
             cars,
@@ -457,6 +488,7 @@ impl Session {
         let Loaded {
             info,
             log,
+            closed_at,
             entries,
             auto,
             numbers,
@@ -468,6 +500,7 @@ impl Session {
             auto,
             numbers,
             auto_skipped: None,
+            closed_at,
         };
         let snapshot = Arc::new(calculate(&info, &state));
         Session {
@@ -558,6 +591,90 @@ fn check_resume(
     )))
 }
 
+/// セッションを終えるとき・終えた後の決まり。合わなければ要求全体を断る。
+///
+/// - 終えるのは、コース上に車がいない（`now` の時点で走行中の走行がない）ときと、中断で止まった車の再出走の処理が
+///   終わっているときだけ（黙って走行を外さないように）。すでに終えていれば断る。
+/// - 開き直すのは、終えているときだけ。
+/// - 終えている間は、出走待ちの列の操作、中断・再開、手動の通過を断る。結果の訂正（ペナルティ、コースアウトの報告、
+///   車の指定、通過の無効）はできる。計測ボックスの通過は断らない（どの走行にも割り当てない）。
+fn check_closing(
+    info: &SessionInfo,
+    log: &[Event],
+    events: &[NumberedEvent],
+    numbers: &CarNumbers,
+    now: Option<Micros>,
+) -> Result<()> {
+    let concerns = |event: &Event| {
+        matches!(
+            event,
+            Event::Close { .. }
+                | Event::Reopen { .. }
+                | Event::Enqueue { .. }
+                | Event::Dequeue { .. }
+                | Event::MoveInQueue { .. }
+                | Event::Suspend { .. }
+                | Event::Resume { .. }
+        ) || matches!(event, Event::Passage(p) if p.source == PassageSource::Manual)
+    };
+    if !events.iter().any(|e| concerns(&e.event)) {
+        return Ok(());
+    }
+    let mut closed = compute(&info.config, log, now).closed_since.is_some();
+    for (i, numbered) in events.iter().enumerate() {
+        match numbered.event {
+            Event::Close { .. } => {
+                if closed {
+                    return Err(Error::Conflict("the session is already closed".into()));
+                }
+                let before: Vec<Event> = log
+                    .iter()
+                    .cloned()
+                    .chain(events[..i].iter().map(|e| e.event.clone()))
+                    .collect();
+                let outcome = compute(&info.config, &before, now);
+                let label = |run: &lapper_core::Run| match run.car {
+                    Some(car) => format!("#{}", numbers.label(car)),
+                    None => format!("run {}", run.id.0.0),
+                };
+                let running: Vec<String> = outcome
+                    .runs
+                    .iter()
+                    .filter(|run| run.status == RunStatus::Running)
+                    .map(label)
+                    .collect();
+                if !running.is_empty() {
+                    return Err(Error::Conflict(format!(
+                        "cars are still on course: {}",
+                        running.join(", ")
+                    )));
+                }
+                let waiting: Vec<String> = outcome.awaiting_rerun().map(label).collect();
+                if !waiting.is_empty() {
+                    return Err(Error::Conflict(format!(
+                        "cars stopped by the suspension have not been requeued or reported off: {}",
+                        waiting.join(", ")
+                    )));
+                }
+                closed = true;
+            }
+            Event::Reopen { .. } => {
+                if !closed {
+                    return Err(Error::Conflict("the session is not closed".into()));
+                }
+                closed = false;
+            }
+            ref event if closed && concerns(event) => {
+                return Err(Error::Conflict(
+                    "the session is closed; reopen it first".into(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// 時刻（`at`）を持つイベントなら、その時刻を返す。
 fn event_at(event: &Event) -> Option<Micros> {
     match *event {
@@ -566,7 +683,9 @@ fn event_at(event: &Event) -> Option<Micros> {
         | Event::MoveInQueue { at, .. }
         | Event::ReportOff { at, .. }
         | Event::Suspend { at }
-        | Event::Resume { at } => Some(at),
+        | Event::Resume { at }
+        | Event::Close { at }
+        | Event::Reopen { at } => Some(at),
         _ => None,
     }
 }
@@ -579,19 +698,24 @@ fn at_mut(event: &mut Event) -> Option<&mut Micros> {
         | Event::MoveInQueue { at, .. }
         | Event::ReportOff { at, .. }
         | Event::Suspend { at }
-        | Event::Resume { at } => Some(at),
+        | Event::Resume { at }
+        | Event::Close { at }
+        | Event::Reopen { at } => Some(at),
         _ => None,
     }
 }
 
 fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
+    let outcome = compute(&info.config, &state.log, state.clock.map(|c| c.time));
+    let closed_at = outcome.closed_since.and(state.closed_at);
     Snapshot {
         session: info.id,
         events: state.log.len(),
-        outcome: compute(&info.config, &state.log, state.clock.map(|c| c.time)),
+        outcome,
         entries: state.entries.clone(),
         auto_queue: state.auto.view(&state.entries, &state.log),
         auto_skipped: state.auto_skipped.clone(),
+        closed_at,
         numbers: state.numbers.list(),
     }
 }
@@ -868,6 +992,165 @@ mod tests {
             .unwrap();
         hub.set_active_session(None).unwrap();
         assert_eq!(hub.active_session(), None);
+    }
+
+    #[test]
+    fn closing_waits_for_cars_on_course_and_stops_timing() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        let enqueue = |car| Event::Enqueue {
+            car: CarId(car),
+            at: 0,
+        };
+        hub.set_active_session(Some(id)).unwrap();
+        hub.append(
+            id,
+            numbered(0, vec![enqueue(7), enqueue(8), pass(1, S, 10 * SECOND)]),
+        )
+        .unwrap();
+        let close = |seq, at| numbered(seq, vec![Event::Close { at }]);
+        // #7 がコース上にいる
+        assert!(matches!(
+            hub.append(id, close(3, 20 * SECOND)),
+            Err(Error::Conflict(m)) if m.contains("#7")
+        ));
+        hub.append(id, numbered(3, vec![pass(2, G, 70 * SECOND)]))
+            .unwrap();
+        hub.append(id, close(4, 80 * SECOND)).unwrap();
+        assert_eq!(hub.active_session(), None);
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(snapshot.outcome.closed_since, Some(80 * SECOND));
+        assert!(snapshot.closed_at.is_some());
+        assert!(snapshot.outcome.queue.is_empty());
+        assert_eq!(
+            snapshot.outcome.runs[0].result,
+            RunResult::Time(60 * SECOND)
+        );
+
+        // 終えている間は、列の操作、中断、手動の通過、もう一度終えること、計測を始めることを断る
+        let manual = Event::Passage(Passage {
+            id: PassageId(3),
+            gate: S,
+            time: 90 * SECOND,
+            source: PassageSource::Manual,
+        });
+        for event in [
+            close(5, 90 * SECOND).events[0].event.clone(),
+            enqueue(9),
+            Event::Suspend { at: 90 * SECOND },
+            manual,
+        ] {
+            assert!(matches!(
+                hub.append(id, numbered(5, vec![event])),
+                Err(Error::Conflict(_))
+            ));
+        }
+        assert!(matches!(
+            hub.set_active_session(Some(id)),
+            Err(Error::Conflict(m)) if m.contains("closed")
+        ));
+        // 結果の訂正と、計測ボックスの通過（割り当てない）は受け付ける
+        let penalty = Event::SetPenalty {
+            run: RunId(PassageId(1)),
+            penalty: Penalty {
+                pylons: 1,
+                ..Penalty::default()
+            },
+        };
+        hub.append(id, numbered(5, vec![penalty, pass(4, S, 95 * SECOND)]))
+            .unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(snapshot.outcome.runs.len(), 1);
+        assert_eq!(snapshot.outcome.runs[0].penalty.pylons, 1);
+
+        // 開き直すと、列が戻り、計測を始められる
+        let reopen = |seq| numbered(seq, vec![Event::Reopen { at: 100 * SECOND }]);
+        hub.append(id, reopen(7)).unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(snapshot.outcome.closed_since, None);
+        assert_eq!(snapshot.closed_at, None);
+        assert_eq!(snapshot.outcome.queue, vec![CarId(8)]);
+        assert!(matches!(
+            hub.append(id, reopen(8)),
+            Err(Error::Conflict(m)) if m.contains("not closed")
+        ));
+        hub.set_active_session(Some(id)).unwrap();
+    }
+
+    #[test]
+    fn closing_waits_for_stopped_cars_to_be_handled() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.append(
+            id,
+            numbered(
+                0,
+                vec![
+                    Event::Enqueue {
+                        car: CarId(7),
+                        at: 0,
+                    },
+                    pass(1, S, 10 * SECOND),
+                    Event::Suspend { at: 20 * SECOND },
+                ],
+            ),
+        )
+        .unwrap();
+        let close = |seq| numbered(seq, vec![Event::Close { at: 30 * SECOND }]);
+        assert!(matches!(
+            hub.append(id, close(3)),
+            Err(Error::Conflict(m)) if m.contains("suspension") && m.contains("#7")
+        ));
+        let report = Event::ReportOff {
+            run: RunId(PassageId(1)),
+            last_position: 0,
+            at: 25 * SECOND,
+        };
+        hub.append(id, numbered(3, vec![report])).unwrap();
+        hub.append(id, close(4)).unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(snapshot.outcome.suspended_since, None);
+        assert_eq!(snapshot.outcome.closed_since, Some(30 * SECOND));
+    }
+
+    #[test]
+    fn closed_sessions_do_not_fill_the_queue_and_are_restored_closed() {
+        let path =
+            std::env::temp_dir().join(format!("lapper-hub-closed-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let (id, closed_at) = {
+            let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+            let id = hub.create_session(new_session()).unwrap().id;
+            hub.set_entries(id, ["1", "2", "3"].map(input).to_vec())
+                .unwrap();
+            hub.change_auto_queue(id, AutoQueueChange::SetDepth { depth: 2 })
+                .unwrap();
+            hub.change_auto_queue(id, AutoQueueChange::SetEnabled { enabled: true })
+                .unwrap();
+            hub.append(id, numbered(0, vec![Event::Close { at: 0 }]))
+                .unwrap();
+            let events = hub.snapshot(id).unwrap().events;
+            hub.change_auto_queue(id, AutoQueueChange::SetDepth { depth: 3 })
+                .unwrap();
+            let snapshot = hub.snapshot(id).unwrap();
+            assert_eq!(snapshot.events, events);
+            assert!(snapshot.outcome.queue.is_empty());
+            (id, snapshot.closed_at.unwrap())
+        };
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(snapshot.closed_at, Some(closed_at));
+        // 開き直すと、終えたときの列に戻してから補充する
+        hub.append(id, numbered(1, vec![Event::Reopen { at: 0 }]))
+            .unwrap();
+        assert_eq!(
+            hub.snapshot(id).unwrap().outcome.queue,
+            [CarId(1), CarId(2), CarId(3)]
+        );
+        drop(hub);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
     }
 
     fn input(number: &str) -> EntryInput {

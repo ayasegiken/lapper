@@ -95,6 +95,18 @@ fn suspension_events_have_a_time() {
 }
 
 #[test]
+fn closing_events_have_a_time() {
+    assert_eq!(
+        serde_json::to_value(Event::Close { at: 7 }).unwrap(),
+        json!({ "type": "Close", "at": 7 })
+    );
+    assert_eq!(
+        serde_json::to_value(Event::Reopen { at: 8 }).unwrap(),
+        json!({ "type": "Reopen", "at": 8 })
+    );
+}
+
+#[test]
 fn config_round_trips_through_json() {
     let mut config = Config::new(Course::new(vec![S, G]).unwrap());
     config.gates.insert(

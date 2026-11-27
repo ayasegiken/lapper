@@ -22,6 +22,10 @@ entries: Array<Entry>, auto_queue: AutoQueue,
  */
 auto_skipped: AutoSkipped | null, 
 /**
+ * セッションを終えていれば、終えた UNIX 時刻（ミリ秒。サーバーが `Close` を受け取った時刻）。終えていなければ `null`。
+ */
+closed_at: number | null, 
+/**
  * 数字だけでない車番と車の対応（[`crate::numbers`]）。ここにない車の車番は、車の数そのもの。
  */
 numbers: Array<CarNumber>, };

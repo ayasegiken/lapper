@@ -100,8 +100,9 @@
   $effect(() => () => clearTimeout(timer))
 
   let suspended = $derived(snapshot?.outcome.suspended_since != null)
+  let closed = $derived(snapshot?.outcome.closed_since != null)
   /** 手動の通過を記録できない理由（記録できるなら `null`）。 */
-  let noPass = $derived(!timing ? '計測していない' : suspended ? '中断中' : null)
+  let noPass = $derived(closed ? 'セッションを終了した' : !timing ? '計測していない' : suspended ? '中断中' : null)
 
   // Ctrl+数字: その番目のゲートの手動の通過
   $effect(() => {
@@ -230,7 +231,13 @@
       {#if suspended}
         <button type="button" class="toggle resume" onclick={resume}>再開する</button>
       {:else}
-        <button type="button" class="toggle suspend" onclick={suspend}>中断する</button>
+        <button
+          type="button"
+          class="toggle suspend"
+          disabled={closed}
+          title={closed ? '終了したセッションでは中断できません' : undefined}
+          onclick={suspend}>中断する</button
+        >
       {/if}
     {/if}
   </div>

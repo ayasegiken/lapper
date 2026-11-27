@@ -35,6 +35,7 @@
 | `CancelReport` | 報告を取り消す |
 | `SetPenalty` | パイロンタッチの回数、ミスコース、DNF を設定する（置き換え） |
 | `Suspend` / `Resume` | 計測を中断する / 再開する。`at` の時刻で効く。中断中の `Suspend`、中断していないときの `Resume` は何もしない |
+| `Close` / `Reopen` | セッションを終える / 開き直す。`at` の時刻で効く。終えているときの `Close`、終えていないときの `Reopen` は何もしない |
 
 走行は、その走行を始めたスタートの通過記録の ID（`RunId`）で指す。同じ対象への訂正が複数あれば、ログで後のものが優先される。
 
@@ -49,7 +50,7 @@
 
 ### 2. 時刻順の割り当て
 
-残った通過記録と、出走待ちの列の操作、中断・再開を時刻順に処理する（同じ時刻なら列の操作が先）。各時刻の処理の前に、
+残った通過記録と、出走待ちの列の操作、中断・再開、終了・開き直しを時刻順に処理する（同じ時刻なら列の操作が先）。各時刻の処理の前に、
 最大走行時間（`max_run_time`）か最大区間タイム（`max_segment`）を超えた走行を時間切れとして外し、
 報告の時刻を過ぎた走行を報告済みとして外す。
 
@@ -87,16 +88,26 @@
 - `Run::awaits_rerun()` / `Outcome::awaiting_rerun()`: 車のある再出走の走行のうち、処理が終わっていないもの。
   サーバーは、これが残っているうちは `Resume` を受け付けない。
 
+**終了**: 大会や練習会（午前の部など）が終わったら、セッションを終える（`Close`）。`Close` の時刻から `Reopen` の時刻までの通過は、
+どの走行にも割り当てない（`Closed`。スタートも受け付けない）。終了と同じ時刻の通過は終了した後として扱う。
+
+- 出走待ちの列は空にし、終えたときの列を取っておく。`Reopen` で、その列に戻す。
+- 中断中なら、中断も終える（`Reopen` の後も中断していない）。終えている間の `Suspend` は何もしない。
+- 終えた時点で走行中の走行は外す（報告があれば報告どおり、なければ `OffCause::Closed`、結果は DNF）。
+  サーバーは、コース上に車がいるときと、再出走の処理が終わっていない走行があるときは `Close` を受け付けないので、ふつうは起きない。
+- 終えた後も、訂正（`SetVoid`、`SetCar`、`ReportOff`、`CancelReport`、`SetPenalty`）は効く。
+
 ### 3. 結果
 
 - `Run`: 車と車の決まり方、ポジションごとの通過、状態、ペナルティ、結果、目印。
-- `RunStatus`: `Running` / `Finished` / `Off`（`Reported`、推定の `PushedOut`・`TimedOut`、中断による `Suspended`）。
+- `RunStatus`: `Running` / `Finished` / `Off`（`Reported`、推定の `PushedOut`・`TimedOut`、中断による `Suspended`、終了による `Closed`）。
 - `RunResult`: `Time`（ペナルティ込み）/ `MissCourse` / `Dnf` / `Rerun`（中断で止まった）/ `Running`。
   タイム = ゴール − スタート + パイロンタッチの回数 × `pylon_penalty`。
-- `PassageReport`: 通過記録ごとの扱い（`Assigned` / `Debounced` / `Void` / `Orphan` / `Suspended`）。
+- `PassageReport`: 通過記録ごとの扱い（`Assigned` / `Debounced` / `Void` / `Orphan` / `Suspended` / `Closed`）。
 - `Run::stopped_at`: 中断した時点でコース上にいた走行なら、その中断の時刻。再出走にした走行のほか、中断の後にコースアウトを
   報告した走行（報告のポジションを通過した時点で外れるので、状態だけでは中断で止まったと分からない）も含む。
 - `Outcome::suspended_since`: ログの最後の時点で中断中なら、中断した時刻。
+- `Outcome::closed_since`: ログの最後の時点で終えていれば、終えた時刻。
 - `Outcome::standings()`: 車ごとのベストタイム。再出走になった走行は数えない。
 
 ### 目印（確認を促す）

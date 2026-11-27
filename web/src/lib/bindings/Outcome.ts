@@ -23,4 +23,8 @@ queue: Array<CarId>,
 /**
  * 中断中なら、中断した時刻（ログの最後の時点で）。
  */
-suspended_since: number | null, warnings: Array<Warning>, };
+suspended_since: number | null, 
+/**
+ * 終了していれば、終えた時刻（ログの最後の時点で）。
+ */
+closed_since: number | null, warnings: Array<Warning>, };

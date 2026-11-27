@@ -13,6 +13,7 @@
   import QueueView from '../QueueView.svelte'
   import TimesView from '../TimesView.svelte'
   import BottomBar from './BottomBar.svelte'
+  import ClosedBanner from './ClosedBanner.svelte'
   import CoursePanel from './CoursePanel.svelte'
   import CutInDialog from './CutInDialog.svelte'
   import EntriesDialog from './EntriesDialog.svelte'
@@ -139,7 +140,9 @@
     </p>
   {/if}
 
-  {#if session && !timing}
+  {#if session && snapshot?.outcome.closed_since != null}
+    <ClosedBanner {session} {snapshot} />
+  {:else if session && !timing}
     <TimingBanner {session} {ignoredPassages} />
   {/if}
   {#if session && snapshot}

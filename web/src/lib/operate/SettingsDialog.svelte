@@ -1,10 +1,12 @@
 <!--
   運営の画面の設定。2 つのタブに分ける。
-  - 走行セッション: 計測の開始・切り替え・終了、エントリーリスト（自動で待ち列に入れるかと、編集の EntriesDialog を開くボタン）。
+  - 走行セッション: 計測の開始・切り替え・終了、セッションの終了と開き直し、
+    エントリーリスト（自動で待ち列に入れるかと、編集の EntriesDialog を開くボタン）。
     計測中のセッションはサーバーが 1 つ持ち、計測ボックスの入力とすべての端末の画面がそれに付いていく。
     計測は明示的に始めたときだけ始まる（起動した直後や、セッションを作っただけでは計測しない）。
     計測していなければ、この端末で表示するセッションを選べる。
     計測している（中断していない）間は切り替えも終わりもできない。中断中でも、前に影響を伝えて確かめる。
+    セッションの終了は、計測の終了とは別（中断していなくても、コース上に車がいなければ終えられる。計測も終える）。
   - 画面設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
 <script lang="ts">
@@ -12,7 +14,9 @@
   import { operator } from '../operator.svelte'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
+  import { formatWallClock } from '../format'
   import AutoQueueSettings from './AutoQueueSettings.svelte'
+  import { closeBlocker, closeSession, reopenSession } from './closing'
   import SessionSetupDialog from './SessionSetupDialog.svelte'
   import { layout, MAX_COLUMNS, MAX_PANELS, MAX_WIDTH, panels, type PanelId } from './layout.svelte'
 
@@ -42,6 +46,9 @@
   /** 計測中のセッションで、中断していない。切り替えも終わりもできない。 */
   let running = $derived(active !== null && active === session?.id && snapshot?.outcome.suspended_since === null)
   let activeSession = $derived(sessions.find((s) => s.id === active) ?? null)
+  /** 表示しているセッションを終えている。 */
+  let closed = $derived(snapshot?.outcome.closed_since != null)
+  let blocker = $derived(snapshot && !closed ? closeBlocker(snapshot) : null)
 
   function sessionName(s: SessionInfo): string {
     return `${s.id}. ${s.name}`
@@ -197,13 +204,17 @@
                 {/each}
               </select>
             </label>
-            <button type="button" class="primary" disabled={!session || busy} onclick={startTiming}>
+            <button type="button" class="primary" disabled={!session || busy || closed} onclick={startTiming}>
               このセッションで計測を始める
             </button>
           </div>
-          <p class="muted hint">
-            計測していません。計測ボックスの通過は記録しません。計測を始めるまでの間も、エントリーリストの準備などはできます。
-          </p>
+          {#if closed}
+            <p class="note">終了したセッションでは計測できません。計測するときは、下の「開き直す」を押してください。</p>
+          {:else}
+            <p class="muted hint">
+              計測していません。計測ボックスの通過は記録しません。計測を始めるまでの間も、エントリーリストの準備などはできます。
+            </p>
+          {/if}
         {/if}
         <div class="row new">
           <button type="button" onclick={() => ((created = null), (setupOpen = true))}>新しいセッションを作る</button>
@@ -212,6 +223,33 @@
       </section>
 
       {#if session && snapshot}
+        <section>
+          <h3>セッションの終了</h3>
+          {#if closed}
+            <p>
+              「{sessionName(session)}」は{snapshot.closed_at === null ? '' : ` ${formatWallClock(snapshot.closed_at)} に`}終了しました。
+              見る人向けの画面には、終わったことを出しています。
+            </p>
+            <div class="row">
+              <button type="button" onclick={() => reopenSession(session) && (open = false)}>開き直す</button>
+            </div>
+          {:else}
+            <p class="muted">
+              大会や練習会（午前の部など）が終わったら終了します。計測を終え、出走待ちの列を空にして、見る人向けの画面に終わったことを出します。
+              結果はそのまま見られ、ペナルティなどの訂正もできます。
+            </p>
+            <div class="row">
+              <button
+                type="button"
+                class="danger"
+                disabled={blocker !== null}
+                onclick={() => closeSession(session, snapshot) && (open = false)}>このセッションを終了する</button
+              >
+            </div>
+            {#if blocker}<p class="note">{blocker}</p>{/if}
+          {/if}
+        </section>
+
         <section>
           <h3>エントリーリスト</h3>
           <div class="row">
@@ -373,6 +411,11 @@
   }
   .primary {
     font-weight: bold;
+  }
+  /* セッションの終了（取り返しはつくが、すべての端末と見る人向けの画面に効く） */
+  .danger:not(:disabled) {
+    border-color: var(--warn);
+    color: var(--warn);
   }
   .row.new {
     justify-content: flex-start;

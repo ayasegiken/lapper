@@ -29,3 +29,11 @@ export function formatTenths(micros: number): string {
   const tenths = Math.floor(Math.max(0, micros) / 100_000)
   return `${Math.floor(tenths / 10)}.${tenths % 10}`
 }
+
+/** UNIX 時刻（ミリ秒）を、その端末の時刻の `時:分`（今日でなければ日付も）にする。セッションを終えた時刻などに使う。 */
+export function formatWallClock(millis: number): string {
+  const date = new Date(millis)
+  const time = date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
+  if (date.toDateString() === new Date().toDateString()) return time
+  return `${date.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })} ${time}`
+}

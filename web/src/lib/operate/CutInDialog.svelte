@@ -45,7 +45,13 @@
   }
 </script>
 
-<button type="button" class="open" onclick={show}>割り込み</button>
+<button
+  type="button"
+  class="open"
+  disabled={snapshot.outcome.closed_since !== null}
+  title={snapshot.outcome.closed_since !== null ? '終了したセッションでは、列に入れられません' : undefined}
+  onclick={show}>割り込み</button
+>
 
 <dialog bind:this={dialog} aria-labelledby="cut-in-title">
   <div class="top">

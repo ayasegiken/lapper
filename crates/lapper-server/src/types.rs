@@ -165,6 +165,8 @@ pub struct Snapshot {
     pub auto_queue: AutoQueue,
     /// 自動の列入れが、この本目ですでに並んだ車を最後に飛ばしたこと（サーバーを起動してから。なければ `null`）。
     pub auto_skipped: Option<AutoSkipped>,
+    /// セッションを終えていれば、終えた UNIX 時刻（ミリ秒。サーバーが `Close` を受け取った時刻）。終えていなければ `null`。
+    pub closed_at: Option<i64>,
     /// 数字だけでない車番と車の対応（[`crate::numbers`]）。ここにない車の車番は、車の数そのもの。
     pub numbers: Vec<CarNumber>,
 }

@@ -3,6 +3,7 @@
   import type { SessionInfo } from './lib/bindings/SessionInfo'
   import type { Snapshot } from './lib/bindings/Snapshot'
   import { courseClock } from './lib/clock.svelte'
+  import { formatWallClock } from './lib/format'
   import OperatorScreen from './lib/operate/OperatorScreen.svelte'
   import QueueView from './lib/QueueView.svelte'
   import TimesView from './lib/TimesView.svelte'
@@ -162,7 +163,12 @@
       サーバーとつながっていません（{lostAt.toLocaleTimeString()} から）。表示は古いままです。
     </p>
   {/if}
-  {#if snapshot?.outcome.suspended_since != null}
+  {#if snapshot?.outcome.closed_since != null}
+    <p class="closed" role="status">
+      このセッションは終わりました{#if snapshot.closed_at !== null}（{formatWallClock(snapshot.closed_at)}）{/if}。
+      <span class="sub">結果は「タイム表」で見られます。</span>
+    </p>
+  {:else if snapshot?.outcome.suspended_since != null}
     <p class="suspended" role="status">中断中です。再開までお待ちください。</p>
   {/if}
 
@@ -221,6 +227,21 @@
     text-align: center;
     color: var(--warn);
     background: var(--warn-surface);
+  }
+  .closed {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    font-size: 1.5rem;
+    font-weight: bold;
+    text-align: center;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .closed .sub {
+    display: block;
+    font-size: 1rem;
+    font-weight: normal;
+    color: var(--muted);
   }
   .lost {
     margin: 0;
