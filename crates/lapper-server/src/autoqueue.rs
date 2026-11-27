@@ -6,6 +6,8 @@
 use std::collections::BTreeSet;
 
 use lapper_core::{CarId, Event};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::error::{Error, Result};
 use crate::types::{AutoQueue, AutoQueueChange, Entry, MAX_QUEUE_DEPTH};
@@ -13,8 +15,9 @@ use crate::types::{AutoQueue, AutoQueueChange, Entry, MAX_QUEUE_DEPTH};
 /// 列に保つ台数の既定。
 pub const DEFAULT_DEPTH: u32 = 5;
 
-/// 自動の列入れの、保存する状態。
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 自動の列入れの、保存する状態（セッションの書き出しにも入れる）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 pub struct AutoState {
     pub enabled: bool,
     pub depth: u32,

@@ -23,7 +23,7 @@ use crate::passcode::Passcode;
 use crate::store::{Loaded, Store};
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, AutoSkipped, CarNumber, Entry, EntryInput,
-    NewSession, NumberedEvent, SessionInfo, Snapshot, default_gate_names,
+    NewSession, NumberedEvent, SessionExport, SessionInfo, Snapshot, default_gate_names,
 };
 
 /// 自動の列入れが追記するイベントの送り手。
@@ -166,6 +166,26 @@ impl Hub {
         self.store.lock().unwrap().set_hidden(id, hidden)?;
         session.hidden.store(hidden, Ordering::Relaxed);
         Ok(session.info())
+    }
+
+    /// セッションを書き出す（イベントのログ、エントリーリストなど、セッションを作り直せるもの全部）。
+    pub fn export_session(&self, id: i64) -> Result<SessionExport> {
+        let session = self.get(id)?;
+        // 書き出している間にイベントが増えないように、セッションの状態を押さえておく
+        let _state = session.state.lock().unwrap();
+        self.store.lock().unwrap().export_session(id, unix_millis())
+    }
+
+    /// 書き出したセッションを、新しいセッションとして読み込む（ID は新しく付ける）。
+    /// 中身を確かめて、おかしなところがあれば何も保存せずに断る。
+    pub fn import_session(&self, export: SessionExport) -> Result<SessionInfo> {
+        check_export(&export)?;
+        let id = self.store.lock().unwrap().import_session(&export)?;
+        let loaded = self.store.lock().unwrap().load_session(id)?;
+        let session = Arc::new(Session::new(loaded));
+        let info = session.info();
+        self.sessions.write().unwrap().insert(id, session);
+        Ok(info)
     }
 
     /// 計測中のセッションの ID。計測ボックスの入力はここに入れる。
@@ -783,6 +803,89 @@ fn check_entries(inputs: Vec<EntryInput>) -> Result<Vec<EntryInput>> {
         .collect()
 }
 
+/// 書き出しの形式と版（`version`。なければ `None`）が、このサーバーで読み込めるものか。
+pub fn check_export_header(format: &str, version: Option<u64>) -> Result<()> {
+    use crate::types::{EXPORT_FORMAT, EXPORT_VERSION};
+    if format != EXPORT_FORMAT {
+        return Err(Error::BadRequest(format!(
+            "not a lapper session export (format \"{format}\")"
+        )));
+    }
+    if version != Some(EXPORT_VERSION.into()) {
+        let version = version.map_or("none".into(), |v| v.to_string());
+        return Err(Error::BadRequest(format!(
+            "unsupported export version {version} (this server reads version {EXPORT_VERSION})"
+        )));
+    }
+    Ok(())
+}
+
+/// 読み込むセッションの書き出しを確かめる。
+fn check_export(export: &SessionExport) -> Result<()> {
+    use crate::types::MAX_QUEUE_DEPTH;
+    check_export_header(&export.format, Some(export.version.into()))?;
+    if export.name.trim().is_empty() {
+        return Err(Error::BadRequest("session name is empty".into()));
+    }
+    let mut sent = std::collections::BTreeSet::new();
+    for e in &export.events {
+        if e.source.trim().is_empty() {
+            return Err(Error::BadRequest("source of an event is empty".into()));
+        }
+        if i64::try_from(e.source_seq).is_err() {
+            return Err(Error::BadRequest(format!(
+                "source_seq is too large: {}",
+                e.source_seq
+            )));
+        }
+        if !sent.insert((e.source.as_str(), e.source_seq)) {
+            return Err(Error::BadRequest(format!(
+                "event {} from \"{}\" appears twice",
+                e.source_seq, e.source
+            )));
+        }
+    }
+    let mut numbers = std::collections::BTreeSet::new();
+    let mut cars = std::collections::BTreeSet::new();
+    for n in &export.car_numbers {
+        if numbers::check(&n.number)? != n.number {
+            return Err(Error::BadRequest(format!(
+                "car number \"{}\" has spaces around it",
+                n.number
+            )));
+        }
+        if numbers::plain(&n.number).is_some() || n.car.0 < numbers::LABELED_BASE {
+            return Err(Error::BadRequest(format!(
+                "car number \"{}\" is not one that gets its own car",
+                n.number
+            )));
+        }
+        if !numbers.insert(n.number.as_str()) || !cars.insert(n.car) {
+            return Err(Error::BadRequest(format!(
+                "car number \"{}\" appears twice",
+                n.number
+            )));
+        }
+    }
+    let entries = autoqueue::normalize(export.entries.clone())?;
+    if entries != export.entries {
+        return Err(Error::BadRequest(
+            "an entry name or class has spaces around it".into(),
+        ));
+    }
+    let auto = &export.auto_queue;
+    if !(1..=MAX_QUEUE_DEPTH).contains(&auto.depth) {
+        return Err(Error::BadRequest(format!(
+            "auto queue depth must be 1 to {MAX_QUEUE_DEPTH}: {}",
+            auto.depth
+        )));
+    }
+    if auto.heat == 0 || auto.next_index > entries.len() || auto.heat_start > export.events.len() {
+        return Err(Error::BadRequest("auto queue state is out of range".into()));
+    }
+    Ok(())
+}
+
 fn unix_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1216,6 +1319,139 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[test]
+    fn exported_sessions_import_as_new_sessions_with_the_same_results() {
+        let path =
+            std::env::temp_dir().join(format!("lapper-hub-export-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let (original, imported) = {
+            let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+            let id = hub.create_session(new_session()).unwrap().id;
+            hub.set_entries(id, vec![input("12"), input("7A")]).unwrap();
+            hub.change_auto_queue(id, AutoQueueChange::SetEnabled { enabled: true })
+                .unwrap();
+            hub.append(
+                id,
+                numbered(
+                    0,
+                    vec![
+                        pass(1, S, 10 * SECOND),
+                        pass(2, G, 70 * SECOND),
+                        pass(3, S, 80 * SECOND),
+                        pass(4, G, 150 * SECOND),
+                        Event::Close { at: 160 * SECOND },
+                    ],
+                ),
+            )
+            .unwrap();
+            let export = hub.export_session(id).unwrap();
+            assert_eq!(export.format, crate::types::EXPORT_FORMAT);
+            assert!(export.events.iter().any(|e| e.source == AUTO_SOURCE));
+            // ファイルを経たのと同じにする
+            let json = serde_json::to_string(&export).unwrap();
+            let export: SessionExport = serde_json::from_str(&json).unwrap();
+            let info = hub.import_session(export.clone()).unwrap();
+            assert_ne!(info.id, id);
+            assert_eq!(info.name, "test");
+            // 書き出しを読み込んだセッションを書き出すと、ID と書き出した時刻のほかは同じ
+            let again = hub.export_session(info.id).unwrap();
+            assert_eq!(
+                SessionExport {
+                    id,
+                    exported_at: export.exported_at,
+                    ..again
+                },
+                export
+            );
+            (hub.snapshot(id).unwrap(), info.id)
+        };
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        let copy = hub.snapshot(imported).unwrap();
+        assert_eq!(
+            Snapshot {
+                session: original.session,
+                ..(*copy).clone()
+            },
+            *original
+        );
+        assert!(copy.closed_at.is_some());
+        assert_eq!(copy.outcome.runs.len(), 2);
+        assert_eq!(copy.numbers.len(), 1);
+        drop(hub);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    #[test]
+    fn broken_exports_are_refused_and_nothing_is_saved() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.set_entries(id, vec![input("12"), input("7A")]).unwrap();
+        hub.append(
+            id,
+            numbered(0, vec![pass(1, S, SECOND), pass(2, G, 2 * SECOND)]),
+        )
+        .unwrap();
+        let export = hub.export_session(id).unwrap();
+        let broken: Vec<(&str, SessionExport)> = vec![
+            (
+                "format",
+                SessionExport {
+                    format: "other".into(),
+                    ..export.clone()
+                },
+            ),
+            (
+                "version",
+                SessionExport {
+                    version: 99,
+                    ..export.clone()
+                },
+            ),
+            (
+                "name",
+                SessionExport {
+                    name: " ".into(),
+                    ..export.clone()
+                },
+            ),
+            ("same event twice", {
+                let mut e = export.clone();
+                e.events.push(e.events[0].clone());
+                e
+            }),
+            ("same car twice", {
+                let mut e = export.clone();
+                e.entries.push(e.entries[0].clone());
+                e
+            }),
+            ("plain car number", {
+                let mut e = export.clone();
+                e.car_numbers[0].number = "8".into();
+                e
+            }),
+            ("depth", {
+                let mut e = export.clone();
+                e.auto_queue.depth = 0;
+                e
+            }),
+            ("next entry", {
+                let mut e = export.clone();
+                e.auto_queue.next_index = 3;
+                e
+            }),
+        ];
+        for (what, export) in broken {
+            assert!(
+                matches!(hub.import_session(export), Err(Error::BadRequest(_))),
+                "{what}"
+            );
+        }
+        assert_eq!(hub.sessions().len(), 1);
+        assert!(matches!(hub.export_session(99), Err(Error::NotFound)));
     }
 
     fn input(number: &str) -> EntryInput {

@@ -7,6 +7,7 @@ import type { CarNumber } from './bindings/CarNumber'
 import type { Entry } from './bindings/Entry'
 import type { EntryInput } from './bindings/EntryInput'
 import type { Heartbeat } from './bindings/Heartbeat'
+import type { SessionExport } from './bindings/SessionExport'
 import type { SessionInfo } from './bindings/SessionInfo'
 import type { SessionSetup } from './bindings/SessionSetup'
 import type { Snapshot } from './bindings/Snapshot'
@@ -39,6 +40,31 @@ export async function setActiveSession(session: number | null): Promise<ActiveSe
 /** セッションを一覧から隠す・戻す。計測中のセッションは隠せない（409）。 */
 export async function setHidden(session: number, hidden: boolean): Promise<SessionInfo> {
   return request('PUT', `/api/sessions/${session}/hidden`, { hidden })
+}
+
+/** セッションの書き出し（イベントのログ、エントリーリストなど、セッションを作り直せるもの全部）を JSON のファイルの中身として取る。 */
+export async function fetchExport(session: number): Promise<Blob> {
+  const response = await fetch(`/api/sessions/${session}/export`)
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    throw new Error(text ? describeError(text) : `GET /api/sessions/${session}/export: ${response.status}`)
+  }
+  return response.blob()
+}
+
+/** 書き出したセッションを、新しいセッションとして読み込む（ID は新しく付く）。 */
+export async function importSession(json: string): Promise<SessionInfo> {
+  const response = await fetch('/api/sessions/import', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...operator.headers() },
+    body: json,
+  })
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    if (response.status === 401) operator.rejected(text)
+    throw new Error(text ? describeError(text) : `POST /api/sessions/import: ${response.status}`)
+  }
+  return response.json()
 }
 
 export async function fetchSnapshot(session: number): Promise<Snapshot> {

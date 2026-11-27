@@ -34,6 +34,16 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
     (car, max) => `#${car} のエントリー名かクラスが ${max} 文字を超えています`,
   ],
   [/depth must be 1 to (\d+)/, (max) => `列に保つ台数は 1〜${max} 台です`],
+  [/not a lapper session export/, () => 'lapper のセッションの書き出しのファイルではありません'],
+  [
+    /unsupported export version (\w+) \(this server reads version (\d+)\)/,
+    (version, supported) =>
+      version === 'none'
+        ? `書き出しの版が分かりません（読み込めるのは版 ${supported}）`
+        : `このサーバーでは読み込めない版の書き出しです（版 ${version}。読み込めるのは版 ${supported}）`,
+  ],
+  [/Failed to (parse|deserialize)|invalid session export/, () => 'ファイルの中身が読めません（壊れているか、セッションの書き出しのファイルではありません）'],
+  [/length limit exceeded/, () => 'ファイルが大きすぎます'],
 ]
 
 /** サーバーの断った理由の、画面での説明。 */

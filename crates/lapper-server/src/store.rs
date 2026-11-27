@@ -13,7 +13,9 @@ use crate::autoqueue::AutoState;
 use crate::error::{Error, Result};
 use crate::numbers::CarNumbers;
 use crate::passcode::Passcode;
-use crate::types::{Entry, NumberedEvent, SessionInfo};
+use crate::types::{
+    EXPORT_FORMAT, EXPORT_VERSION, Entry, ExportedEvent, NumberedEvent, SessionExport, SessionInfo,
+};
 
 /// 読み込んだセッション。
 pub struct Loaded {
@@ -220,43 +222,163 @@ impl Store {
 
     /// すべてのセッションを、イベントのログ、エントリーリスト、自動の列入れの状態と一緒に読み込む。作った順。
     pub fn load(&self) -> Result<Vec<Loaded>> {
-        let mut sessions = Vec::new();
+        let ids: Vec<i64> = self
+            .conn
+            .prepare("SELECT id FROM sessions ORDER BY id")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        ids.into_iter().map(|id| self.load_session(id)).collect()
+    }
+
+    /// 1 つのセッションを、イベントのログ、エントリーリスト、自動の列入れの状態と一緒に読み込む。
+    pub fn load_session(&self, id: i64) -> Result<Loaded> {
+        let info = self.session_info(id)?;
+        let (log, closed_at) = self.events(id)?;
+        Ok(Loaded {
+            info,
+            log,
+            closed_at,
+            entries: self.entries(id)?,
+            auto: self.auto_queue(id)?,
+            numbers: self.car_numbers(id)?,
+        })
+    }
+
+    fn session_info(&self, id: i64) -> Result<SessionInfo> {
+        let (name, config, gate_names, created_at, hidden) = self
+            .conn
+            .query_row(
+                "SELECT name, config, gate_names, created_at,
+                        EXISTS (SELECT 1 FROM hidden_sessions WHERE session_id = sessions.id)
+                 FROM sessions WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, bool>(4)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        Ok(SessionInfo {
+            id,
+            name,
+            config: serde_json::from_str(&config)?,
+            gate_names: serde_json::from_str(&gate_names)?,
+            created_at,
+            hidden,
+        })
+    }
+
+    /// セッションを書き出す（[`SessionExport`]）。
+    pub fn export_session(&self, id: i64, exported_at: i64) -> Result<SessionExport> {
+        let info = self.session_info(id)?;
         let mut select = self.conn.prepare(
-            "SELECT id, name, config, gate_names, created_at,
-                    EXISTS (SELECT 1 FROM hidden_sessions WHERE session_id = sessions.id)
-             FROM sessions ORDER BY id",
+            "SELECT source, source_seq, received_at, event FROM events WHERE session_id = ?1 ORDER BY seq",
         )?;
-        let rows = select.query_map([], |row| {
+        let rows = select.query_map([id], |row| {
             Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
                 row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, bool>(5)?,
             ))
         })?;
+        let mut events = Vec::new();
         for row in rows {
-            let (id, name, config, gate_names, created_at, hidden) = row?;
-            let info = SessionInfo {
-                id,
-                name,
-                config: serde_json::from_str(&config)?,
-                gate_names: serde_json::from_str(&gate_names)?,
-                created_at,
-                hidden,
-            };
-            let (log, closed_at) = self.events(id)?;
-            sessions.push(Loaded {
-                info,
-                log,
-                closed_at,
-                entries: self.entries(id)?,
-                auto: self.auto_queue(id)?,
-                numbers: self.car_numbers(id)?,
+            let (source, source_seq, received_at, event) = row?;
+            events.push(ExportedEvent {
+                source,
+                source_seq: source_seq as u64,
+                received_at,
+                event: serde_json::from_str(&event)?,
             });
         }
-        Ok(sessions)
+        Ok(SessionExport {
+            format: EXPORT_FORMAT.into(),
+            version: EXPORT_VERSION,
+            exported_at,
+            id,
+            name: info.name,
+            config: info.config,
+            gate_names: info.gate_names,
+            created_at: info.created_at,
+            events,
+            entries: self.entries(id)?,
+            car_numbers: self.car_numbers(id)?.list(),
+            auto_queue: self.auto_queue(id)?,
+        })
+    }
+
+    /// 書き出したセッションを、新しいセッションとして保存し、その ID を返す（すべて保存するか、何も保存しない）。
+    /// 中身は呼ぶ側が確かめる。
+    pub fn import_session(&mut self, export: &SessionExport) -> Result<i64> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO sessions (name, config, gate_names, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                export.name,
+                serde_json::to_string(&export.config)?,
+                serde_json::to_string(&export.gate_names)?,
+                export.created_at
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO events (session_id, seq, source, source_seq, received_at, event)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for (seq, e) in export.events.iter().enumerate() {
+                let source_seq = i64::try_from(e.source_seq).map_err(|_| {
+                    Error::BadRequest(format!("source_seq is too large: {}", e.source_seq))
+                })?;
+                insert.execute(params![
+                    id,
+                    seq as i64,
+                    e.source,
+                    source_seq,
+                    e.received_at,
+                    serde_json::to_string(&e.event)?
+                ])?;
+            }
+            let mut insert = tx.prepare(
+                "INSERT INTO entries (session_id, position, car, name, class) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (position, entry) in export.entries.iter().enumerate() {
+                insert.execute(params![
+                    id,
+                    position as i64,
+                    entry.car.0,
+                    entry.name,
+                    entry.class
+                ])?;
+            }
+            let mut insert = tx
+                .prepare("INSERT INTO car_numbers (session_id, number, car) VALUES (?1, ?2, ?3)")?;
+            for n in &export.car_numbers {
+                insert.execute(params![id, n.number, n.car.0])?;
+            }
+            let auto = &export.auto_queue;
+            tx.execute(
+                "INSERT INTO auto_queue (session_id, enabled, depth, heat, next_index, heat_start)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    id,
+                    auto.enabled,
+                    auto.depth,
+                    auto.heat,
+                    auto.next_index as i64,
+                    auto.heat_start as i64
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(id)
     }
 
     /// セッションを一覧から隠す（`true`）か、戻す（`false`）。

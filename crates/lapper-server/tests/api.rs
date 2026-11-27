@@ -390,3 +390,89 @@ async fn writes_need_the_operator_passcode() {
         json!({ "passcode_set": true, "authorized": false })
     );
 }
+
+#[tokio::test]
+async fn sessions_export_as_a_file_and_import_as_new_sessions() {
+    let app = app();
+    let (_, body) = send(&app, "POST", "/api/sessions", Some(session_body())).await;
+    let session: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let events = json!({ "source": "test", "events": [
+        { "seq": 0, "event": { "type": "Enqueue", "car": 7, "at": 0 } },
+        { "seq": 1, "event": { "type": "Passage", "id": 1, "gate": 0, "time": 10_000_000, "source": "Sensor" } },
+        { "seq": 2, "event": { "type": "Passage", "id": 2, "gate": 1, "time": 72_345_000, "source": "Sensor" } },
+    ]});
+    let uri = format!("/api/sessions/{}/events", session.id);
+    send(&app, "POST", &uri, Some(events)).await;
+
+    // 書き出しは誰でも取れて、ファイルとして保存させる
+    let request = Request::get(format!("/api/sessions/{}/export", session.id))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_DISPOSITION],
+        format!(
+            "attachment; filename=\"lapper-session-{}.json\"",
+            session.id
+        )
+    );
+    let export = response.into_body().collect().await.unwrap().to_bytes();
+    let export: Value = serde_json::from_slice(&export).unwrap();
+    assert_eq!(export["format"], "lapper-session");
+    assert_eq!(export["events"].as_array().unwrap().len(), 3);
+
+    // 読み込みには運営パスコードがいる
+    let (status, _) = send_as(
+        &app,
+        "POST",
+        "/api/sessions/import",
+        Some(export.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // ほかの要求の上限（2 MB）より大きくても読み込める
+    let padded = format!("{}{}", " ".repeat(3 * 1024 * 1024), export);
+    let request = Request::post("/api/sessions/import")
+        .header(header::AUTHORIZATION, format!("Bearer {PASSCODE}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(padded))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let imported: SessionInfo = serde_json::from_slice(&body).unwrap();
+    assert_ne!(imported.id, session.id);
+
+    let uri = format!("/api/sessions/{}/snapshot", imported.id);
+    let (_, body) = send(&app, "GET", &uri, None).await;
+    let snapshot: Snapshot = serde_json::from_slice(&body).unwrap();
+    assert_eq!(snapshot.outcome.runs[0].result, RunResult::Time(62_345_000));
+
+    // 別の版は、ほかの欄の形が違っても版が違うと分かる
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/sessions/import",
+        Some(json!({ "format": "lapper-session", "version": 2, "sessions": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        String::from_utf8(body)
+            .unwrap()
+            .contains("unsupported export version 2")
+    );
+
+    let mut broken = export;
+    broken["events"] = json!("none");
+    let (status, body) = send(&app, "POST", "/api/sessions/import", Some(broken)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        String::from_utf8(body)
+            .unwrap()
+            .contains("invalid session export")
+    );
+}

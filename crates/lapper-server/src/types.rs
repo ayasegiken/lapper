@@ -325,3 +325,47 @@ mod tests {
         assert_eq!(names(&[0, 1, 2, 1, 3]), ["S", "I1", "I2", "G"]);
     }
 }
+
+/// セッションの書き出しの形式の名前（[`SessionExport::format`]）。
+pub const EXPORT_FORMAT: &str = "lapper-session";
+/// セッションの書き出しの形式の版（[`SessionExport::version`]）。形を変えたら上げる。
+pub const EXPORT_VERSION: u32 = 1;
+
+/// セッションの書き出し。1 つのセッションの、保存しているものすべて（設定、イベントのログ、エントリーリスト、
+/// 数字だけでない車番の対応、自動の列入れの状態）。結果はイベントのログから計算し直せるので入れない。
+/// 読み込むと、新しいセッションとして作る（ID は付け直す）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionExport {
+    /// 常に `lapper-session`。
+    pub format: String,
+    /// 形式の版。今は `1`。
+    pub version: u32,
+    /// 書き出した UNIX 時刻（ミリ秒）。
+    pub exported_at: i64,
+    /// 書き出したセッションの ID（読み込むときは使わない）。
+    pub id: i64,
+    pub name: String,
+    pub config: Config,
+    pub gate_names: BTreeMap<GateId, String>,
+    /// 作った時刻（UNIX 時刻、ミリ秒）。
+    pub created_at: i64,
+    /// イベントのログ（ログの順）。
+    pub events: Vec<ExportedEvent>,
+    /// エントリーリスト（エントリー順）。
+    pub entries: Vec<Entry>,
+    /// 数字だけでない車番と、割り当てた車。
+    pub car_numbers: Vec<CarNumber>,
+    pub auto_queue: crate::autoqueue::AutoState,
+}
+
+/// 書き出したイベント。送り手と、送り手が付けた番号、サーバーが受け取った時刻を含む。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExportedEvent {
+    pub source: String,
+    pub source_seq: u64,
+    /// サーバーが受け取った UNIX 時刻（ミリ秒）。
+    pub received_at: i64,
+    pub event: Event,
+}

@@ -1,9 +1,10 @@
 // 走行の表示に使う、結果からの読み取り。
 
 import type { Run } from './bindings/Run'
+import type { RunFlag } from './bindings/RunFlag'
 import type { Snapshot } from './bindings/Snapshot'
 import { carLabel } from './car.svelte'
-import { formatTime } from './format'
+import { formatTime, positionName } from './format'
 
 /** 走行の車番の表示（`#12`、車番なしなら `車なし`）。 */
 export function carName(run: Run): string {
@@ -28,6 +29,65 @@ export function resultText(run: Run): string {
       return 'DNF'
     case 'Rerun':
       return '再出走'
+  }
+}
+
+/** 走行の状態（走行中、ゴール、コースアウトなど。推定ならそう書く）。 */
+export function statusText(run: Run): string {
+  const s = run.status
+  switch (s.type) {
+    case 'Running':
+      return '走行中'
+    case 'Finished':
+      return 'ゴール'
+    case 'Off':
+      switch (s.cause.type) {
+        case 'Reported':
+          return 'コースアウト'
+        case 'PushedOut':
+          return 'コースアウト（推定: 次の車がスタート）'
+        case 'TimedOut':
+          return '時間切れ（推定）'
+        case 'Suspended':
+          return s.cause.requeued ? '中断で止まった（列に戻した）' : '中断で止まった（再出走の処理待ち）'
+        case 'Closed':
+          return 'セッションを終えたときに走行中だった'
+      }
+  }
+}
+
+/** 区間 `segment`（ポジション `segment` から次のポジションまで）のタイム（両端を通過していなければ `null`）。 */
+export function segmentTime(run: Run, segment: number): number | null {
+  const from = run.passes[segment]
+  const to = run.passes[segment + 1]
+  return from?.type === 'Passed' && to?.type === 'Passed' ? to.time - from.time : null
+}
+
+/** ペナルティなしのタイム（ゴールしていなければ `null`）。`positions` はコースのポジションの数。 */
+export function rawTime(run: Run, positions: number): number | null {
+  const finish = run.passes[positions - 1]
+  return run.status.type === 'Finished' && finish?.type === 'Passed' ? finish.time - run.start_time : null
+}
+
+/** 区間タイムの速い・遅い以外の目印。 */
+export type ShownFlag = Exclude<RunFlag, { type: 'SlowSegment' | 'FastSegment' }>
+
+/**
+ * 表に出す目印。区間タイムの速い・遅い（`SlowSegment` / `FastSegment`）は、区間タイムの列を見れば分かり、
+ * 速い車や遅い車でも付くので出さない。
+ */
+export function shownFlags(run: Run): ShownFlag[] {
+  return run.flags.filter((flag): flag is ShownFlag => flag.type !== 'SlowSegment' && flag.type !== 'FastSegment')
+}
+
+export function flagText(flag: ShownFlag, positions: number): string {
+  switch (flag.type) {
+    case 'MissingPass':
+      return `${positionName(flag.position, positions)}の通過記録なし`
+    case 'Reassigned':
+      return `${positionName(flag.position, positions)}の割り当てを付け替えた`
+    case 'NoCar':
+      return '車番なし'
   }
 }
 

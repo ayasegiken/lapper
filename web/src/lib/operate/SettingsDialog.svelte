@@ -7,6 +7,7 @@
     計測していなければ、この端末で表示するセッションを選べる。
     計測している（中断していない）間は切り替えも終わりもできない。中断中でも、前に影響を伝えて確かめる。
     セッションの終了は、計測の終了とは別（中断していなくても、コース上に車がいなければ終えられる。計測も終える）。
+    セッションの書き出し（JSON）と読み込み、結果の CSV（ExportSettings）。
   - 画面設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
 <script lang="ts">
@@ -16,6 +17,7 @@
   import type { Snapshot } from '../bindings/Snapshot'
   import { formatWallClock } from '../format'
   import AutoQueueSettings from './AutoQueueSettings.svelte'
+  import ExportSettings from './ExportSettings.svelte'
   import { closeBlocker, closeSession, reopenSession } from './closing'
   import SessionList from './SessionList.svelte'
   import SessionSetupDialog from './SessionSetupDialog.svelte'
@@ -72,6 +74,12 @@
       active === null
         ? `「${sessionName(info)}」を作りました。計測するときは「このセッションで計測を始める」を押してください。`
         : `「${sessionName(info)}」を作りました。計測を切り替えるときは、中断してから上の「計測中」で選んでください。`
+  }
+
+  /** 読み込んだセッションを一覧に出し、計測していなければ表示する。 */
+  function onImported(info: SessionInfo) {
+    onSessionsChanged()
+    if (active === null) selectedId = info.id
   }
 
   /** 計測を始める・切り替える・終える。うまくいかなければ理由を出して `false` を返す。 */
@@ -266,6 +274,10 @@
           <AutoQueueSettings {session} {snapshot} />
         </section>
       {/if}
+      <section>
+        <h3>書き出し・読み込み</h3>
+        <ExportSettings {session} {snapshot} onImported={onImported} />
+      </section>
       <section>
         <h3>運営パスコード</h3>
         <p class="muted">運営の操作に使うパスコード。この端末に{operator.passcode ? '覚えています' : 'まだ覚えていません'}。</p>

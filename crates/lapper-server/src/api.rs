@@ -11,6 +11,9 @@
 //! | POST | `/api/sessions` | セッションを作る（[`NewSession`]） |
 //! | POST | `/api/sessions/setup` | セッションを作る（[`SessionSetup`]。コースは標準の入力端子の割り当て） |
 //! | GET | `/api/sessions/{id}` | セッションの情報 |
+//! | PUT | `/api/sessions/{id}/hidden` | セッションを一覧から隠す・戻す（[`SetHidden`]）。計測中のセッションは隠せない（409） |
+//! | GET | `/api/sessions/{id}/export` | セッションの書き出し（[`SessionExport`]）。ファイルとして保存させる |
+//! | POST | `/api/sessions/import` | 書き出したセッションを、新しいセッションとして読み込む（[`SessionExport`] → [`SessionInfo`]） |
 //! | GET | `/api/active-session` | 計測中のセッション（[`ActiveSession`]） |
 //! | PUT | `/api/active-session` | 計測を始める・切り替える・終える（[`SetActiveSession`]）。今の計測中のセッションが中断していなければ 409 |
 //! | POST | `/api/sessions/{id}/events` | イベントを追記する（[`AppendEvents`]）。届き済みの番号のイベントは無視する |
@@ -26,7 +29,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Path as UrlPath, Request, State};
+use axum::extract::{DefaultBodyLimit, Path as UrlPath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, Sse};
@@ -42,12 +45,15 @@ use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::types::{
     ActiveSession, AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry,
-    EntryInput, Heartbeat, NewCarNumber, NewSession, OperatorStatus, SessionInfo, SessionSetup,
-    SetActiveSession, SetHidden, SetPasscode, Snapshot,
+    EntryInput, Heartbeat, NewCarNumber, NewSession, OperatorStatus, SessionExport, SessionInfo,
+    SessionSetup, SetActiveSession, SetHidden, SetPasscode, Snapshot,
 };
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
 pub const HEARTBEAT: Duration = Duration::from_secs(2);
+
+/// 読み込むセッションの書き出しの大きさの上限（バイト）。ほかの要求は axum の既定（2 MB）まで。
+pub const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
 
 /// API のルーター。`web_dir` を渡すと、それ以外のパスでは画面のファイルを配る。
 pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
@@ -58,6 +64,11 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
         .route("/sessions/setup", post(set_up_session))
         .route("/sessions/{id}", get(get_session))
         .route("/sessions/{id}/hidden", put(set_hidden))
+        .route("/sessions/{id}/export", get(export_session))
+        .route(
+            "/sessions/import",
+            post(import_session).layer(DefaultBodyLimit::max(MAX_IMPORT_BYTES)),
+        )
         .route(
             "/active-session",
             get(get_active_session).put(set_active_session),
@@ -170,6 +181,35 @@ async fn set_hidden(
     Json(body): Json<SetHidden>,
 ) -> Result<Json<SessionInfo>> {
     Ok(Json(hub.set_hidden(id, body.hidden)?))
+}
+
+async fn export_session(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<impl IntoResponse> {
+    let export = hub.export_session(id)?;
+    let disposition = format!("attachment; filename=\"lapper-session-{id}.json\"");
+    Ok((
+        [(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&disposition).expect("ASCII"),
+        )],
+        Json(export),
+    ))
+}
+
+async fn import_session(
+    State(hub): State<Arc<Hub>>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<(StatusCode, Json<SessionInfo>)> {
+    // 形が違っても、別のファイルや別の版なら、そうと分かるように先に確かめる
+    crate::hub::check_export_header(
+        body.get("format").and_then(|v| v.as_str()).unwrap_or(""),
+        body.get("version").and_then(|v| v.as_u64()),
+    )?;
+    let export: SessionExport = serde_json::from_value(body)
+        .map_err(|e| Error::BadRequest(format!("invalid session export: {e}")))?;
+    Ok((StatusCode::CREATED, Json(hub.import_session(export)?)))
 }
 
 async fn get_active_session(State(hub): State<Arc<Hub>>) -> Json<ActiveSession> {
