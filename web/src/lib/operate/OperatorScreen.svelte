@@ -30,6 +30,7 @@
   import SuspensionBanner from './SuspensionBanner.svelte'
   import TimingBanner from './TimingBanner.svelte'
   import TimesCompactPanel from './TimesCompactPanel.svelte'
+  import WarningNotice from './WarningNotice.svelte'
 
   let {
     sessions,
@@ -171,11 +172,12 @@
   </main>
 
   {#if session}
-    <!-- 自動の列入れの知らせは、帯のすぐ上に重ねて出す（画面を押し下げると、押そうとしたものがずれるため） -->
+    <!-- 自動の列入れと計算の警告の知らせは、帯のすぐ上に重ねて出す（画面を押し下げると、押そうとしたものがずれるため） -->
     <BottomBar {session} {snapshot} {connection} {timing} onSettings={() => (settingsOpen = true)}>
       {#snippet notice()}
         {#if snapshot}
           <AutoSkipNotice {snapshot} />
+          <WarningNotice {snapshot} />
         {/if}
       {/snippet}
     </BottomBar>
