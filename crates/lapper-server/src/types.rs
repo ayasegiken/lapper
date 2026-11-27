@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use lapper_core::{CarId, Config, Course, Event, GateId, Micros, Mode, Outcome};
+use lapper_core::{CarId, Config, Course, Event, GateId, Micros, Mode, Outcome, Standing};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -160,6 +160,8 @@ pub struct Snapshot {
     /// ログのイベントの数。
     pub events: usize,
     pub outcome: Outcome,
+    /// 車ごとのベストタイム（[`Outcome::standings`]。タイムのある車をタイム順に、その後にタイムのない車）。
+    pub standings: Vec<Standing>,
     /// エントリーリスト（エントリー順）。
     pub entries: Vec<Entry>,
     pub auto_queue: AutoQueue,

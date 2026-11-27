@@ -708,10 +708,12 @@ fn at_mut(event: &mut Event) -> Option<&mut Micros> {
 fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
     let outcome = compute(&info.config, &state.log, state.clock.map(|c| c.time));
     let closed_at = outcome.closed_since.and(state.closed_at);
+    let standings = outcome.standings();
     Snapshot {
         session: info.id,
         events: state.log.len(),
         outcome,
+        standings,
         entries: state.entries.clone(),
         auto_queue: state.auto.view(&state.entries, &state.log),
         auto_skipped: state.auto_skipped.clone(),
@@ -830,6 +832,14 @@ mod tests {
         assert_eq!(snapshot.events, 2);
         assert_eq!(snapshot.outcome.runs[0].car, Some(CarId(7)));
         assert_eq!(snapshot.outcome.runs[0].status, RunStatus::Running);
+        assert_eq!(
+            snapshot.standings,
+            vec![Standing {
+                car: CarId(7),
+                best: None,
+                runs: 1
+            }]
+        );
     }
 
     #[test]

@@ -6,6 +6,8 @@
   import { formatWallClock } from './lib/format'
   import OperatorScreen from './lib/operate/OperatorScreen.svelte'
   import QueueView from './lib/QueueView.svelte'
+  import StandingsView from './lib/StandingsView.svelte'
+  import BestFlashBar from './lib/BestFlashBar.svelte'
   import TimesView from './lib/TimesView.svelte'
   import { carNumbers } from './lib/car.svelte'
 
@@ -13,6 +15,7 @@
   const views = [
     { hash: '#queue', label: '出走待ち' },
     { hash: '#times', label: 'タイム表' },
+    { hash: '#standings', label: '順位' },
   ]
   const OPERATE = '#operate'
 
@@ -166,7 +169,7 @@
   {#if snapshot?.outcome.closed_since != null}
     <p class="closed" role="status">
       このセッションは終わりました{#if snapshot.closed_at !== null}（{formatWallClock(snapshot.closed_at)}）{/if}。
-      <span class="sub">結果は「タイム表」で見られます。</span>
+      <span class="sub">結果は「タイム表」と「順位」で見られます。</span>
     </p>
   {:else if snapshot?.outcome.suspended_since != null}
     <p class="suspended" role="status">中断中です。再開までお待ちください。</p>
@@ -187,10 +190,15 @@
       <p class="message">読み込んでいます…</p>
     {:else if hash === '#times'}
       <TimesView {session} {snapshot} operating={false} />
+    {:else if hash === '#standings'}
+      <StandingsView {snapshot} />
     {:else}
       <QueueView {session} {snapshot} operating={false} />
     {/if}
   </main>
+  {#if snapshot}
+    <BestFlashBar {snapshot} />
+  {/if}
 {/if}
 
 <style>

@@ -7,6 +7,7 @@ export const panels = {
   entries: 'エントリーリスト',
   recent: '最近ゴールした車',
   'times-compact': 'タイム表（縮小版）',
+  standings: '順位',
   times: 'タイム表（全部の列）',
   passages: '通過記録',
 } as const

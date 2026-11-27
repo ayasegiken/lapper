@@ -11,6 +11,7 @@
   import { outbox } from '../outbox.svelte'
   import PassagesView from '../PassagesView.svelte'
   import QueueView from '../QueueView.svelte'
+  import StandingsView from '../StandingsView.svelte'
   import TimesView from '../TimesView.svelte'
   import BottomBar from './BottomBar.svelte'
   import ClosedBanner from './ClosedBanner.svelte'
@@ -117,6 +118,8 @@
         <RecentPanel {session} {snapshot} />
       {:else if id === 'times-compact'}
         <TimesCompactPanel session={session.id} {snapshot} positions={session.config.course.length} />
+      {:else if id === 'standings'}
+        <StandingsView {snapshot} compact={true} />
       {:else if id === 'times'}
         <TimesView {session} {snapshot} operating={true} />
       {:else if id === 'passages'}

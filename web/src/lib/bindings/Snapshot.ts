@@ -4,6 +4,7 @@ import type { AutoSkipped } from "./AutoSkipped";
 import type { CarNumber } from "./CarNumber";
 import type { Entry } from "./Entry";
 import type { Outcome } from "./Outcome";
+import type { Standing } from "./Standing";
 
 /**
  * あるセッションの、ある時点の計算結果。結果が変わるたびに SSE で配る。
@@ -13,6 +14,10 @@ export type Snapshot = { session: number,
  * ログのイベントの数。
  */
 events: number, outcome: Outcome, 
+/**
+ * 車ごとのベストタイム（[`Outcome::standings`]。タイムのある車をタイム順に、その後にタイムのない車）。
+ */
+standings: Array<Standing>, 
 /**
  * エントリーリスト（エントリー順）。
  */
