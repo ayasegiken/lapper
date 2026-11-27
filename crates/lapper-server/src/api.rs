@@ -43,7 +43,7 @@ use crate::hub::Hub;
 use crate::types::{
     ActiveSession, AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry,
     EntryInput, Heartbeat, NewCarNumber, NewSession, OperatorStatus, SessionInfo, SessionSetup,
-    SetActiveSession, SetPasscode, Snapshot,
+    SetActiveSession, SetHidden, SetPasscode, Snapshot,
 };
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
@@ -57,6 +57,7 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
         .route("/sessions", get(list_sessions).post(create_session))
         .route("/sessions/setup", post(set_up_session))
         .route("/sessions/{id}", get(get_session))
+        .route("/sessions/{id}/hidden", put(set_hidden))
         .route(
             "/active-session",
             get(get_active_session).put(set_active_session),
@@ -161,6 +162,14 @@ async fn get_session(
     UrlPath(id): UrlPath<i64>,
 ) -> Result<Json<SessionInfo>> {
     Ok(Json(hub.session(id)?))
+}
+
+async fn set_hidden(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<SetHidden>,
+) -> Result<Json<SessionInfo>> {
+    Ok(Json(hub.set_hidden(id, body.hidden)?))
 }
 
 async fn get_active_session(State(hub): State<Arc<Hub>>) -> Json<ActiveSession> {

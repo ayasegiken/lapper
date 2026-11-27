@@ -17,6 +17,15 @@ pub struct SessionInfo {
     pub gate_names: BTreeMap<GateId, String>,
     /// 作った時刻（UNIX 時刻、ミリ秒）。
     pub created_at: i64,
+    /// 一覧から隠したか（古いセッションなど。見る人向けの画面の一覧に出さない）。
+    pub hidden: bool,
+}
+
+/// セッションを一覧から隠す・戻す要求。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetHidden {
+    pub hidden: bool,
 }
 
 /// セッションを作る要求。

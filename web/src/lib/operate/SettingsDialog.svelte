@@ -17,6 +17,7 @@
   import { formatWallClock } from '../format'
   import AutoQueueSettings from './AutoQueueSettings.svelte'
   import { closeBlocker, closeSession, reopenSession } from './closing'
+  import SessionList from './SessionList.svelte'
   import SessionSetupDialog from './SessionSetupDialog.svelte'
   import { layout, MAX_COLUMNS, MAX_PANELS, MAX_WIDTH, panels, type PanelId } from './layout.svelte'
 
@@ -27,6 +28,7 @@
     session,
     snapshot,
     active,
+    onSessionsChanged,
     onEditEntries,
   }: {
     open: boolean
@@ -37,6 +39,8 @@
     snapshot: Snapshot | null
     /** 計測中のセッション（計測していなければ `null`）。 */
     active: number | null
+    /** セッションの一覧を読み直す（隠した・戻したとき）。 */
+    onSessionsChanged: () => void
     onEditEntries: () => void
   } = $props()
 
@@ -46,6 +50,8 @@
   /** 計測中のセッションで、中断していない。切り替えも終わりもできない。 */
   let running = $derived(active !== null && active === session?.id && snapshot?.outcome.suspended_since === null)
   let activeSession = $derived(sessions.find((s) => s.id === active) ?? null)
+  /** 選ぶ一覧に出すセッション。隠したセッションは、計測中か表示しているときだけ出す。 */
+  let listed = $derived(sessions.filter((s) => !s.hidden || s.id === active || s.id === selectedId))
   /** 表示しているセッションを終えている。 */
   let closed = $derived(snapshot?.outcome.closed_since != null)
   let blocker = $derived(snapshot && !closed ? closeBlocker(snapshot) : null)
@@ -178,7 +184,7 @@
                 onchange={(e) => switchTiming(e.currentTarget)}
                 aria-label="計測するセッション"
               >
-                {#each sessions as s (s.id)}
+                {#each listed as s (s.id)}
                   <option value={s.id}>{sessionName(s)}</option>
                 {/each}
               </select>
@@ -199,7 +205,7 @@
             <label class="count">
               表示
               <select bind:value={selectedId} disabled={busy} aria-label="表示するセッション">
-                {#each sessions as s (s.id)}
+                {#each listed as s (s.id)}
                   <option value={s.id}>{sessionName(s)}</option>
                 {/each}
               </select>
@@ -220,6 +226,7 @@
           <button type="button" onclick={() => ((created = null), (setupOpen = true))}>新しいセッションを作る</button>
         </div>
         {#if created}<p class="created" role="status">{created}</p>{/if}
+        <SessionList {sessions} {active} onChanged={onSessionsChanged} />
       </section>
 
       {#if session && snapshot}

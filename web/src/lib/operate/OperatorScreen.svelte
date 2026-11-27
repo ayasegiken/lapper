@@ -42,6 +42,7 @@
     loadError,
     active,
     ignoredPassages,
+    onSessionsChanged,
   }: {
     sessions: SessionInfo[]
     selectedId: number | null
@@ -54,6 +55,8 @@
     active: number | null
     /** 計測していない間に捨てた計測ボックスの通過の数。 */
     ignoredPassages: number
+    /** セッションの一覧を読み直す（隠した・戻したとき）。 */
+    onSessionsChanged: () => void
   } = $props()
 
   /** 表示しているセッションで計測している。 */
@@ -195,6 +198,7 @@
   {session}
   {snapshot}
   {active}
+  {onSessionsChanged}
   onEditEntries={() => {
     settingsOpen = false
     entriesOpen = true

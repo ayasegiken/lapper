@@ -7,7 +7,7 @@
 //! 列が足りなければ送り手 [`AUTO_SOURCE`] の `Enqueue` を追記する。
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -47,7 +47,10 @@ pub struct Hub {
 const FAILED_PASSCODE_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Session {
+    /// 作ったときの情報。`hidden` は、作ったときか読み込んだときのもの（今の値は [`Session::hidden`]）。
     info: SessionInfo,
+    /// 一覧から隠したか。
+    hidden: AtomicBool,
     state: Mutex<State>,
     /// 最新の計算結果。画面はこれを購読する。
     snapshot: watch::Sender<Arc<Snapshot>>,
@@ -128,6 +131,7 @@ impl Hub {
             config: new.config,
             gate_names,
             created_at,
+            hidden: false,
         };
         let session = Arc::new(Session::new(Loaded {
             info: info.clone(),
@@ -144,11 +148,24 @@ impl Hub {
     /// セッションの一覧。新しい順。
     pub fn sessions(&self) -> Vec<SessionInfo> {
         let sessions = self.sessions.read().unwrap();
-        sessions.values().rev().map(|s| s.info.clone()).collect()
+        sessions.values().rev().map(|s| s.info()).collect()
     }
 
     pub fn session(&self, id: i64) -> Result<SessionInfo> {
-        Ok(self.get(id)?.info.clone())
+        Ok(self.get(id)?.info())
+    }
+
+    /// セッションを一覧から隠す（`true`）か、戻す（`false`）。計測中のセッションは隠せない。
+    pub fn set_hidden(&self, id: i64, hidden: bool) -> Result<SessionInfo> {
+        let session = self.get(id)?;
+        if hidden && self.active_session() == Some(id) {
+            return Err(Error::Conflict(format!(
+                "timing is running in session {id}; it cannot be hidden"
+            )));
+        }
+        self.store.lock().unwrap().set_hidden(id, hidden)?;
+        session.hidden.store(hidden, Ordering::Relaxed);
+        Ok(session.info())
     }
 
     /// 計測中のセッションの ID。計測ボックスの入力はここに入れる。
@@ -504,9 +521,18 @@ impl Session {
         };
         let snapshot = Arc::new(calculate(&info, &state));
         Session {
+            hidden: AtomicBool::new(info.hidden),
             info,
             state: Mutex::new(state),
             snapshot: watch::Sender::new(snapshot),
+        }
+    }
+
+    /// 今の情報（一覧から隠したかを含む）。
+    fn info(&self) -> SessionInfo {
+        SessionInfo {
+            hidden: self.hidden.load(Ordering::Relaxed),
+            ..self.info.clone()
         }
     }
 
@@ -1157,6 +1183,35 @@ mod tests {
             hub.snapshot(id).unwrap().outcome.queue,
             [CarId(1), CarId(2), CarId(3)]
         );
+        drop(hub);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    #[test]
+    fn sessions_can_be_hidden_unless_timing_and_stay_hidden() {
+        let path =
+            std::env::temp_dir().join(format!("lapper-hub-hidden-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let (old, current) = {
+            let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+            let old = hub.create_session(new_session()).unwrap().id;
+            let current = hub.create_session(new_session()).unwrap().id;
+            assert!(hub.set_hidden(old, true).unwrap().hidden);
+            hub.set_active_session(Some(current)).unwrap();
+            assert!(matches!(
+                hub.set_hidden(current, true),
+                Err(Error::Conflict(_))
+            ));
+            assert!(matches!(hub.set_hidden(99, true), Err(Error::NotFound)));
+            (old, current)
+        };
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        let hidden: Vec<(i64, bool)> = hub.sessions().iter().map(|s| (s.id, s.hidden)).collect();
+        assert_eq!(hidden, [(current, false), (old, true)]);
+        assert!(!hub.set_hidden(old, false).unwrap().hidden);
+        assert!(!hub.session(old).unwrap().hidden);
         drop(hub);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));

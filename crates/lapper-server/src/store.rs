@@ -34,7 +34,8 @@ pub struct Loaded {
 /// - 4: 数字だけでない車番と車の対応を足した（1〜3 からは表を足すだけで移れる）
 /// - 5: 計測中のセッションを保存しないようにし（起動した直後は計測していない）、運営パスコードを足した
 ///   （1〜4 からは表を足し、計測中のセッションの表を消すだけで移れる）
-pub const VERSION: i64 = 5;
+/// - 6: 一覧から隠したセッションを足した（1〜5 からは表を足すだけで移れる）
+pub const VERSION: i64 = 6;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -77,6 +78,9 @@ CREATE TABLE IF NOT EXISTS car_numbers (
     car        INTEGER NOT NULL, -- 割り当てた車（crate::numbers::LABELED_BASE から）
     PRIMARY KEY (session_id, number),
     UNIQUE (session_id, car)
+);
+CREATE TABLE IF NOT EXISTS hidden_sessions (
+    session_id INTEGER PRIMARY KEY REFERENCES sessions (id) -- 一覧から隠したセッション
 );
 CREATE TABLE IF NOT EXISTS operator_passcode (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ
@@ -217,9 +221,11 @@ impl Store {
     /// すべてのセッションを、イベントのログ、エントリーリスト、自動の列入れの状態と一緒に読み込む。作った順。
     pub fn load(&self) -> Result<Vec<Loaded>> {
         let mut sessions = Vec::new();
-        let mut select = self
-            .conn
-            .prepare("SELECT id, name, config, gate_names, created_at FROM sessions ORDER BY id")?;
+        let mut select = self.conn.prepare(
+            "SELECT id, name, config, gate_names, created_at,
+                    EXISTS (SELECT 1 FROM hidden_sessions WHERE session_id = sessions.id)
+             FROM sessions ORDER BY id",
+        )?;
         let rows = select.query_map([], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -227,16 +233,18 @@ impl Store {
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, i64>(4)?,
+                row.get::<_, bool>(5)?,
             ))
         })?;
         for row in rows {
-            let (id, name, config, gate_names, created_at) = row?;
+            let (id, name, config, gate_names, created_at, hidden) = row?;
             let info = SessionInfo {
                 id,
                 name,
                 config: serde_json::from_str(&config)?,
                 gate_names: serde_json::from_str(&gate_names)?,
                 created_at,
+                hidden,
             };
             let (log, closed_at) = self.events(id)?;
             sessions.push(Loaded {
@@ -249,6 +257,22 @@ impl Store {
             });
         }
         Ok(sessions)
+    }
+
+    /// セッションを一覧から隠す（`true`）か、戻す（`false`）。
+    pub fn set_hidden(&self, session: i64, hidden: bool) -> Result<()> {
+        if hidden {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO hidden_sessions (session_id) VALUES (?1)",
+                [session],
+            )?;
+        } else {
+            self.conn.execute(
+                "DELETE FROM hidden_sessions WHERE session_id = ?1",
+                [session],
+            )?;
+        }
+        Ok(())
     }
 
     /// 数字だけでない車番と、割り当てた車。

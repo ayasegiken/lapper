@@ -30,6 +30,8 @@
   let hash = $state(location.hash || '#queue')
 
   let session = $derived(sessions.find((s) => s.id === selectedId) ?? null)
+  /** 一覧に出すセッション。隠したセッションは、選んでいるときだけ出す。 */
+  let listed = $derived(sessions.filter((s) => !s.hidden || s.id === selectedId))
 
   /** 計測中のセッション（運営の画面で計測を始めたセッション。計測ボックスの入力はここに入る）。計測していなければ `null`。 */
   let active = $state<number | null>(null)
@@ -69,7 +71,8 @@
         follow(current.session)
       } else {
         follow(null)
-        if (selectedId === null && sessions.length > 0) selectedId = sessions[0].id
+        // 隠したセッションは、ほかになければ選ぶ
+        if (selectedId === null && sessions.length > 0) selectedId = (sessions.find((s) => !s.hidden) ?? sessions[0]).id
       }
     } catch (e) {
       loadError = String(e)
@@ -140,13 +143,14 @@
     {loadError}
     {active}
     {ignoredPassages}
+    onSessionsChanged={loadSessions}
   />
 {:else}
   <header>
     <h1>lapper</h1>
     {#if sessions.length > 0}
       <select bind:value={selectedId} aria-label="セッション">
-        {#each sessions as s (s.id)}
+        {#each listed as s (s.id)}
           <option value={s.id}>{s.id}. {s.name}{s.id === active ? '（計測中）' : ''}</option>
         {/each}
       </select>

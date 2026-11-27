@@ -36,6 +36,11 @@ export async function setActiveSession(session: number | null): Promise<ActiveSe
   return request('PUT', '/api/active-session', { session })
 }
 
+/** セッションを一覧から隠す・戻す。計測中のセッションは隠せない（409）。 */
+export async function setHidden(session: number, hidden: boolean): Promise<SessionInfo> {
+  return request('PUT', `/api/sessions/${session}/hidden`, { hidden })
+}
+
 export async function fetchSnapshot(session: number): Promise<Snapshot> {
   return request('GET', `/api/sessions/${session}/snapshot`)
 }
