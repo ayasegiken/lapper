@@ -54,7 +54,7 @@ export function runsCsv(session: SessionInfo, snapshot: Snapshot): string {
     '状態',
     '目印',
   ]
-  const rows = withHeats(snapshot.outcome.runs).map(({ run, heat }) => {
+  const rows = withHeats(snapshot.outcome.runs, snapshot.outcome.dns).map(({ run, heat }) => {
     const entry = entryOf(snapshot, run.car)
     return [
       run.id,

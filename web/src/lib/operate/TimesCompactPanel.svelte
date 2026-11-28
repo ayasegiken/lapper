@@ -1,10 +1,11 @@
 <!--
   タイム表の縮小版。直近の走行を、車番、本目、タイム、ペナルティ、結果だけで出す（新しい順）。
-  行の「⋮」を押すと、その行の下にペナルティの入力を開く（もう一度押すか Esc で閉じる）。何度か続けて押せるよう、入力しても閉じない。
+  行の「⋮」を押すと、その行の下にペナルティの入力と「手計測」を開く（もう一度押すか Esc で閉じる）。何度か続けて押せるよう、入力しても閉じない。
   走行中の車には DNF を出さない（コース上の車の欄と同じ。外すなら「コースアウト」）。
 -->
 <script lang="ts">
   import type { Run } from '../bindings/Run'
+  import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import { formatTime } from '../format'
   import { carLabel } from '../car.svelte'
@@ -12,8 +13,12 @@
   import { describePenalty } from '../penalty.svelte'
   import PenaltyEditor from '../PenaltyEditor.svelte'
   import { carName, resultText, withHeats } from '../run'
+  import HandTimeDialog from './HandTimeDialog.svelte'
 
-  let { session, snapshot, positions }: { session: number; snapshot: Snapshot; positions: number } = $props()
+  let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
+
+  let positions = $derived(session.config.course.length)
+  let handTime = $state<HandTimeDialog>()
 
   /** ペナルティの入力を開いている走行。 */
   let open = $state<number | null>(null)
@@ -28,7 +33,7 @@
   }
 
   /** 走行と、その車の何本目か（新しい順）。 */
-  let rows = $derived(withHeats(snapshot.outcome.runs).toReversed())
+  let rows = $derived(withHeats(snapshot.outcome.runs, snapshot.outcome.dns).toReversed())
 
   /** ペナルティなしのタイム（ゴールしていなければ `null`）。 */
   function total(run: Run): number | null {
@@ -87,7 +92,7 @@
             <button
               type="button"
               data-penalty-toggle={run.id}
-              aria-label="{carName(run)} のペナルティを入れる"
+              aria-label="{carName(run)} のペナルティ・手計測"
               aria-expanded={open === run.id}
               aria-controls="penalty-{run.id}"
               onkeydown={closeOnEscape}
@@ -98,7 +103,14 @@
         {#if open === run.id}
           <tr class="menu" id="penalty-{run.id}" onkeydown={closeOnEscape}>
             <td colspan="6">
-              <PenaltyEditor {session} {run} dnf={run.status.type !== 'Running'} />
+              <div class="menu-row">
+                <PenaltyEditor session={session.id} {run} dnf={run.status.type !== 'Running'} />
+                <button
+                  type="button"
+                  title="光電管が反応しなかった通過を、ストップウォッチのタイムで足す"
+                  onclick={() => handTime?.forRun(run)}>手計測</button
+                >
+              </div>
             </td>
           </tr>
         {/if}
@@ -106,6 +118,8 @@
     </tbody>
   </table>
 {/if}
+
+<HandTimeDialog bind:this={handTime} {session} {snapshot} />
 
 <style>
   table {
@@ -166,6 +180,13 @@
     white-space: normal;
     color: var(--text);
     background: var(--surface);
+  }
+  .menu-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
   }
   .visually-hidden {
     position: absolute;

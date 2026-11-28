@@ -16,7 +16,19 @@ pub struct Outcome {
     pub suspended_since: Option<Micros>,
     /// 終了していれば、終えた時刻（ログの最後の時点で）。
     pub closed_since: Option<Micros>,
+    /// DNS（出走しなかった）にした車と本目（[`Event::SetDns`](crate::Event::SetDns)）。車、本目の順。
+    pub dns: Vec<Dns>,
     pub warnings: Vec<Warning>,
+}
+
+/// DNS（出走しなかった）にした、車の本目。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Dns {
+    pub car: CarId,
+    /// 何本目か（1 から）。
+    pub heat: u32,
 }
 
 /// 1 回の走行。

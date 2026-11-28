@@ -27,3 +27,25 @@ export function reportOff(session: SessionInfo, run: Run): boolean {
   outbox.send(session.id, [{ event: { type: 'ReportOff', run: run.id, last_position: last, at: 0 }, atNow: true }])
   return true
 }
+
+/**
+ * 車の `heat` 本目を DNS（出走しない）にする（確認あり）。列にいれば、列から外す。にしたら `true`。
+ */
+export function markDns(session: SessionInfo, car: number, heat: number, queued: boolean): boolean {
+  const lines = [`${carLabel(car)} の ${heat} 本目を DNS（出走しない）にしますか？`]
+  if (queued) lines.push('', '出走待ちの列から外します。')
+  lines.push('', 'この本目は自動で列に入れません。後で走ったら、その走行は次の本目になります（そのときは DNS を取り消してください）。')
+  if (!confirm(lines.join('\n'))) return false
+  outbox.send(session.id, [
+    ...(queued ? [{ event: { type: 'Dequeue' as const, car, at: 0 }, atNow: true }] : []),
+    { event: { type: 'SetDns', car, heat, dns: true } },
+  ])
+  return true
+}
+
+/** 車の `heat` 本目の DNS を取り消す（確認あり）。取り消したら `true`。 */
+export function cancelDns(session: SessionInfo, car: number, heat: number): boolean {
+  if (!confirm(`${carLabel(car)} の ${heat} 本目の DNS を取り消しますか？`)) return false
+  outbox.send(session.id, [{ event: { type: 'SetDns', car, heat, dns: false } }])
+  return true
+}

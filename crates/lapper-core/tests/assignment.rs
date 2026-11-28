@@ -1006,3 +1006,119 @@ fn closing_ends_a_suspension_and_takes_off_runs_on_course() {
     );
     assert_eq!(run.result, RunResult::Dnf);
 }
+
+/// 手計測の通過（光電管が反応しなかったときに、ストップウォッチのタイムから時刻を決めて入れる）。
+fn hand_timed(log: &mut Log, gate: GateId, seconds: f64) -> PassageId {
+    log.next_id += 1;
+    let id = PassageId(log.next_id);
+    log.push(Event::Passage(Passage {
+        id,
+        gate,
+        time: s(seconds),
+        source: PassageSource::Manual,
+    }));
+    id
+}
+
+#[test]
+fn hand_timed_goal_fixes_the_following_runs_in_strict_mode() {
+    let mut config = two_intermediates();
+    config.mode = Mode::Strict;
+    let mut log = Log::default();
+    log.queue(7, 0.0);
+    log.queue(8, 0.0);
+    let a = log.pass(S, 10.0);
+    log.pass(I1, 20.0);
+    log.pass(I2, 30.0);
+    // #7 のゴールで光電管が反応しなかった（40 秒）。#8 のゴールを #7 が受け取ってしまう
+    let b = log.pass(S, 35.0);
+    log.pass(I1, 45.0);
+    log.pass(I2, 55.0);
+    let goal_b = log.pass(G, 65.0);
+    let outcome = compute(&config, &log.events, None);
+    assert_eq!(run_of(&outcome, a).result, RunResult::Time(s(55.0)));
+    assert_eq!(run_of(&outcome, b).status, RunStatus::Running);
+
+    // 後から、ストップウォッチの 30.0 秒（スタートから）でゴールを入れると、#8 のゴールは #8 に戻る
+    let goal_a = hand_timed(&mut log, G, 40.0);
+    let outcome = compute(&config, &log.events, None);
+    assert_eq!(run_of(&outcome, a).result, RunResult::Time(s(30.0)));
+    assert_eq!(run_of(&outcome, b).result, RunResult::Time(s(30.0)));
+    assert_eq!(
+        outcome.passage(goal_a).unwrap().disposition,
+        Disposition::Assigned {
+            run: RunId(a),
+            position: 3
+        }
+    );
+    assert_eq!(
+        outcome.passage(goal_b).unwrap().disposition,
+        Disposition::Assigned {
+            run: RunId(b),
+            position: 3
+        }
+    );
+}
+
+#[test]
+fn hand_timed_start_gives_the_queued_car_its_run() {
+    let mut config = two_intermediates();
+    config.mode = Mode::Strict;
+    let mut log = Log::default();
+    log.queue(7, 0.0);
+    log.queue(8, 0.0);
+    // #7 のスタートで光電管が反応しなかった（10 秒）。#7 の中間とゴールはどの走行にも割り当てられない
+    log.pass(I1, 20.0);
+    log.pass(I2, 30.0);
+    let goal = log.pass(G, 40.0);
+    let outcome = compute(&config, &log.events, None);
+    assert!(outcome.runs.is_empty());
+    assert_eq!(
+        outcome.passage(goal).unwrap().disposition,
+        Disposition::Orphan
+    );
+
+    // ゴールの 30.0 秒前（ストップウォッチのタイム）にスタートを入れると、列の先頭の #7 の走行になる
+    let start = hand_timed(&mut log, S, 10.0);
+    let outcome = compute(&config, &log.events, None);
+    let run = run_of(&outcome, start);
+    assert_eq!(run.car, Some(CarId(7)));
+    assert_eq!(run.result, RunResult::Time(s(30.0)));
+    assert_eq!(outcome.queue, cars(&[8]));
+}
+
+#[test]
+fn dns_is_listed_by_car_and_heat_and_can_be_cancelled() {
+    let mut log = Log::default();
+    log.queue(7, 0.0);
+    let start = log.pass(S, 10.0);
+    log.pass(I1, 20.0);
+    log.pass(I2, 30.0);
+    log.pass(G, 40.0);
+    let dns = |car, heat, dns| Event::SetDns {
+        car: CarId(car),
+        heat,
+        dns,
+    };
+    log.push(dns(8, 2, true));
+    log.push(dns(7, 2, true));
+    log.push(dns(8, 1, true));
+    log.push(dns(8, 2, false));
+    let outcome = compute(&two_intermediates(), &log.events, None);
+    assert_eq!(
+        outcome.dns,
+        vec![
+            Dns {
+                car: CarId(7),
+                heat: 2
+            },
+            Dns {
+                car: CarId(8),
+                heat: 1
+            },
+        ]
+    );
+    // 割り当てと順位は変えない
+    assert_eq!(run_of(&outcome, start).result, RunResult::Time(s(30.0)));
+    assert_eq!(outcome.standings().len(), 1);
+}

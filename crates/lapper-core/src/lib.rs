@@ -35,7 +35,7 @@ pub use course::{Course, CourseError};
 pub use engine::compute;
 pub use event::{CarChoice, Event, Passage, PassageSource, Penalty};
 pub use outcome::{
-    CarSource, Disposition, OffCause, Outcome, PassageReport, Run, RunFlag, RunResult, RunStatus,
-    Slot, Standing, Warning,
+    CarSource, Disposition, Dns, OffCause, Outcome, PassageReport, Run, RunFlag, RunResult,
+    RunStatus, Slot, Standing, Warning,
 };
 pub use types::{CarId, GateId, MILLISECOND, Micros, PassageId, RunId, SECOND, format_time};

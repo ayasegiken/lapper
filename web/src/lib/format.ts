@@ -7,6 +7,18 @@ export function formatTime(micros: number): string {
   return `${sign}${Math.floor(ms / 1000)}.${String(ms % 1000).padStart(3, '0')}`
 }
 
+/**
+ * 手で入れた時間（`63.04`、`1:03.04` の形。秒の小数は 6 桁まで、全角の数字でもよい）をマイクロ秒にする。読めなければ `null`。
+ */
+export function parseDuration(text: string): number | null {
+  const half = text.trim().replace(/[０-９．：]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+  const match = /^(?:(\d+):)?(\d+)(?:\.(\d{1,6}))?$/.exec(half)
+  if (!match) return null
+  const [, minutes, seconds, fraction = ''] = match
+  if (minutes !== undefined && Number(seconds) >= 60) return null
+  return (Number(minutes ?? 0) * 60 + Number(seconds)) * 1_000_000 + Number(fraction.padEnd(6, '0'))
+}
+
 /** コースの時計の時刻を `時:分:秒.ミリ秒`（1 時間未満は `分:秒.ミリ秒`）にする。 */
 export function formatClock(micros: number): string {
   const ms = Math.floor(micros / 1000)

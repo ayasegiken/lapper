@@ -397,6 +397,15 @@ impl Store {
         Ok(())
     }
 
+    /// セッションのイベントの送り手（重複なし）。
+    pub fn sources(&self, session: i64) -> Result<Vec<String>> {
+        let mut select = self
+            .conn
+            .prepare("SELECT DISTINCT source FROM events WHERE session_id = ?1")?;
+        let rows = select.query_map([session], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// 数字だけでない車番と、割り当てた車。
     fn car_numbers(&self, session: i64) -> Result<CarNumbers> {
         let mut select = self

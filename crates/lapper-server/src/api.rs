@@ -295,6 +295,7 @@ async fn stream(
                 clock: hub.clock(id).ok().flatten(),
                 active: hub.active_session(),
                 ignored_passages: hub.ignored_passages(),
+                boxes: hub.boxes(),
             };
             let data = serde_json::to_string(&heartbeat).expect("heartbeat is serializable");
             Ok(SseEvent::default().event("heartbeat").data(data))

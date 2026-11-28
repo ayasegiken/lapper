@@ -10,6 +10,7 @@
   import { carLabel, normalizeNumber, resolveCar } from './car.svelte'
   import { formatClock, formatTime, positionName } from './format'
   import { outbox } from './outbox.svelte'
+  import HandTimeDialog from './operate/HandTimeDialog.svelte'
   import { carName } from './run'
 
   let {
@@ -34,6 +35,8 @@
   )
   let runs = $derived(new Map<RunId, Run>(snapshot.outcome.runs.map((r) => [r.id, r])))
   let positions = $derived(session.config.course.length)
+  let handTime = $state<HandTimeDialog>()
+
 
   function toggle(gate: number) {
     shown = shown.includes(gate) ? shown.filter((g) => g !== gate) : [...shown, gate]
@@ -142,7 +145,7 @@
               {gateName(p.gate)}
               {#if p.source === 'Manual'}<small>手動</small>{/if}
             </td>
-            <td>{describe(p.disposition)}</td>
+            <td class="disposition">{describe(p.disposition)}</td>
             {#if operating}
               {@const d = p.disposition}
               <td class="actions">
@@ -153,6 +156,13 @@
                 {/if}
                 {#if d.type === 'Assigned'}
                   <button type="button" onclick={() => edit(p, d.run)}>修正</button>
+                {/if}
+                {#if d.type === 'Orphan'}
+                  <button
+                    type="button"
+                    title="スタートの光電管が反応しなかったとき、この通過までのストップウォッチのタイムでスタートを足す"
+                    onclick={() => handTime?.forStart(p)}>スタートを手計測</button
+                  >
                 {/if}
               </td>
             {/if}
@@ -184,6 +194,8 @@
     </table>
   </div>
 {/if}
+
+{#if operating}<HandTimeDialog bind:this={handTime} {session} {snapshot} />{/if}
 
 <style>
   .filter {
@@ -236,11 +248,16 @@
   tr.Orphan td {
     background: var(--warn-surface);
   }
+  /* 狭い列では、操作のボタンを折り返す（扱いの列をつぶさない） */
   .actions {
+    min-width: 7rem;
+  }
+  .actions button {
+    margin: 0.125rem 0.25rem 0.125rem 0;
     white-space: nowrap;
   }
-  .actions button + button {
-    margin-left: 0.25rem;
+  .disposition {
+    min-width: 6rem;
   }
   tr.editor td {
     background: var(--surface);

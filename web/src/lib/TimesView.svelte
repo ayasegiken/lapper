@@ -7,6 +7,7 @@
   import { carLabel } from './car.svelte'
   import { formatClock, formatTime } from './format'
   import { describePenalty } from './penalty.svelte'
+  import HandTimeDialog from './operate/HandTimeDialog.svelte'
   import PenaltyEditor from './PenaltyEditor.svelte'
   import { flagText, rawTime, resultText, segmentTime, shownFlags, statusText, withHeats } from './run'
 
@@ -21,7 +22,8 @@
   let segments = $derived(course.slice(1).map((gate, i) => `${gateName(course[i])}–${gateName(gate)}`))
 
   /** 走行と、その車の何本目か（新しい順）。 */
-  let rows = $derived(withHeats(snapshot.outcome.runs).toReversed())
+  let rows = $derived(withHeats(snapshot.outcome.runs, snapshot.outcome.dns).toReversed())
+  let handTime = $state<HandTimeDialog>()
 
   function gateName(gate: number): string {
     return session.gate_names[gate] ?? `ゲート ${gate}`
@@ -60,6 +62,7 @@
           <th>ペナルティ</th>
           <th class="num">結果</th>
           <th>状態</th>
+          {#if operating}<th><span class="visually-hidden">操作</span></th>{/if}
         </tr>
       </thead>
       <tbody>
@@ -91,12 +94,23 @@
                 <small>{flagText(flag, positions)}</small>
               {/each}
             </td>
+            {#if operating}
+              <td>
+                <button
+                  type="button"
+                  title="光電管が反応しなかった通過を、ストップウォッチのタイムで足す"
+                  onclick={() => handTime?.forRun(run)}>手計測</button
+                >
+              </td>
+            {/if}
           </tr>
         {/each}
       </tbody>
     </table>
   </div>
 {/if}
+
+{#if operating}<HandTimeDialog bind:this={handTime} {session} {snapshot} />{/if}
 
 <style>
   .help {
@@ -149,5 +163,13 @@
   }
   .empty {
     color: var(--muted);
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 </style>

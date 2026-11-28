@@ -107,6 +107,19 @@ fn closing_events_have_a_time() {
 }
 
 #[test]
+fn dns_names_the_car_and_heat() {
+    assert_eq!(
+        serde_json::to_value(Event::SetDns {
+            car: CarId(12),
+            heat: 2,
+            dns: true
+        })
+        .unwrap(),
+        json!({ "type": "SetDns", "car": 12, "heat": 2, "dns": true })
+    );
+}
+
+#[test]
 fn config_round_trips_through_json() {
     let mut config = Config::new(Course::new(vec![S, G]).unwrap());
     config.gates.insert(

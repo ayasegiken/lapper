@@ -10,6 +10,7 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
     (id) => `セッション ${id} で計測している（中断していない）ので、切り替えも終わりもできません。先に中断してください`,
   ],
   [/timing is not running in session (\d+); it cannot be suspended/, () => '計測していないので、中断できません'],
+  [/the session is closed; reopen it first/, () => '終了したセッションです。先に開き直してください'],
   [/^not found$/, () => 'セッションが見つかりません'],
   [/the operator passcode is not set/, () => '運営パスコードがまだ決まっていません'],
   [/the operator passcode is required/, () => '運営パスコードを入れてください'],

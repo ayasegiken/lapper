@@ -30,6 +30,8 @@
   import ResultsDialog from './ResultsDialog.svelte'
   import SuspensionBanner from './SuspensionBanner.svelte'
   import TimingBanner from './TimingBanner.svelte'
+  import BoxBanner from './BoxBanner.svelte'
+  import type { BoxStatus } from '../bindings/BoxStatus'
   import TimesCompactPanel from './TimesCompactPanel.svelte'
   import WarningNotice from './WarningNotice.svelte'
 
@@ -43,6 +45,7 @@
     loadError,
     active,
     ignoredPassages,
+    boxes,
     onSessionsChanged,
   }: {
     sessions: SessionInfo[]
@@ -56,6 +59,8 @@
     active: number | null
     /** 計測していない間に捨てた計測ボックスの通過の数。 */
     ignoredPassages: number
+    /** 計測ボックスの様子。 */
+    boxes: BoxStatus[]
     /** セッションの一覧を読み直す（隠した・戻したとき）。 */
     onSessionsChanged: () => void
   } = $props()
@@ -123,7 +128,7 @@
       {:else if id === 'recent'}
         <RecentPanel {session} {snapshot} />
       {:else if id === 'times-compact'}
-        <TimesCompactPanel session={session.id} {snapshot} positions={session.config.course.length} />
+        <TimesCompactPanel {session} {snapshot} />
       {:else if id === 'standings'}
         <StandingsView {snapshot} compact={true} />
       {:else if id === 'times'}
@@ -149,6 +154,7 @@
     </p>
   {/if}
 
+  <BoxBanner {boxes} {timing} />
   {#if session && snapshot?.outcome.closed_since != null}
     <ClosedBanner {session} {snapshot} />
   {:else if session && !timing}

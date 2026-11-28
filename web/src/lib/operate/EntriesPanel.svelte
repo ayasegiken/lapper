@@ -2,6 +2,7 @@
   運営の画面の「エントリーリスト」。自動の列入れの状態（何本目か、次に入れる車）と、エントリーの一覧。
   一覧の中の「ここから列に入れる」の棒が、自動の列入れで次に見る位置。自動で列に入れると 1 つずつ下がり、
   取っ手をつかんで上下に動かすと、どこから入れるかを手で変えられる。一覧から車を手で列に入れることもできる。
+  「DNS」で、その車の次の本目を DNS（出走しない）にする（列にいれば外す）。DNS にした本目の印を押すと取り消せる。
   自動の列入れの切り替えとエントリーリストの編集は、設定（AutoQueueSettings、EntriesDialog）で行う。
 -->
 <script lang="ts">
@@ -13,7 +14,8 @@
   import { entryOf } from '../entries'
   import { carLabel, carNumbers } from '../car.svelte'
   import { edgeScroll, scrollParent } from '../dragScroll'
-  import { enqueue as enqueueCar } from './actions'
+  import { dnsByCar, heatsByCar } from '../run'
+  import { cancelDns, enqueue as enqueueCar, markDns } from './actions'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
@@ -30,6 +32,14 @@
     }
     return counts
   })
+
+  /** 車ごとの、DNS にした本目。 */
+  let dns = $derived(dnsByCar(snapshot.outcome.dns))
+  let heats = $derived(heatsByCar(snapshot.outcome.runs, snapshot.outcome.dns))
+  /** 車の次の本目（走った本目と DNS にした本目のうち、いちばん後の次）。 */
+  function heatAfter(car: number): number {
+    return (heats.get(car)?.length ?? 0) + 1
+  }
 
   let busy = $state(false)
   let error = $state<string | null>(null)
@@ -229,12 +239,23 @@
           <span class="name">{entry.name}</span>
         </span>
         <span class="state">
+          {#each [...(dns.get(entry.car) ?? [])].sort((a, b) => a - b) as heat (heat)}
+            <button
+              type="button"
+              class="badge dns"
+              title="{heat} 本目は DNS（出走しない）。押すと取り消せます"
+              aria-label="{carLabel(entry.car)} の {heat} 本目の DNS を取り消す"
+              onclick={() => cancelDns(session, entry.car, heat)}>{heat}本目 DNS</button
+            >
+          {/each}
           {#if queued.has(entry.car)}
             <span class="badge queued">列</span>
+          {:else if dns.get(entry.car)?.has(auto.heat)}
+            <!-- DNS の印で分かる -->
           {:else if done}
-            <span class="badge" title="この本目はもう列に並んだので、自動では入れません">並び済み</span>
+            <span class="badge passed" title="この本目はもう列に並んだので、自動では入れません">並び済み</span>
           {:else if i < cursor}
-            <span class="badge" title="「ここから」より上なので、自動では入れません">飛ばした</span>
+            <span class="badge passed" title="「ここから」より上なので、自動では入れません">飛ばした</span>
           {/if}
           {#if runs.get(entry.car)}<span class="badge runs">{runs.get(entry.car)} 本</span>{/if}
         </span>
@@ -244,6 +265,14 @@
             aria-label="{carLabel(entry.car)} を出走待ちの列の最後に入れる"
             disabled={queued.has(entry.car) || closed}
             onclick={() => enqueue(entry.car)}>列へ</button
+          >
+          <button
+            type="button"
+            class="dns-button"
+            title="次の本目を DNS（出走しない）にする"
+            aria-label="{carLabel(entry.car)} の {heatAfter(entry.car)} 本目を DNS にする"
+            onclick={() => markDns(session, entry.car, heatAfter(entry.car), queued.has(entry.car))}
+            >DNS</button
           >
         </span>
       </li>
@@ -381,6 +410,17 @@
     color: var(--text);
     background: var(--warn-surface);
   }
+  button.badge.dns {
+    min-height: 0;
+    border: 1px solid var(--line);
+    font: inherit;
+    font-size: 0.75rem;
+    color: var(--text);
+  }
+  .actions .dns-button {
+    min-width: 2.75rem;
+    font-size: 0.75rem;
+  }
   .actions {
     display: flex;
     align-items: center;
@@ -436,9 +476,10 @@
   .label {
     white-space: nowrap;
   }
-  /* 狭い列では、走行の数を省いて、列に入れるかどうかの印と操作のボタンを残す */
+  /* 狭い列では、走行の数と「並び済み」「飛ばした」の印（棒の位置と行の色で分かる）を省いて、名前と、列・DNS の印と操作のボタンを残す */
   @container (max-width: 26rem) {
-    .runs {
+    .runs,
+    .badge.passed {
       display: none;
     }
   }

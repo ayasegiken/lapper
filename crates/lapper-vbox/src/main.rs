@@ -215,7 +215,7 @@ struct Connection {
 }
 
 impl Connection {
-    /// 接続して Hello を送り、Ack のない通過をすべて送り直す。
+    /// 接続して Hello と時計を送り、Ack のない通過をすべて送り直す。
     async fn open(addr: &str, vbox: &mut VBox) -> io::Result<Connection> {
         let stream = tokio::time::timeout(Duration::from_millis(500), TcpStream::connect(addr))
             .await
@@ -230,6 +230,8 @@ impl Connection {
             boot: vbox.boot.clone(),
         };
         conn.send(&hello).await?;
+        // 時計を先に送る（サーバーは、起動し直したボックスの時刻を最初に届いた時刻でそろえる）
+        conn.send(&BoxMessage::Clock { time: vbox.now() }).await?;
         vbox.flush(&mut conn, Duration::ZERO).await?;
         Ok(conn)
     }

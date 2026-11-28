@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use crate::config::Config;
 use crate::event::{CarChoice, Event, Passage, PassageSource, Penalty};
 use crate::outcome::{
-    CarSource, Disposition, OffCause, Outcome, PassageReport, Run, RunFlag, RunResult, RunStatus,
-    Slot, Warning,
+    CarSource, Disposition, Dns, OffCause, Outcome, PassageReport, Run, RunFlag, RunResult,
+    RunStatus, Slot, Warning,
 };
 use crate::types::{CarId, GateId, Micros, PassageId, RunId};
 
@@ -103,6 +103,8 @@ struct Input {
     penalties: Latest<Penalty>,
     /// 出走待ちの列の操作と、中断・再開、終了・開き直し。(時刻, ログでの位置, 操作)
     queue_ops: Vec<(Micros, usize, ItemKind)>,
+    /// 車の本目ごとの DNS（ログで後のものが優先）。
+    dns: BTreeMap<Dns, bool>,
 }
 
 impl Input {
@@ -115,6 +117,7 @@ impl Input {
             reports: BTreeMap::new(),
             penalties: BTreeMap::new(),
             queue_ops: Vec::new(),
+            dns: BTreeMap::new(),
         };
         for (i, event) in log.iter().enumerate() {
             match *event {
@@ -163,6 +166,9 @@ impl Input {
                 Event::Resume { at } => input.queue_ops.push((at, i, ItemKind::Resume)),
                 Event::Close { at } => input.queue_ops.push((at, i, ItemKind::Close)),
                 Event::Reopen { at } => input.queue_ops.push((at, i, ItemKind::Reopen)),
+                Event::SetDns { car, heat, dns } => {
+                    input.dns.insert(Dns { car, heat }, dns);
+                }
             }
         }
         for &id in input.void.keys() {
@@ -726,6 +732,12 @@ fn finish(
     for (k, disposition) in held {
         dispositions[k] = disposition;
     }
+    let dns = input
+        .dns
+        .iter()
+        .filter(|&(_, &dns)| dns)
+        .map(|(&d, _)| d)
+        .collect();
 
     let mut runs: Vec<Run> = runs
         .into_iter()
@@ -833,6 +845,7 @@ fn finish(
         queue,
         suspended_since,
         closed_since: closed,
+        dns,
         warnings,
     }
 }

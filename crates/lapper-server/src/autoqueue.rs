@@ -43,7 +43,8 @@ impl Default for AutoState {
 impl AutoState {
     /// 画面に配る形。`log` はこのセッションのイベントのログ（この本目に列に入れた車を調べる）。
     pub fn view(&self, entries: &[Entry], log: &[Event]) -> AutoQueue {
-        let this_heat = self.this_heat(log);
+        let mut this_heat = self.this_heat(log);
+        this_heat.extend(self.dns(log));
         AutoQueue {
             enabled: self.enabled,
             depth: self.depth,
@@ -68,6 +69,22 @@ impl AutoState {
                 Event::Enqueue { car, .. } => Some(*car),
                 _ => None,
             })
+            .collect()
+    }
+
+    /// この本目を DNS にした車（ログのどこででも。同じ車の後の `SetDns` が優先）。
+    fn dns(&self, log: &[Event]) -> BTreeSet<CarId> {
+        let mut dns = std::collections::BTreeMap::new();
+        for event in log {
+            if let Event::SetDns { car, heat, dns: d } = *event
+                && heat == self.heat
+            {
+                dns.insert(car, d);
+            }
+        }
+        dns.into_iter()
+            .filter(|&(_, d)| d)
+            .map(|(car, _)| car)
             .collect()
     }
 
@@ -126,7 +143,7 @@ impl AutoState {
     /// 列に入れる車を選び、次に見る位置を進める。
     ///
     /// `queue` は今の出走待ちの列。列が `depth` 台になるまで、エントリー順に選ぶ。
-    /// この本目ですでに列に入れた車は飛ばす。
+    /// この本目ですでに列に入れた車と、この本目を DNS にした車は飛ばす（DNS の車は、飛ばしたと知らせない）。
     /// 前の本目の走行でまだ列にいる車に来たら、そこで止まる（その車がスタートしてから、この本目の分を入れる）。
     pub fn pick(&mut self, entries: &[Entry], log: &[Event], queue: &[CarId]) -> Picked {
         let mut picked = Picked::default();
@@ -134,11 +151,16 @@ impl AutoState {
             return picked;
         }
         let mut this_heat = self.this_heat(log);
+        let dns = self.dns(log);
         let mut count = queue.len();
         while count < self.depth as usize {
             let Some(entry) = entries.get(self.next_index) else {
                 break;
             };
+            if dns.contains(&entry.car) && !queue.contains(&entry.car) {
+                self.next_index += 1;
+                continue;
+            }
             if this_heat.contains(&entry.car) {
                 if queue.contains(&entry.car) {
                     picked.skipped_in_queue.push(entry.car);
@@ -276,6 +298,33 @@ mod tests {
             }
         );
         assert_eq!(state.view(&list, &[]).next, Some(CarId(5)));
+    }
+
+    #[test]
+    fn skips_cars_that_do_not_start_in_this_heat() {
+        let list = entries(&[1, 2, 3, 4]);
+        let mut state = enabled();
+        let dns = |car, heat, dns| Event::SetDns {
+            car: CarId(car),
+            heat,
+            dns,
+        };
+        // 2 は 1 本目を DNS にした。3 は 2 本目だけ、4 は DNS にして取り消した
+        let log = vec![
+            dns(2, 1, true),
+            dns(3, 2, true),
+            dns(4, 1, true),
+            dns(4, 1, false),
+        ];
+        assert_eq!(
+            state.pick(&list, &log, &[]),
+            Picked {
+                cars: cars(&[1, 3, 4]),
+                ..Picked::default()
+            }
+        );
+        // 画面には、この本目を DNS にした車も「並び済み」と同じく渡す（自動では入れない）
+        assert_eq!(state.view(&list, &log).this_heat, cars(&[2]));
     }
 
     #[test]

@@ -8,7 +8,7 @@
   import { carNumbers } from './car.svelte'
   import { formatTime } from './format'
   import { describePenalty } from './penalty.svelte'
-  import { heatCount, heatsByCar, heatText } from './run'
+  import { heatCount, heatRun, heatsByCar, heatText } from './run'
   import { classes, classOf, standingRows } from './standings'
 
   let { snapshot, compact = false }: { snapshot: Snapshot; compact?: boolean } = $props()
@@ -44,7 +44,7 @@
       : list.map((name) => ({ name, rows: standingRows(snapshot, (car) => classOf(snapshot, car) === name) })),
   )
 
-  let heats = $derived(heatsByCar(snapshot.outcome.runs))
+  let heats = $derived(heatsByCar(snapshot.outcome.runs, snapshot.outcome.dns))
   /** 本目の列の数（まだ誰も走っていなければ 1 本目だけ）。 */
   let heatColumns = $derived(Array.from({ length: Math.max(1, heatCount(heats)) }, (_, i) => i))
 </script>
@@ -104,9 +104,10 @@
                 <td class="num best">{row.best ? formatTime(row.best.time) : '—'}</td>
                 <td class="num">{row.gap === null || row.gap === 0 ? '' : `+${formatTime(row.gap)}`}</td>
                 {#each heatColumns as i (i)}
-                  {@const run = list[i]}
-                  <td class="num heat" class:is-best={run !== undefined && run.id === row.best?.run}
-                    >{run ? heatText(run) : ''}</td
+                  {@const cell = list[i]}
+                  {@const run = heatRun(cell)}
+                  <td class="num heat" class:is-best={run !== undefined && run.id === row.best?.run} class:dns={cell === 'DNS'}
+                    >{cell ? heatText(cell) : ''}</td
                   >
                   <td class="pen">{run ? describePenalty(run.penalty) : ''}</td>
                 {/each}
@@ -275,6 +276,9 @@
     color: var(--warn);
   }
   th.pen {
+    color: var(--muted);
+  }
+  .heat.dns {
     color: var(--muted);
   }
   .heat.is-best {

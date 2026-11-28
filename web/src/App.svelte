@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fetchActiveSession, fetchSessions, subscribe, type ConnectionState } from './lib/api'
+  import type { BoxStatus } from './lib/bindings/BoxStatus'
   import type { SessionInfo } from './lib/bindings/SessionInfo'
   import type { Snapshot } from './lib/bindings/Snapshot'
   import { courseClock } from './lib/clock.svelte'
@@ -37,6 +38,8 @@
   let active = $state<number | null>(null)
   /** 計測していない間に捨てた計測ボックスの通過の数。 */
   let ignoredPassages = $state(0)
+  /** 計測ボックスの様子（サーバーを起動してからつながったことのあるもの）。 */
+  let boxes = $state.raw<BoxStatus[]>([])
   /** 最後に知った計測中のセッション。変わったときだけ付いていくため（$state にしない）。 */
   let lastActive: number | null = null
 
@@ -114,6 +117,7 @@
       (heartbeat) => {
         courseClock.set(heartbeat.clock)
         ignoredPassages = heartbeat.ignored_passages
+        boxes = heartbeat.boxes
         follow(heartbeat.active)
       },
     )
@@ -143,6 +147,7 @@
     {loadError}
     {active}
     {ignoredPassages}
+    {boxes}
     onSessionsChanged={loadSessions}
   />
 {:else}

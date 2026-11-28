@@ -22,8 +22,9 @@ use crate::numbers::{self, CarNumbers};
 use crate::passcode::Passcode;
 use crate::store::{Loaded, Store};
 use crate::types::{
-    AppendEvents, Appended, AutoQueue, AutoQueueChange, AutoSkipped, CarNumber, Entry, EntryInput,
-    NewSession, NumberedEvent, SessionExport, SessionInfo, Snapshot, default_gate_names,
+    AppendEvents, Appended, AutoQueue, AutoQueueChange, AutoSkipped, BoxStatus, CarNumber, Entry,
+    EntryInput, NewSession, NumberedEvent, SessionExport, SessionInfo, Snapshot,
+    default_gate_names,
 };
 
 /// 自動の列入れが追記するイベントの送り手。
@@ -41,6 +42,19 @@ pub struct Hub {
     passcode: RwLock<Option<Passcode>>,
     /// 違うパスコードへの応答を 1 つずつ、間を空けて返すためのロック（総当たりを遅くする）。
     failed_passcodes: tokio::sync::Mutex<()>,
+    /// 計測ボックスの接続の様子（ボックスの ID ごと）。サーバーを起動してからつながったことのあるもの。
+    boxes: Mutex<BTreeMap<String, BoxLink>>,
+    /// 計測ボックスの接続に付ける番号（同じボックスがつなぎ直したときに、古い接続と区別する）。
+    next_box_link: AtomicU64,
+}
+
+/// 計測ボックスの接続。
+struct BoxLink {
+    boot: String,
+    /// 今の接続の番号。切れていれば `None`。
+    link: Option<u64>,
+    /// 最後にボックスから何か届いたときのサーバーの時刻。
+    heard_at: Instant,
 }
 
 /// 違うパスコードへの応答を返すまでの時間。ほかの違うパスコードへの応答とは重ならない（合計で 1 秒に 1 回まで試せる）。
@@ -68,6 +82,8 @@ struct State {
     auto_skipped: Option<AutoSkipped>,
     /// 最後にセッションを終えた（`Close` を受け取った）UNIX 時刻（ミリ秒）。
     closed_at: Option<i64>,
+    /// 計測ボックスの時刻に足す時間（送り手「ボックスの ID / 起動の ID」ごと。[`Hub::box_time`]）。保存しない。
+    box_offsets: BTreeMap<String, Micros>,
 }
 
 /// コースの時計のある時刻と、それが分かったときのサーバーの時刻。
@@ -108,6 +124,8 @@ impl Hub {
             ignored_passages: AtomicU64::new(0),
             passcode: RwLock::new(passcode),
             failed_passcodes: tokio::sync::Mutex::new(()),
+            boxes: Mutex::new(BTreeMap::new()),
+            next_box_link: AtomicU64::new(1),
         })
     }
 
@@ -321,6 +339,12 @@ impl Hub {
                 next_id = PassageId(next_id.0 + 1);
             }
         }
+        if events
+            .iter()
+            .any(|e| matches!(e.event, Event::SetDns { heat: 0, .. }))
+        {
+            return Err(Error::BadRequest("heat starts at 1".into()));
+        }
         check_resume(&session.info, &state.log, &events, &state.numbers)?;
         check_closing(&session.info, &state.log, &events, &state.numbers, clock)?;
         // 中断は計測しているセッションだけ（計測していなければ、止める計測がない）
@@ -496,6 +520,102 @@ impl Hub {
         Ok(())
     }
 
+    /// 計測ボックスがつながった（`Hello` を受け取った）。切れたときに渡す、接続の番号を返す。
+    pub fn box_connected(&self, box_id: &str, boot: &str) -> u64 {
+        let link = self.next_box_link.fetch_add(1, Ordering::Relaxed);
+        self.boxes.lock().unwrap().insert(
+            box_id.into(),
+            BoxLink {
+                boot: boot.into(),
+                link: Some(link),
+                heard_at: Instant::now(),
+            },
+        );
+        link
+    }
+
+    /// 計測ボックスから何か届いた。
+    pub fn box_heard(&self, box_id: &str) {
+        if let Some(b) = self.boxes.lock().unwrap().get_mut(box_id) {
+            b.heard_at = Instant::now();
+        }
+    }
+
+    /// 計測ボックスとの接続 `link` が切れた。そのボックスがすでに別の接続でつなぎ直していれば、何もしない。
+    pub fn box_disconnected(&self, box_id: &str, link: u64) {
+        if let Some(b) = self.boxes.lock().unwrap().get_mut(box_id)
+            && b.link == Some(link)
+        {
+            b.link = None;
+        }
+    }
+
+    /// 計測ボックスの様子（ボックスの ID の順）。
+    pub fn boxes(&self) -> Vec<BoxStatus> {
+        let active = self.active_session().and_then(|id| self.get(id).ok());
+        let offsets = active.map(|session| session.state.lock().unwrap().box_offsets.clone());
+        self.boxes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(box_id, b)| BoxStatus {
+                box_id: box_id.clone(),
+                connected: b.link.is_some(),
+                silent_ms: b.heard_at.elapsed().as_millis() as u64,
+                clock_offset: offsets
+                    .as_ref()
+                    .and_then(|o| o.get(&box_source(box_id, &b.boot)).copied()),
+            })
+            .collect()
+    }
+
+    /// 計測ボックスの時刻を、セッション `id` のコースの時計の時刻にする。
+    ///
+    /// ボックスの時計は起動からの時間なので、セッションの途中でボックスを起動し直すと、時刻が前の通過より前に戻る。
+    /// そこで、送り手（ボックスと起動）ごとに足す時間を決める。決めるのは、そのセッションでその送り手から最初に届いたとき:
+    ///
+    /// - そのボックスのほかの起動からのイベントがセッションにあれば（起動し直した）、届いた時刻が今のコースの時刻
+    ///   （最後に分かったコースの時計の時刻をサーバーの時計で進めたものと、届いているどのイベントよりも後の時刻の、
+    ///   遅いほう）になるように足す。届いた時刻のほうが後なら足さない。
+    /// - なければ足さない（そのボックスの時計を、そのままコースの時計にする）。
+    ///
+    /// 足す時間は保存しない。サーバーを起動し直すと決め直す（起動し直したボックスなら、止まっていた間の分を詰めて、
+    /// 届いているどのイベントよりも後になる）。ボックスは接続したら、通過を送り直す前に時計を送る（最初に届くのが
+    /// 時計なら、通過が届くまでの遅れの分ずれない）。
+    pub fn box_time(&self, id: i64, box_id: &str, boot: &str, time: Micros) -> Result<Micros> {
+        let session = self.get(id)?;
+        let mut state = session.state.lock().unwrap();
+        let source = box_source(box_id, boot);
+        if let Some(&offset) = state.box_offsets.get(&source) {
+            return Ok(time + offset);
+        }
+        let prefix = box_source(box_id, "");
+        let rebooted = self
+            .store
+            .lock()
+            .unwrap()
+            .sources(id)?
+            .iter()
+            .any(|s| s.starts_with(&prefix) && *s != source);
+        let offset = if rebooted {
+            // Option の比較では None < Some なので、片方しかなければそちらになる
+            let now = state
+                .clock
+                .map(|clock| clock.running())
+                .max(state.after_log());
+            now.map_or(0, |now| (now - time).max(0))
+        } else {
+            0
+        };
+        if offset != 0 {
+            println!(
+                "box {box_id}: restarted (boot {boot}); its clock is moved {offset} µs later in session {id}"
+            );
+        }
+        state.box_offsets.insert(source, offset);
+        Ok(time + offset)
+    }
+
     /// コースの時計の時刻を知らせる。時刻は戻らない（古い時刻は無視する）。
     pub fn set_clock(&self, id: i64, time: Micros) -> Result<()> {
         let session = self.get(id)?;
@@ -548,6 +668,7 @@ impl Session {
             numbers,
             auto_skipped: None,
             closed_at,
+            box_offsets: BTreeMap::new(),
         };
         let snapshot = Arc::new(calculate(&info, &state));
         Session {
@@ -611,6 +732,11 @@ impl State {
     }
 }
 
+/// 計測ボックスからのイベントの送り手（「ボックスの ID / 起動の ID」）。
+pub fn box_source(box_id: &str, boot: &str) -> String {
+    format!("{box_id}/{boot}")
+}
+
 /// 要求の中に `Resume` があれば、その直前の時点（ログとそれまでのイベント）で中断中かつ再出走の処理が終わっていない
 /// 走行があるときに断る。
 fn check_resume(
@@ -652,8 +778,9 @@ fn check_resume(
 /// - 終えるのは、コース上に車がいない（`now` の時点で走行中の走行がない）ときと、中断で止まった車の再出走の処理が
 ///   終わっているときだけ（黙って走行を外さないように）。すでに終えていれば断る。
 /// - 開き直すのは、終えているときだけ。
-/// - 終えている間は、出走待ちの列の操作、中断・再開、手動の通過を断る。結果の訂正（ペナルティ、コースアウトの報告、
-///   車の指定、通過の無効）はできる。計測ボックスの通過は断らない（どの走行にも割り当てない）。
+/// - 終えている間は、出走待ちの列の操作、中断・再開、終えた時刻以降の手動の通過を断る。結果の訂正（ペナルティ、
+///   コースアウトの報告、車の指定、通過の無効、終えた時刻より前の手動の通過＝手計測）はできる。
+///   計測ボックスの通過は断らない（どの走行にも割り当てない）。
 fn check_closing(
     info: &SessionInfo,
     log: &[Event],
@@ -676,11 +803,12 @@ fn check_closing(
     if !events.iter().any(|e| concerns(&e.event)) {
         return Ok(());
     }
-    let mut closed = compute(&info.config, log, now).closed_since.is_some();
+    // 終えていれば、終えた時刻
+    let mut closed = compute(&info.config, log, now).closed_since;
     for (i, numbered) in events.iter().enumerate() {
         match numbered.event {
-            Event::Close { .. } => {
-                if closed {
+            Event::Close { at } => {
+                if closed.is_some() {
                     return Err(Error::Conflict("the session is already closed".into()));
                 }
                 let before: Vec<Event> = log
@@ -712,15 +840,17 @@ fn check_closing(
                         waiting.join(", ")
                     )));
                 }
-                closed = true;
+                closed = Some(at);
             }
             Event::Reopen { .. } => {
-                if !closed {
+                if closed.is_none() {
                     return Err(Error::Conflict("the session is not closed".into()));
                 }
-                closed = false;
+                closed = None;
             }
-            ref event if closed && concerns(event) => {
+            // 終えた時刻より前の手動の通過は、結果の訂正（手計測）
+            Event::Passage(passage) if closed.is_some_and(|since| passage.time < since) => {}
+            ref event if closed.is_some() && concerns(event) => {
                 return Err(Error::Conflict(
                     "the session is closed; reopen it first".into(),
                 ));
@@ -1192,7 +1322,7 @@ mod tests {
             RunResult::Time(60 * SECOND)
         );
 
-        // 終えている間は、列の操作、中断、手動の通過、もう一度終えること、計測を始めることを断る
+        // 終えている間は、列の操作、中断、終えた時刻以降の手動の通過、もう一度終えること、計測を始めることを断る
         let manual = Event::Passage(Passage {
             id: PassageId(3),
             gate: S,
@@ -1227,19 +1357,76 @@ mod tests {
         let snapshot = hub.snapshot(id).unwrap();
         assert_eq!(snapshot.outcome.runs.len(), 1);
         assert_eq!(snapshot.outcome.runs[0].penalty.pylons, 1);
+        // 終えた時刻より前の手動の通過（手計測でゴールを直す）も受け付ける
+        let hand_timed = Event::Passage(Passage {
+            id: PassageId(5),
+            gate: G,
+            time: 65 * SECOND,
+            source: PassageSource::Manual,
+        });
+        hub.append(id, numbered(7, vec![hand_timed])).unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(
+            snapshot.outcome.runs[0].passes[1].passage(),
+            Some(PassageId(5))
+        );
+        assert_eq!(snapshot.outcome.runs[0].total(), Some(55 * SECOND));
 
         // 開き直すと計測を始められる。終えたときの列には戻さない
         let reopen = |seq| numbered(seq, vec![Event::Reopen { at: 100 * SECOND }]);
-        hub.append(id, reopen(7)).unwrap();
+        hub.append(id, reopen(8)).unwrap();
         let snapshot = hub.snapshot(id).unwrap();
         assert_eq!(snapshot.outcome.closed_since, None);
         assert_eq!(snapshot.closed_at, None);
         assert!(snapshot.outcome.queue.is_empty());
         assert!(matches!(
-            hub.append(id, reopen(8)),
+            hub.append(id, reopen(9)),
             Err(Error::Conflict(m)) if m.contains("not closed")
         ));
         hub.set_active_session(Some(id)).unwrap();
+    }
+
+    #[test]
+    fn dns_skips_the_car_in_the_auto_queue() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.set_entries(id, vec![input("1"), input("2"), input("3")])
+            .unwrap();
+        // 2 は 1 本目に出走しない
+        hub.append(
+            id,
+            numbered(
+                0,
+                vec![Event::SetDns {
+                    car: CarId(2),
+                    heat: 1,
+                    dns: true,
+                }],
+            ),
+        )
+        .unwrap();
+        hub.change_auto_queue(id, AutoQueueChange::SetEnabled { enabled: true })
+            .unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(snapshot.outcome.queue, vec![CarId(1), CarId(3)]);
+        assert_eq!(
+            snapshot.outcome.dns,
+            vec![lapper_core::Dns {
+                car: CarId(2),
+                heat: 1
+            }]
+        );
+        assert!(snapshot.auto_skipped.is_none());
+        // 0 本目はない
+        let zero = Event::SetDns {
+            car: CarId(1),
+            heat: 0,
+            dns: true,
+        };
+        assert!(matches!(
+            hub.append(id, numbered(1, vec![zero])),
+            Err(Error::BadRequest(_))
+        ));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 // 走行の表示に使う、結果からの読み取り。
 
+import type { Dns } from './bindings/Dns'
 import type { Run } from './bindings/Run'
 import type { RunFlag } from './bindings/RunFlag'
 import type { Snapshot } from './bindings/Snapshot'
@@ -91,44 +92,72 @@ export function flagText(flag: ShownFlag, positions: number): string {
   }
 }
 
+/** 車ごとの、DNS（出走しなかった）にした本目。 */
+export function dnsByCar(dns: Dns[]): Map<number, Set<number>> {
+  const cars = new Map<number, Set<number>>()
+  for (const { car, heat } of dns) {
+    let heats = cars.get(car)
+    if (!heats) cars.set(car, (heats = new Set()))
+    heats.add(heat)
+  }
+  return cars
+}
+
 /**
  * 走行と、その車の何本目か（スタートの順、車なしは `null`）。再出走になった走行は数えず、走り直した走行と同じ本目にする。
+ * DNS にした本目（`dns`）も 1 本と数えるので、走行はその本目を飛ばした次の本目になる。
  */
-export function withHeats(runs: Run[]): { run: Run; heat: number | null }[] {
+export function withHeats(runs: Run[], dns: Dns[] = []): { run: Run; heat: number | null }[] {
+  const skipped = dnsByCar(dns)
   const counts = new Map<number, number>()
   return runs.map((run) => {
     if (run.car == null) return { run, heat: null }
-    const heat = (counts.get(run.car) ?? 0) + 1
+    let heat = (counts.get(run.car) ?? 0) + 1
+    while (skipped.get(run.car)?.has(heat)) heat++
     if (run.result.type !== 'Rerun') counts.set(run.car, heat)
     return { run, heat }
   })
 }
 
+/** 本目の欄の中身。走行か、DNS（出走しなかった）。 */
+export type HeatCell = Run | 'DNS'
+
 /**
- * 車ごとの、本目の順の走行（`[0]` が 1 本目）。再出走になった走行は、走り直した走行で置き換える
- * （まだ走り直していなければ、再出走になった走行のまま）。車なしの走行は入れない。
+ * 車ごとの、本目の順の欄（`[0]` が 1 本目。まだ走っていない本目は空）。再出走になった走行は、走り直した走行で置き換える
+ * （まだ走り直していなければ、再出走になった走行のまま）。DNS にした本目は `'DNS'`。車なしの走行は入れない。
  */
-export function heatsByCar(runs: Run[]): Map<number, Run[]> {
-  const cars = new Map<number, Run[]>()
-  for (const { run, heat } of withHeats(runs)) {
-    if (run.car == null || heat == null) continue
-    let list = cars.get(run.car)
-    if (!list) cars.set(run.car, (list = []))
-    list[heat - 1] = run
+export function heatsByCar(runs: Run[], dns: Dns[] = []): Map<number, HeatCell[]> {
+  const cars = new Map<number, HeatCell[]>()
+  const listOf = (car: number) => {
+    let list = cars.get(car)
+    if (!list) cars.set(car, (list = []))
+    return list
   }
+  for (const { run, heat } of withHeats(runs, dns)) {
+    if (run.car == null || heat == null) continue
+    listOf(run.car)[heat - 1] = run
+  }
+  // 走行は DNS の本目を飛ばすので、重ならない
+  for (const { car, heat } of dns) listOf(car)[heat - 1] = 'DNS'
   return cars
 }
 
-/** いちばん多く走った車の本数（本目の列の数）。 */
-export function heatCount(heats: Map<number, Run[]>): number {
+/** いちばん多く走った（DNS を含む）車の本数（本目の列の数）。 */
+export function heatCount(heats: Map<number, HeatCell[]>): number {
   let max = 0
   for (const list of heats.values()) max = Math.max(max, list.length)
   return max
 }
 
-/** 本目の欄の結果（ペナルティ込みのタイム、MC、DNF、再出走、走行中）。 */
-export function heatText(run: Run): string {
-  return run.result.type === 'Running' ? '走行中' : resultText(run)
+/** 本目の欄の結果（ペナルティ込みのタイム、MC、DNF、再出走、走行中、DNS）。 */
+export function heatText(cell: HeatCell): string {
+  if (cell === 'DNS') return 'DNS'
+  return cell.result.type === 'Running' ? '走行中' : resultText(cell)
+}
+
+/** 本目の欄の走行（空か DNS なら `undefined`）。 */
+export function heatRun(cell: HeatCell | undefined): Run | undefined {
+  return cell === 'DNS' ? undefined : cell
 }
 
 /** 今の中断で止まった（中断した時点でコース上にいた）走行。再出走にしなかった走行も含む。中断中でなければ空。 */

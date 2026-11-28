@@ -115,7 +115,7 @@ pub struct ClockSync {
 }
 
 /// SSE で数秒ごとに送る合図。画面は、これが途絶えたらサーバーとつながっていないとみなす。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Heartbeat {
     /// 今のコースの時刻の見積もり。コースの時計がまだ動いていなければ `None`。
@@ -124,6 +124,23 @@ pub struct Heartbeat {
     pub active: Option<i64>,
     /// 計測していない間に届いて、記録せずに捨てた計測ボックスの通過の数（最後に計測を始めてから）。
     pub ignored_passages: u64,
+    /// サーバーを起動してからつながったことのある計測ボックス（[`BoxStatus`]）。ボックスの ID の順。
+    pub boxes: Vec<BoxStatus>,
+}
+
+/// 計測ボックスの様子。画面は、計測中にボックスから何も届かなくなったら（電源が落ちた、ケーブルが抜けたなど）知らせる。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BoxStatus {
+    pub box_id: String,
+    /// 今つながっているか。
+    pub connected: bool,
+    /// 最後にボックスから何か届いてからの時間（ミリ秒）。ボックスは時計を 1 秒ごとに送るので、ふつうは 1000 未満。
+    pub silent_ms: u64,
+    /// 計測中のセッションで、ボックスの時刻に足している時間（マイクロ秒）。セッションの途中でボックスを起動し直すと、
+    /// 時計が 0 に戻るので、それまでのコースの時計の続きになるように足す。0 なら足していない。
+    /// 計測していないか、このボックスの今の起動からまだ何も届いていなければ `None`。
+    pub clock_offset: Option<Micros>,
 }
 
 /// 計測中のセッション。計測ボックスの入力はここに入り、画面はこれに付いていく。
@@ -263,7 +280,8 @@ pub struct AutoQueue {
     /// 次に列に入れるエントリーの車（`next_index` から、この本目ですでに入れた車を飛ばした最初の車）。
     /// 入れる車が残っていなければ `None`。
     pub next: Option<CarId>,
-    /// この本目ですでに列に入れた車（手で入れたもの、入れた後で外したものを含む。自動の列入れはこれらを飛ばす）。
+    /// この本目ですでに列に入れた車（手で入れたもの、入れた後で外したものを含む）と、この本目を DNS にした車。
+    /// 自動の列入れはこれらを飛ばす。
     pub this_heat: Vec<CarId>,
 }
 

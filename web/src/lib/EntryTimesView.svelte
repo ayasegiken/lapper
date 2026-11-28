@@ -1,7 +1,7 @@
 <!--
   見る人向けの画面の「タイム表」。エントリーリストに、本目ごとの結果の列を足した形。
   - 行はエントリーリストの順。エントリーリストにない車で走ったものは、その後ろに最初に走った順で。車なしの走行は出さない。
-  - 本目ごとに、結果とペナルティ（P×回数、MC、DNF）の 2 列。結果の欄は、結果（ペナルティ込みのタイム、MC、DNF、再出走、走行中）。その下に小さく、ペナルティなしのタイムと
+  - 本目ごとに、結果とペナルティ（P×回数、MC、DNF）の 2 列。結果の欄は、結果（ペナルティ込みのタイム、MC、DNF、再出走、走行中、DNS）。その下に小さく、ペナルティなしのタイムと
     パイロンタッチの回数（ペナルティがあるとき）や、コースアウトなどの状態。
   - 時刻（スタートの時刻）や区間タイムは出さない（運営の画面のタイム表にある）。
 -->
@@ -13,11 +13,11 @@
   import { entryOf } from './entries'
   import { formatTime } from './format'
   import { describePenalty } from './penalty.svelte'
-  import { heatCount, heatsByCar, heatText, rawTime } from './run'
+  import { heatCount, heatRun, heatsByCar, heatText, rawTime } from './run'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
-  let heats = $derived(heatsByCar(snapshot.outcome.runs))
+  let heats = $derived(heatsByCar(snapshot.outcome.runs, snapshot.outcome.dns))
   let heatColumns = $derived(Array.from({ length: Math.max(1, heatCount(heats)) }, (_, i) => i))
   /** エントリーリストの車と、その後ろにエントリーリストにない車（最初に走った順）。 */
   let cars = $derived.by(() => {
@@ -88,11 +88,12 @@
             {#if showClass}<td>{entry?.class ?? ''}</td>{/if}
             <td class="entry">{entry?.name ?? ''}</td>
             {#each heatColumns as i (i)}
-              {@const run = list[i]}
-              <td class="num" class:running={run?.result.type === 'Running'}>
-                {#if run}
-                  <span class="result">{heatText(run)}</span>
-                  {#if detail(run)}<small>{detail(run)}</small>{/if}
+              {@const cell = list[i]}
+              {@const run = heatRun(cell)}
+              <td class="num" class:running={run?.result.type === 'Running'} class:dns={cell === 'DNS'}>
+                {#if cell}
+                  <span class="result">{heatText(cell)}</span>
+                  {#if run && detail(run)}<small>{detail(run)}</small>{/if}
                 {/if}
               </td>
               <td class="pen">{run ? describePenalty(run.penalty) : ''}</td>
@@ -191,6 +192,9 @@
   }
   .running .result {
     color: var(--accent);
+  }
+  .dns .result {
+    color: var(--muted);
   }
   /* スマートフォンの幅では、列を詰めて名前の幅を取る */
   @media (max-width: 30rem) {
