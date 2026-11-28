@@ -8,7 +8,7 @@
   import QueueView from './lib/QueueView.svelte'
   import StandingsView from './lib/StandingsView.svelte'
   import BestFlashBar from './lib/BestFlashBar.svelte'
-  import TimesView from './lib/TimesView.svelte'
+  import EntryTimesView from './lib/EntryTimesView.svelte'
   import { carNumbers } from './lib/car.svelte'
 
   // 見る人向けの画面のタブ。運営の画面は `#operate`（見る人向けの画面からはリンクしない）
@@ -193,7 +193,7 @@
     {:else if !session || !snapshot}
       <p class="message">読み込んでいます…</p>
     {:else if hash === '#times'}
-      <TimesView {session} {snapshot} operating={false} />
+      <EntryTimesView {session} {snapshot} />
     {:else if hash === '#standings'}
       <StandingsView {snapshot} />
     {:else}

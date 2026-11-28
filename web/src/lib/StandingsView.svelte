@@ -1,5 +1,5 @@
 <!--
-  順位。車ごとのベストタイム（ペナルティ込み）で並べ、順位、トップとの差、走行の数を出す。
+  順位。車ごとのベストタイム（ペナルティ込み）で並べ、順位、トップとの差、本目ごとの結果（1 本目、2 本目…。いちばん多く走った車の本数まで）を出す。
   「クラス別」（クラスごとの表）と「総合」（全車の表）を切り替える（この端末に覚える）。
   タイムのない車（走ったが記録がない、まだ走っていない）は、順位を付けずに後ろへ。
 -->
@@ -7,7 +7,8 @@
   import type { Snapshot } from './bindings/Snapshot'
   import { carNumbers } from './car.svelte'
   import { formatTime } from './format'
-  import { classes, classOf, standingRows, type StandingRow } from './standings'
+  import { heatCount, heatsByCar, heatText } from './run'
+  import { classes, classOf, standingRows } from './standings'
 
   let { snapshot, compact = false }: { snapshot: Snapshot; compact?: boolean } = $props()
 
@@ -42,9 +43,9 @@
       : list.map((name) => ({ name, rows: standingRows(snapshot, (car) => classOf(snapshot, car) === name) })),
   )
 
-  function runs(row: StandingRow): string {
-    return row.runs === 0 ? '未出走' : `${row.runs} 本`
-  }
+  let heats = $derived(heatsByCar(snapshot.outcome.runs))
+  /** 本目の列の数（まだ誰も走っていなければ 1 本目だけ）。 */
+  let heatColumns = $derived(Array.from({ length: Math.max(1, heatCount(heats)) }, (_, i) => i))
 </script>
 
 {#if snapshot.standings.length === 0 && snapshot.entries.length === 0}
@@ -57,13 +58,17 @@
     </div>
   {/if}
   {#if !compact}
-    <p class="help">ベストタイム（ペナルティ込み）の順。同じタイムは同じ順位。再出走になった走行は数えません。</p>
+    <p class="help">ベストタイム（ペナルティ込み）の順。同じタイムは同じ順位。本目ごとの結果もペナルティ込みで、太字がベストです。</p>
   {/if}
   {#each groups as group (group.name)}
     <section aria-label={group.name ?? '総合'}>
       {#if group.name !== null}<h3>{group.name}</h3>{/if}
       <div class="scroll">
-        <table class:compact>
+        <table
+          class:compact
+          class:with-class={group.name === null && !single}
+          style:--heats={heatColumns.length}
+        >
           <colgroup>
             <col class="w-rank" />
             <col class="w-car" />
@@ -71,7 +76,7 @@
             <col />
             <col class="w-time" />
             <col class="w-gap" />
-            <col class="w-runs" />
+            {#each heatColumns as i (i)}<col class="w-heat" />{/each}
           </colgroup>
           <thead>
             <tr>
@@ -81,11 +86,12 @@
               <th>エントリー名</th>
               <th class="num">ベスト</th>
               <th class="num">差</th>
-              <th class="num runs">本数</th>
+              {#each heatColumns as i (i)}<th class="num heat">{i + 1}本目</th>{/each}
             </tr>
           </thead>
           <tbody>
             {#each group.rows as row (row.car)}
+              {@const list = heats.get(row.car) ?? []}
               <tr class:top={row.rank === 1} class:none={row.best === null}>
                 <td class="num rank">{row.rank ?? '—'}</td>
                 <td class="car">{carNumbers.label(row.car)}</td>
@@ -93,7 +99,12 @@
                 <td class="entry">{row.entry?.name ?? ''}</td>
                 <td class="num best">{row.best ? formatTime(row.best.time) : '—'}</td>
                 <td class="num">{row.gap === null || row.gap === 0 ? '' : `+${formatTime(row.gap)}`}</td>
-                <td class="num runs">{runs(row)}</td>
+                {#each heatColumns as i (i)}
+                  {@const run = list[i]}
+                  <td class="num heat" class:is-best={run !== undefined && run.id === row.best?.run}
+                    >{run ? heatText(run) : ''}</td
+                  >
+                {/each}
               </tr>
             {/each}
           </tbody>
@@ -140,12 +151,22 @@
   .scroll {
     overflow-x: auto;
   }
-  /* クラスごとの表で列の位置を揃える（名前の列だけが伸び縮みする） */
+  /*
+   * クラスごとの表で列の位置を揃える（名前の列だけが伸び縮みする）。本目の列が増えて幅が足りなければ、
+   * 名前の幅を残して表を横にスクロールする。
+   */
   table {
+    --base: 3rem + 4rem + 5.5rem + 5rem;
+    --heat: 5rem;
+    --name: 9rem;
     width: 100%;
-    max-width: 48rem;
+    min-width: calc(var(--base) + var(--name) + var(--heats) * var(--heat));
+    max-width: calc(var(--base) + 24rem + var(--heats) * var(--heat));
     table-layout: fixed;
     border-collapse: collapse;
+  }
+  table.with-class {
+    --base: 3rem + 4rem + 4rem + 5.5rem + 5rem;
   }
   .w-rank {
     width: 3rem;
@@ -162,17 +183,18 @@
   .w-gap {
     width: 5rem;
   }
-  .w-runs {
-    width: 4.5rem;
+  .w-heat {
+    width: var(--heat);
   }
-  /* スマートフォンの幅では、本数を出さない */
-  /* スマートフォンの幅では、本数を出さず、ほかの列を詰めて名前の幅を取る */
+  /* スマートフォンの幅では、列を詰めて名前の幅を取る */
   @media (max-width: 30rem) {
-    .w-runs {
-      width: 0;
+    table {
+      --base: 2.25rem + 3rem + 4.5rem + 4.25rem;
+      --heat: 4.5rem;
+      --name: 7rem;
     }
-    .runs {
-      display: none;
+    table.with-class {
+      --base: 2.25rem + 3rem + 3rem + 4.5rem + 4.25rem;
     }
     .w-rank {
       width: 2.25rem;
@@ -181,7 +203,7 @@
       width: 3rem;
     }
     .w-class {
-      width: 2.5rem;
+      width: 3rem;
     }
     .w-time {
       width: 4.5rem;
@@ -227,6 +249,13 @@
   }
   tr.top .best {
     color: var(--ok);
+  }
+  .heat {
+    color: var(--muted);
+  }
+  .heat.is-best {
+    font-weight: bold;
+    color: var(--text);
   }
   tr.none {
     color: var(--muted);

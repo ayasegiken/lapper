@@ -104,6 +104,33 @@ export function withHeats(runs: Run[]): { run: Run; heat: number | null }[] {
   })
 }
 
+/**
+ * 車ごとの、本目の順の走行（`[0]` が 1 本目）。再出走になった走行は、走り直した走行で置き換える
+ * （まだ走り直していなければ、再出走になった走行のまま）。車なしの走行は入れない。
+ */
+export function heatsByCar(runs: Run[]): Map<number, Run[]> {
+  const cars = new Map<number, Run[]>()
+  for (const { run, heat } of withHeats(runs)) {
+    if (run.car == null || heat == null) continue
+    let list = cars.get(run.car)
+    if (!list) cars.set(run.car, (list = []))
+    list[heat - 1] = run
+  }
+  return cars
+}
+
+/** いちばん多く走った車の本数（本目の列の数）。 */
+export function heatCount(heats: Map<number, Run[]>): number {
+  let max = 0
+  for (const list of heats.values()) max = Math.max(max, list.length)
+  return max
+}
+
+/** 本目の欄の結果（ペナルティ込みのタイム、MC、DNF、再出走、走行中）。 */
+export function heatText(run: Run): string {
+  return run.result.type === 'Running' ? '走行中' : resultText(run)
+}
+
 /** 今の中断で止まった（中断した時点でコース上にいた）走行。再出走にしなかった走行も含む。中断中でなければ空。 */
 export function stoppedRuns(snapshot: Snapshot): Run[] {
   const since = snapshot.outcome.suspended_since
