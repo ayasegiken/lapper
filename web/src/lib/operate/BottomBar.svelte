@@ -238,8 +238,12 @@
         <button
           type="button"
           class="toggle suspend"
-          disabled={closed}
-          title={closed ? '終了したセッションでは中断できません' : undefined}
+          disabled={closed || !timing}
+          title={closed
+            ? '終了したセッションでは中断できません'
+            : !timing
+              ? '計測していないときは中断できません'
+              : undefined}
           onclick={suspend}>中断する</button
         >
       {/if}

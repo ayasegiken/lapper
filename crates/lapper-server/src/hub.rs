@@ -323,6 +323,16 @@ impl Hub {
         }
         check_resume(&session.info, &state.log, &events, &state.numbers)?;
         check_closing(&session.info, &state.log, &events, &state.numbers, clock)?;
+        // 中断は計測しているセッションだけ（計測していなければ、止める計測がない）
+        if events
+            .iter()
+            .any(|e| matches!(e.event, Event::Suspend { .. }))
+            && self.active_session() != Some(id)
+        {
+            return Err(Error::Conflict(format!(
+                "timing is not running in session {id}; it cannot be suspended"
+            )));
+        }
         if stamped && state.clock.is_none() {
             // 計測ボックスの時刻が届いていなくても、ここからサーバーの時計でコースの時計を進める
             state.clock = Some(Clock::new(after_log.unwrap_or(0)));
@@ -1075,6 +1085,7 @@ mod tests {
             car: CarId(car),
             at,
         };
+        hub.set_active_session(Some(id)).unwrap();
         hub.append(
             id,
             numbered(
@@ -1131,6 +1142,21 @@ mod tests {
             .unwrap();
         hub.set_active_session(None).unwrap();
         assert_eq!(hub.active_session(), None);
+    }
+
+    #[test]
+    fn only_the_timed_session_can_be_suspended() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        let suspend = || numbered(0, vec![Event::Suspend { at: 0 }]);
+        assert!(matches!(
+            hub.append(id, suspend()),
+            Err(Error::Conflict(m)) if m.contains("not running")
+        ));
+        assert_eq!(hub.snapshot(id).unwrap().events, 0);
+        hub.set_active_session(Some(id)).unwrap();
+        hub.append(id, suspend()).unwrap();
+        assert!(hub.snapshot(id).unwrap().outcome.suspended_since.is_some());
     }
 
     #[test]
@@ -1220,6 +1246,7 @@ mod tests {
     fn closing_waits_for_stopped_cars_to_be_handled() {
         let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
         let id = hub.create_session(new_session()).unwrap().id;
+        hub.set_active_session(Some(id)).unwrap();
         hub.append(
             id,
             numbered(
