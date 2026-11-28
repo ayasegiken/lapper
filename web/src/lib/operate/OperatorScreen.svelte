@@ -27,6 +27,7 @@
   import { layout, panels, type PanelId } from './layout.svelte'
   import RecentPanel from './RecentPanel.svelte'
   import SettingsDialog from './SettingsDialog.svelte'
+  import ResultsDialog from './ResultsDialog.svelte'
   import SuspensionBanner from './SuspensionBanner.svelte'
   import TimingBanner from './TimingBanner.svelte'
   import TimesCompactPanel from './TimesCompactPanel.svelte'
@@ -68,6 +69,7 @@
   const STACKED_COLUMN = 360
 
   let settingsOpen = $state(false)
+  let resultsOpen = $state(false)
 
   // 開いたときに、運営パスコードを確かめる（決まっていない・覚えていない・違うなら、パスコードの画面を出す）
   $effect(() => {
@@ -176,7 +178,7 @@
 
   {#if session}
     <!-- 自動の列入れと計算の警告の知らせは、帯のすぐ上に重ねて出す（画面を押し下げると、押そうとしたものがずれるため） -->
-    <BottomBar {session} {snapshot} {connection} {timing} onSettings={() => (settingsOpen = true)}>
+    <BottomBar {session} {snapshot} {connection} {timing} onSettings={() => (settingsOpen = true)} onResults={() => (resultsOpen = true)}>
       {#snippet notice()}
         {#if snapshot}
           <AutoSkipNotice {snapshot} />
@@ -205,6 +207,7 @@
   }}
 />
 {#if session && snapshot}
+  <ResultsDialog bind:open={resultsOpen} {session} {snapshot} />
   <EntriesDialog bind:open={entriesOpen} {session} {snapshot} />
 {/if}
 {#if snapshot && keyboard.mode === 'add'}

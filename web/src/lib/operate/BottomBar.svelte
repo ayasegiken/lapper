@@ -1,6 +1,6 @@
 <!--
   運営の画面の下の帯。中央に手動の通過のボタン（押した瞬間をそのゲートの通過として記録する）、
-  左に設定を開くボタンとモード・接続の状態、右に中断の切り替え。
+  左に設定とリザルトを開くボタンとモード・接続の状態、右に中断の切り替え。
   タブレットを持ったときに親指が来る左右の角を避けて、通過のボタンは中央に寄せる。
   直前の通過の取り消し、キーボードの操作の結果、`notice`（自動の列入れの知らせ）は、あるときだけ帯の上に重ねて出す
   （帯を低く保ち、出たり消えたりしても帯の中のボタンがずれないように）。
@@ -23,6 +23,7 @@
     connection,
     timing,
     onSettings,
+    onResults,
     notice,
   }: {
     session: SessionInfo
@@ -31,6 +32,8 @@
     /** このセッションで計測している。計測していなければ、手動の通過を記録しない。 */
     timing: boolean
     onSettings: () => void
+    /** リザルト（結果の CSV など）を開く。 */
+    onResults: () => void
     /** 帯の上に重ねて出す知らせ。 */
     notice?: Snippet
   } = $props()
@@ -175,6 +178,7 @@
 
   <div class="side">
     <button type="button" class="settings" onclick={onSettings}>設定</button>
+    <button type="button" class="settings" onclick={onResults}>リザルト</button>
     <div class="status">
       {#if session.config.mode === 'Strict'}
         <span class="mode strict" title="推定をせず、通過を届いた順にそのまま割り当てるモード">大会モード</span>
@@ -254,11 +258,13 @@
     border-top: 1px solid var(--line);
     background: var(--background);
   }
+  /* 幅が足りなければ（中間の多いコースなど）、状態をボタンの下へ回す（縦に潰れないように） */
   .side {
     flex: 1 1 0;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.25rem 0.75rem;
     min-width: 0;
   }
   .settings {
@@ -285,6 +291,7 @@
     background: var(--warn-surface);
   }
   .status {
+    min-width: 7rem;
     display: flex;
     flex-wrap: wrap;
     gap: 0 0.5rem;

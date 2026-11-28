@@ -39,7 +39,7 @@
   {/if}
   <p>
     <button type="button" class="primary" disabled={busy} onclick={start}>このセッションで計測を始める</button>
-    <span class="muted">ほかのセッションで計測するときや、新しいセッションを作るときは、下の帯の「設定」から。</span>
+    <span class="muted">ほかのセッションを選ぶときや、新しいセッションを作るときは、下の帯の「設定」から。</span>
   </p>
 </section>
 
