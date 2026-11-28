@@ -56,6 +56,11 @@
   let listed = $derived(sessions.filter((s) => !s.hidden || s.id === selectedId))
   /** 表示しているセッションを終えている。 */
   let closed = $derived(snapshot?.outcome.closed_since != null)
+  /**
+   * 表示しているセッションが中断中。計測していないのに中断中なのは、中断中にサーバーを起動し直したとき
+   * （計測中かどうかは保存しないので、計測が外れる）。計測を始めると、中断中に戻る。
+   */
+  let suspended = $derived(snapshot?.outcome.suspended_since != null)
   let blocker = $derived(snapshot && !closed ? closeBlocker(snapshot) : null)
 
   function sessionName(s: SessionInfo): string {
@@ -162,9 +167,9 @@
             {#if closed}
               <span class="state">終了{snapshot.closed_at === null ? '' : `（${formatWallClock(snapshot.closed_at)}）`}</span>
             {:else if timing}
-              <span class="state on">計測中</span>
+              <span class="state on">計測中{suspended ? '（中断中）' : ''}</span>
             {:else}
-              <span class="state off">計測していません</span>
+              <span class="state off">計測していません{suspended ? '（中断中）' : ''}</span>
             {/if}
           </p>
           {#if closed}
@@ -187,6 +192,11 @@
               <p class="muted">
                 計測ボックスの通過は記録しません。計測を始めるまでの間も、エントリーリストの準備などはできます。
               </p>
+              {#if suspended}
+                <p class="note before">
+                  中断中に計測が外れています（サーバーを起動し直したときなど）。「このセッションで計測を始める」を押すと、中断中に戻ります。
+                </p>
+              {/if}
             {/if}
             <div class="row start">
               {#if !timing}
@@ -448,6 +458,9 @@
     margin: 0.5rem 0 0;
     font-size: 0.875rem;
     color: var(--warn);
+  }
+  .note.before {
+    margin: 0 0 0.75rem;
   }
   h3 {
     margin: 0 0 0.5rem;
