@@ -1,5 +1,5 @@
 <!--
-  順位。車ごとのベストタイム（ペナルティ込み）で並べ、順位、トップとの差、本目ごとの結果（1 本目、2 本目…。いちばん多く走った車の本数まで）を出す。
+  順位。車ごとのベストタイム（ペナルティ込み）で並べ、順位、トップとの差、本目ごとの結果とペナルティ（1 本目、2 本目…。いちばん多く走った車の本数まで）を出す。
   「クラス別」（クラスごとの表）と「総合」（全車の表）を切り替える（この端末に覚える）。
   タイムのない車（走ったが記録がない、まだ走っていない）は、順位を付けずに後ろへ。
 -->
@@ -7,6 +7,7 @@
   import type { Snapshot } from './bindings/Snapshot'
   import { carNumbers } from './car.svelte'
   import { formatTime } from './format'
+  import { describePenalty } from './penalty.svelte'
   import { heatCount, heatsByCar, heatText } from './run'
   import { classes, classOf, standingRows } from './standings'
 
@@ -76,17 +77,20 @@
             <col />
             <col class="w-time" />
             <col class="w-gap" />
-            {#each heatColumns as i (i)}<col class="w-heat" />{/each}
+            {#each heatColumns as i (i)}<col class="w-heat" /><col class="w-pen" />{/each}
           </colgroup>
           <thead>
             <tr>
-              <th class="num">順位</th>
-              <th>車番</th>
-              {#if group.name === null && !single}<th>クラス</th>{/if}
-              <th>エントリー名</th>
-              <th class="num">ベスト</th>
-              <th class="num">差</th>
-              {#each heatColumns as i (i)}<th class="num heat">{i + 1}本目</th>{/each}
+              <th class="num" rowspan="2">順位</th>
+              <th rowspan="2">車番</th>
+              {#if group.name === null && !single}<th rowspan="2">クラス</th>{/if}
+              <th rowspan="2">エントリー名</th>
+              <th class="num" rowspan="2">ベスト</th>
+              <th class="num" rowspan="2">差</th>
+              {#each heatColumns as i (i)}<th class="heat-head" colspan="2">{i + 1}本目</th>{/each}
+            </tr>
+            <tr>
+              {#each heatColumns as i (i)}<th class="num sub">タイム</th><th class="sub pen">ペナルティ</th>{/each}
             </tr>
           </thead>
           <tbody>
@@ -104,6 +108,7 @@
                   <td class="num heat" class:is-best={run !== undefined && run.id === row.best?.run}
                     >{run ? heatText(run) : ''}</td
                   >
+                  <td class="pen">{run ? describePenalty(run.penalty) : ''}</td>
                 {/each}
               </tr>
             {/each}
@@ -158,10 +163,11 @@
   table {
     --base: 3rem + 4rem + 5.5rem + 5rem;
     --heat: 5rem;
+    --pen: 5.5rem;
     --name: 9rem;
     width: 100%;
-    min-width: calc(var(--base) + var(--name) + var(--heats) * var(--heat));
-    max-width: calc(var(--base) + 24rem + var(--heats) * var(--heat));
+    min-width: calc(var(--base) + var(--name) + var(--heats) * (var(--heat) + var(--pen)));
+    max-width: calc(var(--base) + 24rem + var(--heats) * (var(--heat) + var(--pen)));
     table-layout: fixed;
     border-collapse: collapse;
   }
@@ -186,11 +192,15 @@
   .w-heat {
     width: var(--heat);
   }
+  .w-pen {
+    width: var(--pen);
+  }
   /* スマートフォンの幅では、列を詰めて名前の幅を取る */
   @media (max-width: 30rem) {
     table {
       --base: 2.25rem + 3rem + 4.5rem + 4.25rem;
       --heat: 4.5rem;
+      --pen: 4.5rem;
       --name: 7rem;
     }
     table.with-class {
@@ -251,6 +261,20 @@
     color: var(--ok);
   }
   .heat {
+    color: var(--muted);
+  }
+  /* 本目の見出しは、タイムとペナルティの 2 列にまたがる */
+  .heat-head {
+    text-align: center;
+  }
+  th.sub {
+    font-size: 0.75rem;
+  }
+  .pen {
+    font-size: 0.875rem;
+    color: var(--warn);
+  }
+  th.pen {
     color: var(--muted);
   }
   .heat.is-best {

@@ -1,7 +1,7 @@
 <!--
   見る人向けの画面の「タイム表」。エントリーリストに、本目ごとの結果の列を足した形。
   - 行はエントリーリストの順。エントリーリストにない車で走ったものは、その後ろに最初に走った順で。車なしの走行は出さない。
-  - 本目ごとの欄: 結果（ペナルティ込みのタイム、MC、DNF、再出走、走行中）。その下に小さく、ペナルティなしのタイムと
+  - 本目ごとに、結果とペナルティ（P×回数、MC、DNF）の 2 列。結果の欄は、結果（ペナルティ込みのタイム、MC、DNF、再出走、走行中）。その下に小さく、ペナルティなしのタイムと
     パイロンタッチの回数（ペナルティがあるとき）や、コースアウトなどの状態。
   - 時刻（スタートの時刻）や区間タイムは出さない（運営の画面のタイム表にある）。
 -->
@@ -12,6 +12,7 @@
   import { carNumbers } from './car.svelte'
   import { entryOf } from './entries'
   import { formatTime } from './format'
+  import { describePenalty } from './penalty.svelte'
   import { heatCount, heatsByCar, heatText, rawTime } from './run'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
@@ -65,14 +66,17 @@
         <col class="w-car" />
         {#if showClass}<col class="w-class" />{/if}
         <col />
-        {#each heatColumns as i (i)}<col class="w-heat" />{/each}
+        {#each heatColumns as i (i)}<col class="w-heat" /><col class="w-pen" />{/each}
       </colgroup>
       <thead>
         <tr>
-          <th>車番</th>
-          {#if showClass}<th>クラス</th>{/if}
-          <th>エントリー名</th>
-          {#each heatColumns as i (i)}<th class="num">{i + 1}本目</th>{/each}
+          <th rowspan="2">車番</th>
+          {#if showClass}<th rowspan="2">クラス</th>{/if}
+          <th rowspan="2">エントリー名</th>
+          {#each heatColumns as i (i)}<th class="heat-head" colspan="2">{i + 1}本目</th>{/each}
+        </tr>
+        <tr>
+          {#each heatColumns as i (i)}<th class="num sub">タイム</th><th class="sub pen">ペナルティ</th>{/each}
         </tr>
       </thead>
       <tbody>
@@ -91,6 +95,7 @@
                   {#if detail(run)}<small>{detail(run)}</small>{/if}
                 {/if}
               </td>
+              <td class="pen">{run ? describePenalty(run.penalty) : ''}</td>
             {/each}
           </tr>
         {/each}
@@ -114,10 +119,11 @@
   table {
     --base: 4rem;
     --heat: 5.5rem;
+    --pen: 5.5rem;
     --name: 9rem;
     width: 100%;
-    min-width: calc(var(--base) + var(--name) + var(--heats) * var(--heat));
-    max-width: calc(var(--base) + 24rem + var(--heats) * var(--heat));
+    min-width: calc(var(--base) + var(--name) + var(--heats) * (var(--heat) + var(--pen)));
+    max-width: calc(var(--base) + 24rem + var(--heats) * (var(--heat) + var(--pen)));
     table-layout: fixed;
     border-collapse: collapse;
   }
@@ -132,6 +138,23 @@
   }
   .w-heat {
     width: var(--heat);
+  }
+  .w-pen {
+    width: var(--pen);
+  }
+  /* 本目の見出しは、タイムとペナルティの 2 列にまたがる */
+  .heat-head {
+    text-align: center;
+  }
+  th.sub {
+    font-size: 0.75rem;
+  }
+  .pen {
+    font-size: 0.875rem;
+    color: var(--warn);
+  }
+  th.pen {
+    color: var(--muted);
   }
   th,
   td {
@@ -174,6 +197,7 @@
     table {
       --base: 3rem;
       --heat: 4.75rem;
+      --pen: 4.5rem;
       --name: 7rem;
     }
     table.with-class {
