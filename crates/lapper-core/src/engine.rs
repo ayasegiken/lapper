@@ -361,8 +361,8 @@ struct State<'a> {
     observed: Vec<Vec<Micros>>,
     /// 中断中なら、中断した時刻。
     suspended_since: Option<Micros>,
-    /// 終了していれば、終えた時刻と、そのときの出走待ちの列（開き直したら戻す）。
-    closed: Option<(Micros, Vec<CarId>)>,
+    /// 終了していれば、終えた時刻。
+    closed: Option<Micros>,
     /// 中断中か終了した後だったので割り当てなかった通過（`Input::passages` の添字）と、その扱い。
     held: Vec<(usize, Disposition)>,
 }
@@ -430,13 +430,14 @@ impl<'a> State<'a> {
         }
     }
 
-    /// 時刻 `t` でセッションを終える。出走待ちの列は空にして取っておき、中断も終える。
+    /// 時刻 `t` でセッションを終える。出走待ちの列は空にし（開き直しても戻さない）、中断も終える。
     /// コース上の走行は外す（報告がある走行は報告どおり）。
     fn close(&mut self, t: Micros) {
         if self.closed.is_some() {
             return;
         }
-        self.closed = Some((t, std::mem::take(&mut self.queue)));
+        self.closed = Some(t);
+        self.queue.clear();
         self.suspended_since = None;
         for run in &mut self.runs {
             if run.status == RunStatus::Running {
@@ -449,12 +450,9 @@ impl<'a> State<'a> {
         }
     }
 
-    /// 開き直す。出走待ちの列を、終えたときのものに戻す（終えている間に入れた車がいれば、その前に）。
+    /// 開き直す。出走待ちの列は空のまま（終えたときの列には戻さない）。
     fn reopen(&mut self) {
-        if let Some((_, mut queue)) = self.closed.take() {
-            queue.append(&mut self.queue);
-            self.queue = queue;
-        }
+        self.closed = None;
     }
 
     /// 列の中で `car` を `before` の前（`None` なら列の最後）に移す。
@@ -834,7 +832,7 @@ fn finish(
         passages,
         queue,
         suspended_since,
-        closed_since: closed.map(|(t, _)| t),
+        closed_since: closed,
         warnings,
     }
 }

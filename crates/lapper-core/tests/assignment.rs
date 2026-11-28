@@ -940,7 +940,7 @@ fn runs_finished_before_the_suspension_are_kept() {
 }
 
 #[test]
-fn closing_holds_passages_and_reopening_restores_the_queue() {
+fn closing_holds_passages_and_empties_the_queue_for_good() {
     let mut log = Log::default();
     for car in 1..=3 {
         log.queue(car, 0.0);
@@ -967,13 +967,14 @@ fn closing_holds_passages_and_reopening_restores_the_queue() {
         );
     }
 
+    // 開き直しても、終えたときの列には戻さない
     log.push(Event::Reopen { at: s(80.0) });
     let b = log.pass(S, 90.0);
     let outcome = compute(&two_intermediates(), &log.events, None);
     assert_eq!(outcome.closed_since, None);
     assert_eq!(outcome.suspended_since, None);
-    assert_eq!(run_of(&outcome, b).car, Some(CarId(2)));
-    assert_eq!(outcome.queue, vec![CarId(3)]);
+    assert!(outcome.queue.is_empty());
+    assert_eq!(run_of(&outcome, b).car, None);
 }
 
 #[test]

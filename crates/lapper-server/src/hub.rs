@@ -1228,13 +1228,13 @@ mod tests {
         assert_eq!(snapshot.outcome.runs.len(), 1);
         assert_eq!(snapshot.outcome.runs[0].penalty.pylons, 1);
 
-        // 開き直すと、列が戻り、計測を始められる
+        // 開き直すと計測を始められる。終えたときの列には戻さない
         let reopen = |seq| numbered(seq, vec![Event::Reopen { at: 100 * SECOND }]);
         hub.append(id, reopen(7)).unwrap();
         let snapshot = hub.snapshot(id).unwrap();
         assert_eq!(snapshot.outcome.closed_since, None);
         assert_eq!(snapshot.closed_at, None);
-        assert_eq!(snapshot.outcome.queue, vec![CarId(8)]);
+        assert!(snapshot.outcome.queue.is_empty());
         assert!(matches!(
             hub.append(id, reopen(8)),
             Err(Error::Conflict(m)) if m.contains("not closed")
@@ -1306,13 +1306,10 @@ mod tests {
         let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
         let snapshot = hub.snapshot(id).unwrap();
         assert_eq!(snapshot.closed_at, Some(closed_at));
-        // 開き直すと、終えたときの列に戻してから補充する
+        // 開き直すと、空の列に補充する。終えたときに列にいた車（1 と 2）は、この本目で並び済みなので入れ直さない
         hub.append(id, numbered(1, vec![Event::Reopen { at: 0 }]))
             .unwrap();
-        assert_eq!(
-            hub.snapshot(id).unwrap().outcome.queue,
-            [CarId(1), CarId(2), CarId(3)]
-        );
+        assert_eq!(hub.snapshot(id).unwrap().outcome.queue, [CarId(3)]);
         drop(hub);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));

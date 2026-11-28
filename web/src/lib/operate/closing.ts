@@ -52,7 +52,7 @@ export function closeSession(session: SessionInfo, snapshot: Snapshot): boolean 
     const warning = [
       `出走待ちの列に、まだ ${queue.length} 台います（${cars}）。`,
       '',
-      '終了すると、出走待ちの列を空にします（開き直すと、今の列に戻ります）。',
+      '終了すると、出走待ちの列を空にします（開き直しても、今の列には戻りません）。',
       'それでも終了しますか？',
     ]
     if (!confirm(warning.join('\n'))) return false
@@ -66,7 +66,7 @@ export function reopenSession(session: SessionInfo): boolean {
   const lines = [
     `「${session.id}. ${session.name}」を開き直しますか？`,
     '',
-    '・出走待ちの列は、終了したときのものに戻ります。',
+    '・出走待ちの列は空のままです（終了したときの列には戻りません）。',
     '・計測は止まったままです。計測するときは「このセッションで計測を始める」を押してください。',
   ]
   if (!confirm(lines.join('\n'))) return false
