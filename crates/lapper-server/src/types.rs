@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use lapper_core::{CarId, Config, Course, Event, GateId, Micros, Mode, Outcome, Standing};
+use lapper_core::{CarId, Config, Course, Event, GateId, Micros, Mode, Outcome, Penalty, Standing};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -93,6 +93,11 @@ pub struct NumberedEvent {
     /// 送り直したときに、送り直した時刻ではなく操作した時刻にするため。JSON では省略できる（省略すると 0）。
     #[serde(default)]
     pub age_ms: u32,
+    /// `SetPenalty` のとき、送り手が見ていたその走行のペナルティ（置き換える前の値）。今の値と違えば、ほかの送り手が先に
+    /// 変えたので断る（409。2 つの端末で同時に「＋」を押して 1 回分になったり、ほかの端末の変更を黙って上書きしたりしないように）。
+    /// `null` なら確かめない。JSON では省略できる（省略すると `null`）。
+    #[serde(default)]
+    pub penalty_before: Option<Penalty>,
 }
 
 /// 追記の結果。

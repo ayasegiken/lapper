@@ -16,6 +16,10 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
   [/the operator passcode must be ASCII/, () => '運営パスコードは半角の英数字と記号で入れてください（空白は使えません）'],
   [/the operator passcode must be (\d+) to (\d+) characters/, (min, max) => `運営パスコードは ${min}〜${max} 文字です`],
   [/the operator passcode was changed by someone else/, () => 'ほかの端末が先に運営パスコードを決めました（変えました）'],
+  [
+    /the penalty of run (\d+) was changed by someone else/,
+    (run) => `ほかの端末が先に、通過記録 No.${run} の走行のペナルティを変えました。今の値を確かめてから、押し直してください`,
+  ],
   [/session name is empty/, () => 'セッションの名前を入れてください'],
   [/session name is longer than (\d+) characters/, (max) => `セッションの名前が ${max} 文字を超えています`],
   [/car number "(.*)" is entered twice/, (number) => `#${number} がエントリーリストに 2 回あります`],

@@ -2,6 +2,8 @@
 //
 // ペナルティは置き換えで送る（`SetPenalty`）。結果に反映される前に続けて押すと、古い値に重ねた同じ値を送ってしまうので、
 // 送った値を覚えておき、反映されるまではそれに重ねる。
+// 置き換える前に見ていた値も送り、サーバーの値と違えば断られる（ほかの端末が先に変えた。2 つの端末で同時に「＋」を
+// 押して 1 回分になるのを、黙って通さない）。断られた理由は画面の上に出る。
 
 import type { Penalty } from './bindings/Penalty'
 import type { Run } from './bindings/Run'
@@ -17,8 +19,9 @@ class Penalties {
   }
 
   set(session: number, run: Run, penalty: Penalty) {
+    const before = this.current(session, run)
     this.#pending[key(session, run)] = penalty
-    outbox.send(session, [{ event: { type: 'SetPenalty', run: run.id, penalty } }])
+    outbox.send(session, [{ event: { type: 'SetPenalty', run: run.id, penalty }, penaltyBefore: before }])
   }
 
   /** 結果に反映された値と、断られた操作の値を忘れる。 */

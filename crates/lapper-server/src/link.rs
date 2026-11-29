@@ -140,6 +140,7 @@ fn record(hub: &Hub, linked: &Linked, seq: u64, input: u16, time: Micros) -> boo
             at_now: false,
             new_id: true,
             age_ms: 0,
+            penalty_before: None,
         }],
     };
     match hub.append(session, append) {

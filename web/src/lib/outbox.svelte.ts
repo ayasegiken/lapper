@@ -5,6 +5,7 @@
 
 import type { AppendEvents } from './bindings/AppendEvents'
 import type { Event } from './bindings/Event'
+import type { Penalty } from './bindings/Penalty'
 import { describeError } from './errors'
 import { operator } from './operator.svelte'
 
@@ -12,11 +13,13 @@ import { operator } from './operator.svelte'
  * 送る操作。
  * - `atNow`: イベントの時刻（`at`、通過記録なら `time`）を、サーバーが操作した時点のコースの時刻で置き換える。
  * - `newId`: 通過記録の ID を、サーバーがまだ使われていない ID で置き換える。
+ * - `penaltyBefore`: `SetPenalty` で、置き換える前に見ていた値。サーバーの今の値と違えば断られる（ほかの端末が先に変えた）。
  */
 export interface Operation {
   event: Event
   atNow?: boolean
   newId?: boolean
+  penaltyBefore?: Penalty
 }
 
 interface Request {
@@ -55,6 +58,7 @@ class Outbox {
       at_now: op.atNow ?? false,
       new_id: op.newId ?? false,
       age_ms: 0,
+      penalty_before: op.penaltyBefore ?? null,
     }))
     this.#queue.push({
       session,

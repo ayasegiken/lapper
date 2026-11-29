@@ -210,6 +210,7 @@ async fn passages_go_to_the_open_session() {
                 at_now: true,
                 new_id: false,
                 age_ms: 0,
+                penalty_before: None,
             }],
         },
     )
@@ -292,6 +293,7 @@ async fn a_box_in_a_new_session_keeps_its_own_clock() {
                 at_now: true,
                 new_id: false,
                 age_ms: 0,
+                penalty_before: None,
             }],
         },
     )
@@ -334,6 +336,7 @@ async fn a_box_restarted_before_its_first_passage_continues_the_course_clock() {
                 at_now: true,
                 new_id: false,
                 age_ms: 0,
+                penalty_before: None,
             }],
         },
     )

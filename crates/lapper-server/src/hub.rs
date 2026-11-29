@@ -163,6 +163,7 @@ impl Hub {
                     at_now: true,
                     new_id: false,
                     age_ms: 0,
+                    penalty_before: None,
                 }],
             },
         )?;
@@ -452,6 +453,7 @@ impl Hub {
         {
             return Err(Error::BadRequest("heat starts at 1".into()));
         }
+        check_penalties(&state.log, &events)?;
         check_resume(&session.info, &state.log, &events, &state.numbers)?;
         // 中断は開いているセッションだけ（開いていなければ、止める計測がない）
         if events
@@ -601,6 +603,7 @@ impl Hub {
                 at_now: false,
                 new_id: false,
                 age_ms: 0,
+                penalty_before: None,
             })
             .collect();
         // 先にイベントを保存する。状態の保存の前に止まっても、この本目で入れた車は次の補充で飛ばすので二重に入らない
@@ -857,6 +860,36 @@ pub fn box_source(box_id: &str, boot: &str) -> String {
     format!("{box_id}/{boot}")
 }
 
+/// `penalty_before` のある `SetPenalty` が、その直前の時点（ログとそれまでのイベント）の走行のペナルティと違う値を
+/// 見ていたら断る（ほかの送り手が先に変えた）。
+fn check_penalties(log: &[Event], events: &[NumberedEvent]) -> Result<()> {
+    for (i, numbered) in events.iter().enumerate() {
+        let (Event::SetPenalty { run, .. }, Some(before)) =
+            (&numbered.event, numbered.penalty_before)
+        else {
+            continue;
+        };
+        // 走行のペナルティは、その走行への最後の SetPenalty（なければ、なし）
+        let current = events[..i]
+            .iter()
+            .rev()
+            .map(|e| &e.event)
+            .chain(log.iter().rev())
+            .find_map(|event| match event {
+                Event::SetPenalty { run: r, penalty } if r == run => Some(*penalty),
+                _ => None,
+            })
+            .unwrap_or_default();
+        if current != before {
+            return Err(Error::Conflict(format!(
+                "the penalty of run {} was changed by someone else",
+                run.0.0
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// 要求の中に `Resume` があれば、その直前の時点（ログとそれまでのイベント）で中断中かつ再出走の処理が終わっていない
 /// 走行があるときに断る。
 fn check_resume(
@@ -1089,6 +1122,7 @@ mod tests {
                     at_now: false,
                     new_id: false,
                     age_ms: 0,
+                    penalty_before: None,
                 })
                 .collect(),
         }
@@ -1326,6 +1360,46 @@ mod tests {
             hub.append(id, numbered(1, vec![Event::Suspend { at: 0 }])),
             Err(Error::Conflict(m)) if m.contains("not open")
         ));
+    }
+
+    #[test]
+    fn a_penalty_changed_by_another_terminal_is_refused() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.append(id, numbered(0, vec![pass(1, S, SECOND)]))
+            .unwrap();
+        let pylons = |pylons| Penalty {
+            pylons,
+            ..Penalty::default()
+        };
+        // 送り手 a と b が、どちらもパイロンタッチ 0 回を見て「＋」を押した
+        let set = |source: &str, seq, before, after| AppendEvents {
+            source: source.into(),
+            events: vec![NumberedEvent {
+                seq,
+                event: Event::SetPenalty {
+                    run: RunId(PassageId(1)),
+                    penalty: pylons(after),
+                },
+                at_now: false,
+                new_id: false,
+                age_ms: 0,
+                penalty_before: Some(pylons(before)),
+            }],
+        };
+        hub.append(id, set("a", 0, 0, 1)).unwrap();
+        assert!(matches!(
+            hub.append(id, set("b", 0, 0, 1)),
+            Err(Error::Conflict(m)) if m.contains("changed by someone else")
+        ));
+        // 今の値を見て押し直せば入る。同じ要求の中で続けて変えるのも、前の値に重ねる
+        let mut twice = set("b", 1, 1, 2);
+        twice.events.push(NumberedEvent {
+            seq: 2,
+            ..set("b", 2, 2, 3).events.remove(0)
+        });
+        hub.append(id, twice).unwrap();
+        assert_eq!(hub.snapshot(id).unwrap().outcome.runs[0].penalty, pylons(3));
     }
 
     #[test]

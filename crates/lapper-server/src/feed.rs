@@ -55,6 +55,7 @@ pub async fn feed(hub: Arc<Hub>, session: i64, sim: Simulation, speed: f64) -> R
                     at_now: false,
                     new_id: false,
                     age_ms: 0,
+                    penalty_before: None,
                 })
                 .collect();
             hub.append(
