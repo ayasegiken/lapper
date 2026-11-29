@@ -118,6 +118,8 @@
     color: var(--muted);
   }
   .scroll {
+    /* 見出しの隠した文字の位置の基準（表の外に出てページの端を広げ、画面ごと横にずれないように） */
+    position: relative;
     overflow-x: auto;
   }
   table {
