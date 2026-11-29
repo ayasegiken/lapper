@@ -16,13 +16,20 @@
   import { carLabel, carNumbers } from '../car.svelte'
   import { edgeScroll, scrollParent } from '../dragScroll'
   import { awaitingRerun, dnsByCar, heatsByCar } from '../run'
+  import { outbox } from '../outbox.svelte'
   import { cancelDns, enqueue as enqueueCar, markDns } from './actions'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
   let auto = $derived(snapshot.auto_queue)
   let entries = $derived(snapshot.entries)
-  let queued = $derived(new Set(snapshot.outcome.queue))
+  /** 「列へ」で送って、結果に反映されるのを待っている車（続けて押して二重に入れないように）。送り終えたら空にする。 */
+  let sending = $state.raw(new Set<number>())
+  $effect(() => {
+    if (outbox.pending === 0) sending = new Set()
+  })
+  /** 列にいる車（送っている車を含む）。 */
+  let queued = $derived(new Set([...snapshot.outcome.queue, ...sending]))
   /** この本目ですでに列に入れた車（自動の列入れは飛ばす）。 */
   let thisHeat = $derived(new Set(auto.this_heat))
   /** 車ごとの走行の数（再出走になった走行は数えない）。 */
@@ -75,6 +82,8 @@
   }
 
   function enqueue(car: number) {
+    if (queued.has(car)) return
+    sending = new Set([...sending, car])
     enqueueCar(session, car)
   }
 
