@@ -19,17 +19,23 @@ pub const MAX_RUN_TIME: std::ops::RangeInclusive<Micros> = SECOND..=3600 * SECON
 /// 同時走行の上限の上限。
 pub const MAX_ON_COURSE: usize = 50;
 
+/// セッションの名前を確かめる（空でなく、[`MAX_NAME_LEN`] 文字まで）。画面から作るとき、API で作るとき、読み込むときに使う。
+pub fn check_name(name: &str) -> Result<()> {
+    if name.trim().is_empty() {
+        return Err(Error::BadRequest("session name is empty".into()));
+    }
+    if name.chars().count() > MAX_NAME_LEN {
+        return Err(Error::BadRequest(format!(
+            "session name is longer than {MAX_NAME_LEN} characters"
+        )));
+    }
+    Ok(())
+}
+
 /// 設定を確かめて、計測ロジックの設定を作る。
 pub fn config(setup: &SessionSetup) -> Result<Config> {
     let bad = |message: String| Err(Error::BadRequest(message));
-    if setup.name.trim().is_empty() {
-        return bad("session name is empty".into());
-    }
-    if setup.name.chars().count() > MAX_NAME_LEN {
-        return bad(format!(
-            "session name is longer than {MAX_NAME_LEN} characters"
-        ));
-    }
+    check_name(&setup.name)?;
     if setup.intermediates > MAX_INTERMEDIATES {
         return bad(format!("intermediates must be 0 to {MAX_INTERMEDIATES}"));
     }

@@ -83,7 +83,7 @@ HTTP では `POST /api/sessions/{id}/clock`）。最大走行時間などの時�
 | GET | `/api/operator` | | `OperatorStatus`（運営パスコードを決めてあるか、付いていたパスコードが合っているか） |
 | PUT | `/api/operator/passcode` | `SetPasscode` | 204（運営パスコードを決める・変える。変えるときは今のパスコードを付ける） |
 | GET | `/api/sessions` | | `SessionInfo[]`（新しい順） |
-| POST | `/api/sessions` | `NewSession` | `SessionInfo`（201） |
+| POST | `/api/sessions` | `NewSession` | `SessionInfo`（201。名前は空でなく、100 文字まで） |
 | POST | `/api/sessions/setup` | `SessionSetup` | `SessionInfo`（201。コースは計測ボックスの標準の入力端子の割り当てで作る。値の範囲は「新しいセッション」） |
 | GET | `/api/sessions/{id}` | | `SessionInfo` |
 | PUT | `/api/sessions/{id}/hidden` | `SetHidden` | `SessionInfo`（一覧から隠す・戻す。開いているセッションを隠すときは 409） |
@@ -205,7 +205,7 @@ HTTP では `POST /api/sessions/{id}/clock`）。最大走行時間などの時�
 データベースの版 7 と同じく、同じ時刻の `Resume` として読む（「データベースの形式」）。次の場合は 400 で断り、何も保存しない。
 
 - `format` が違う、`version` がこのサーバーの読める版でない（ほかの欄より先に確かめる）、形が違う
-- 名前が空、同じ送り手と番号のイベントが 2 つある、送り手が空
+- 名前が空か 100 文字を超える、同じ送り手と番号のイベントが 2 つある、送り手が空
 - 車番の対応がおかしい（前後に空白がある、数字だけの車番、同じ車番か車が 2 つある）
 - エントリーリストがおかしい（同じ車が 2 回、名前やクラスが長すぎる・前後に空白がある、多すぎる）
 - 自動の列入れの状態が範囲の外（列に保つ台数、次に見るエントリーの位置、本目を始めたときのログの長さ）

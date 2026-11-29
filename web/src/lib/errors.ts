@@ -17,6 +17,7 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
   [/the operator passcode must be (\d+) to (\d+) characters/, (min, max) => `運営パスコードは ${min}〜${max} 文字です`],
   [/the operator passcode was changed by someone else/, () => 'ほかの端末が先に運営パスコードを決めました（変えました）'],
   [/session name is empty/, () => 'セッションの名前を入れてください'],
+  [/session name is longer than (\d+) characters/, (max) => `セッションの名前が ${max} 文字を超えています`],
   [/car number "(.*)" is entered twice/, (number) => `#${number} がエントリーリストに 2 回あります`],
   [/car number is empty/, () => '車番が空です'],
   // 名前やクラスが長すぎるときの理由も「car number "…" is longer than」を含むので、車番の長さより先に見る

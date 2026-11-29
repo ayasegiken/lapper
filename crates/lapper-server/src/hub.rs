@@ -171,9 +171,7 @@ impl Hub {
     }
 
     pub fn create_session(&self, new: NewSession) -> Result<SessionInfo> {
-        if new.name.trim().is_empty() {
-            return Err(Error::BadRequest("session name is empty".into()));
-        }
+        crate::setup::check_name(&new.name)?;
         let gate_names = new
             .gate_names
             .unwrap_or_else(|| default_gate_names(&new.config.course));
@@ -992,9 +990,7 @@ pub fn check_export_header(format: &str, version: Option<u64>) -> Result<()> {
 fn check_export(export: &SessionExport) -> Result<()> {
     use crate::types::MAX_QUEUE_DEPTH;
     check_export_header(&export.format, Some(export.version.into()))?;
-    if export.name.trim().is_empty() {
-        return Err(Error::BadRequest("session name is empty".into()));
-    }
+    crate::setup::check_name(&export.name)?;
     let mut sent = std::collections::BTreeSet::new();
     for e in &export.events {
         if e.source.trim().is_empty() {
@@ -1708,6 +1704,13 @@ mod tests {
                     ..export.clone()
                 },
             ),
+            (
+                "long name",
+                SessionExport {
+                    name: "あ".repeat(crate::setup::MAX_NAME_LEN + 1),
+                    ..export.clone()
+                },
+            ),
             ("same event twice", {
                 let mut e = export.clone();
                 e.events.push(e.events[0].clone());
@@ -1742,6 +1745,24 @@ mod tests {
         }
         assert_eq!(hub.sessions().len(), 1);
         assert!(matches!(hub.export_session(99), Err(Error::NotFound)));
+    }
+
+    #[test]
+    fn session_names_are_limited_when_created_through_the_api() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        for name in [" ".to_string(), "あ".repeat(crate::setup::MAX_NAME_LEN + 1)] {
+            let new = NewSession {
+                name,
+                ..new_session()
+            };
+            assert!(matches!(hub.create_session(new), Err(Error::BadRequest(_))));
+        }
+        let longest = NewSession {
+            name: "あ".repeat(crate::setup::MAX_NAME_LEN),
+            ..new_session()
+        };
+        assert!(hub.create_session(longest).is_ok());
+        assert_eq!(hub.sessions().len(), 1);
     }
 
     fn input(number: &str) -> EntryInput {
