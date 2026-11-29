@@ -391,6 +391,18 @@ impl Hub {
         }
         let session = self.get(id)?;
         let mut state = session.state.lock().unwrap();
+        // 届き済みの番号のイベント（送り直し）は、確かめる前に除く（記録した後で、セッションを閉じるなどして状況が
+        // 変わっていても、記録済みのものは断らない）
+        {
+            let store = self.store.lock().unwrap();
+            let mut fresh = Vec::with_capacity(events.len());
+            for numbered in events {
+                if !store.received(id, &source, numbered.seq)? {
+                    fresh.push(numbered);
+                }
+            }
+            events = fresh;
+        }
         let clock = state.clock.map(|clock| clock.running());
         let after_log = state.after_log();
         let mut next_id = state.next_passage_id();
@@ -1264,6 +1276,25 @@ mod tests {
         hub.set_open_session(Some(id)).unwrap();
         hub.append(id, suspend()).unwrap();
         assert!(hub.snapshot(id).unwrap().outcome.suspended_since.is_some());
+    }
+
+    #[test]
+    fn resent_events_are_ignored_before_they_are_checked() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.set_open_session(Some(id)).unwrap();
+        let suspend = || numbered(0, vec![Event::Suspend { at: 0 }]);
+        hub.append(id, suspend()).unwrap();
+        // 応答が届かないうちに、ほかの端末が閉じた。送り直しは、記録済みなので断らずに無視する
+        hub.set_open_session(None).unwrap();
+        let appended = hub.append(id, suspend()).unwrap();
+        assert_eq!(appended.accepted, 0);
+        assert_eq!(hub.snapshot(id).unwrap().events, 1);
+        // 届いていない番号の中断は断る
+        assert!(matches!(
+            hub.append(id, numbered(1, vec![Event::Suspend { at: 0 }])),
+            Err(Error::Conflict(m)) if m.contains("not open")
+        ));
     }
 
     #[test]

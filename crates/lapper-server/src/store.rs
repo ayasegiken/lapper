@@ -431,6 +431,18 @@ impl Store {
         Ok(())
     }
 
+    /// 送り手 `source` の番号 `seq` のイベントが、もうセッションに届いているか。
+    pub fn received(&self, session: i64, source: &str, seq: u64) -> Result<bool> {
+        // 保存できない大きさの番号は、届いていない（追記で断る）
+        let Ok(seq) = i64::try_from(seq) else {
+            return Ok(false);
+        };
+        let mut select = self.conn.prepare_cached(
+            "SELECT 1 FROM events WHERE session_id = ?1 AND source = ?2 AND source_seq = ?3",
+        )?;
+        Ok(select.exists(params![session, source, seq])?)
+    }
+
     /// セッションのイベントの送り手（重複なし）。
     pub fn sources(&self, session: i64) -> Result<Vec<String>> {
         let mut select = self
