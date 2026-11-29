@@ -58,10 +58,15 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
 
 /** サーバーの断った理由の、画面での説明。 */
 export function describeError(message: string): string {
+  return knownError(message) ?? message.trim()
+}
+
+/** サーバーの断った理由が日本語にできるものなら、その説明（できなければ `null`）。 */
+export function knownError(message: string): string | null {
   const text = message.trim()
   for (const [pattern, describe] of MESSAGES) {
     const match = pattern.exec(text)
     if (match) return describe(...match.slice(1))
   }
-  return text
+  return null
 }

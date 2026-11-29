@@ -11,7 +11,7 @@ import type { SessionExport } from './bindings/SessionExport'
 import type { SessionInfo } from './bindings/SessionInfo'
 import type { SessionSetup } from './bindings/SessionSetup'
 import type { Snapshot } from './bindings/Snapshot'
-import { describeError } from './errors'
+import { describeError, knownError } from './errors'
 import { operator } from './operator.svelte'
 
 export async function fetchSessions(): Promise<SessionInfo[]> {
@@ -65,7 +65,14 @@ export async function importSession(json: string): Promise<SessionInfo> {
   if (!response.ok) {
     const text = await response.text().catch(() => '')
     if (response.status === 401) operator.rejected(text)
-    throw new Error(text ? describeError(text) : `POST /api/sessions/import: ${response.status}`)
+    // 中身の確かめで断られた理由は、手で書き換えたか壊れたファイルでしか出ないので、一つずつ訳さずにまとめて出す
+    const reason =
+      response.status === 400 && text && knownError(text) === null
+        ? `ファイルの中身におかしいところがあります。理由: ${text.trim()}`
+        : text
+          ? describeError(text)
+          : `POST /api/sessions/import: ${response.status}`
+    throw new Error(reason)
   }
   return response.json()
 }
