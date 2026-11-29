@@ -84,6 +84,8 @@ struct State {
     auto_skipped: Option<AutoSkipped>,
     /// 計測ボックスの時刻に足す時間（送り手「ボックスの ID / 起動の ID」ごと。[`Hub::box_time`]）。保存しない。
     box_offsets: BTreeMap<String, Micros>,
+    /// これまでの ID は、ほかの送り手が使う予定（[`Hub::reserve_passage_ids`]）。保存しない。
+    reserved_passage_id: u64,
 }
 
 /// コースの時計のある時刻と、それが分かったときのサーバーの時刻。
@@ -654,6 +656,15 @@ impl Hub {
             .collect()
     }
 
+    /// セッション `id` の通過記録の ID を `last` まで、ほかの送り手が使う予定にする（シミュレーターが、ID を付けた通過を
+    /// 後から流し込むため）。サーバーが付ける ID（手動の通過、計測ボックスの通過）は、その後の ID にする。保存しない。
+    pub fn reserve_passage_ids(&self, id: i64, last: PassageId) -> Result<()> {
+        let session = self.get(id)?;
+        let mut state = session.state.lock().unwrap();
+        state.reserved_passage_id = state.reserved_passage_id.max(last.0);
+        Ok(())
+    }
+
     /// 計測ボックスの時刻を、セッション `id` のコースの時計の時刻にする。
     ///
     /// ボックスの時計は起動からの時間なので、セッションの途中でボックスを起動し直すと、時刻が前の通過より前に戻る。
@@ -760,6 +771,7 @@ impl Session {
             numbers,
             auto_skipped: None,
             box_offsets: BTreeMap::new(),
+            reserved_passage_id: 0,
         };
         let snapshot = Arc::new(calculate(&info, &state));
         Session {
@@ -809,7 +821,7 @@ impl State {
             .max()
     }
 
-    /// まだ使われていない通過記録の ID（今ある最大の ID の次）。
+    /// まだ使われていない通過記録の ID（今ある最大の ID と、使う予定の ID の次）。
     fn next_passage_id(&self) -> PassageId {
         let max = self
             .log
@@ -818,8 +830,9 @@ impl State {
                 Event::Passage(passage) => Some(passage.id.0),
                 _ => None,
             })
-            .max();
-        PassageId(max.map_or(1, |id| id + 1))
+            .max()
+            .unwrap_or(0);
+        PassageId(max.max(self.reserved_passage_id) + 1)
     }
 }
 
@@ -2009,5 +2022,39 @@ mod tests {
         );
         bad.events[0].new_id = true;
         assert!(matches!(hub.append(id, bad), Err(Error::BadRequest(_))));
+    }
+
+    #[test]
+    fn manual_passages_skip_ids_reserved_for_the_simulator() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        // シミュレーターは、通過 1〜20 の ID を使う予定。今届いているのは 1 だけ
+        hub.reserve_passage_ids(id, PassageId(20)).unwrap();
+        hub.append(id, numbered(0, vec![pass(1, S, 10 * SECOND)]))
+            .unwrap();
+        let mut manual = numbered(
+            1,
+            vec![Event::Passage(Passage {
+                id: PassageId(0),
+                gate: G,
+                time: 0,
+                source: PassageSource::Manual,
+            })],
+        );
+        manual.events[0].at_now = true;
+        manual.events[0].new_id = true;
+        hub.append(id, manual).unwrap();
+        // 手動の通過は、シミュレーターの後で届く ID と重ならない
+        hub.append(id, numbered(2, vec![pass(2, G, 70 * SECOND)]))
+            .unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        let mut ids: Vec<u64> = snapshot.outcome.passages.iter().map(|p| p.id.0).collect();
+        ids.sort();
+        assert_eq!(ids, [1, 2, 21]);
+        assert!(
+            snapshot.outcome.warnings.is_empty(),
+            "{:?}",
+            snapshot.outcome.warnings
+        );
     }
 }
