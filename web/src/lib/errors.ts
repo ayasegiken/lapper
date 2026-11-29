@@ -19,12 +19,7 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
   [/session name is empty/, () => 'セッションの名前を入れてください'],
   [/car number "(.*)" is entered twice/, (number) => `#${number} がエントリーリストに 2 回あります`],
   [/car number is empty/, () => '車番が空です'],
-  [/car number "(.*)" is longer than (\d+) characters/, (number, max) => `車番「${number}」が ${max} 文字を超えています`],
-  [/car number "(.*)" has a control character/, (number) => `車番「${number}」に使えない文字があります`],
-  [/too many car numbers/, () => 'このセッションで使った車番が多すぎます'],
-  [/car (\d+) is entered twice/, (car) => `#${car} がエントリーリストに 2 回あります`],
-  [/car (\d+) is not an entry/, (car) => `#${car} はエントリーリストにありません`],
-  [/too many entries: (\d+) \(at most (\d+)\)/, (count, max) => `エントリーが多すぎます（${count} 台。${max} 台まで）`],
+  // 名前やクラスが長すぎるときの理由も「car number "…" is longer than」を含むので、車番の長さより先に見る
   [
     /name or class of car number "(.*)" is longer than (\d+) characters/,
     (number, max) => `#${number} のエントリー名かクラスが ${max} 文字を超えています`,
@@ -33,6 +28,12 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
     /name or class of car (\d+) is longer than (\d+) characters/,
     (car, max) => `#${car} のエントリー名かクラスが ${max} 文字を超えています`,
   ],
+  [/car number "(.*)" is longer than (\d+) characters/, (number, max) => `車番「${number}」が ${max} 文字を超えています`],
+  [/car number "(.*)" has a control character/, (number) => `車番「${number}」に使えない文字があります`],
+  [/too many car numbers/, () => 'このセッションで使った車番が多すぎます'],
+  [/car (\d+) is entered twice/, (car) => `#${car} がエントリーリストに 2 回あります`],
+  [/car (\d+) is not an entry/, (car) => `#${car} はエントリーリストにありません`],
+  [/too many entries: (\d+) \(at most (\d+)\)/, (count, max) => `エントリーが多すぎます（${count} 台。${max} 台まで）`],
   [/depth must be 1 to (\d+)/, (max) => `列に保つ台数は 1〜${max} 台です`],
   [/not a lapper session export/, () => 'lapper のセッションの書き出しのファイルではありません'],
   [
