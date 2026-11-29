@@ -2,7 +2,8 @@
   運営の画面の「エントリーリスト」。自動の列入れの状態（何本目か、次に入れる車）と、エントリーの一覧。
   一覧の中の「ここから列に入れる」の棒が、自動の列入れで次に見る位置。自動で列に入れると 1 つずつ下がり、
   取っ手をつかんで上下に動かすと、どこから入れるかを手で変えられる。一覧から車を手で列に入れることもできる。
-  「DNS」で、その車の次の本目を DNS（出走しない）にする（列にいれば外す）。DNS にした本目の印を押すと取り消せる。
+  「DNS」で、その車の次の本目を DNS（出走しない）にする（列にいれば外す）。中断で止まって再出走を待っている車なら、
+  その本目を DNS にする（再出走を決める前はできない）。DNS にした本目の印を押すと取り消せる。
   自動の列入れの切り替えとエントリーリストの編集は、設定（AutoQueueSettings、EntriesDialog）で行う。
 -->
 <script lang="ts">
@@ -14,7 +15,7 @@
   import { entryOf } from '../entries'
   import { carLabel, carNumbers } from '../car.svelte'
   import { edgeScroll, scrollParent } from '../dragScroll'
-  import { dnsByCar, heatsByCar } from '../run'
+  import { awaitingRerun, dnsByCar, heatsByCar } from '../run'
   import { cancelDns, enqueue as enqueueCar, markDns } from './actions'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
@@ -36,9 +37,17 @@
   /** 車ごとの、DNS にした本目。 */
   let dns = $derived(dnsByCar(snapshot.outcome.dns))
   let heats = $derived(heatsByCar(snapshot.outcome.runs, snapshot.outcome.dns))
-  /** 車の次の本目（走った本目と DNS にした本目のうち、いちばん後の次）。 */
-  function heatAfter(car: number): number {
-    return (heats.get(car)?.length ?? 0) + 1
+  /** 中断で止まって、まだ再出走を決めていない車（決めるまで DNS にはできない）。 */
+  let undecided = $derived(new Set(awaitingRerun(snapshot).map((run) => run.car)))
+  /** 再出走を待っている本目（その車の最後の本目が、中断で止まったまま）。なければ `null`。 */
+  function rerunHeat(car: number): number | null {
+    const list = heats.get(car) ?? []
+    const last = list.at(-1)
+    return last !== undefined && last !== 'DNS' && last.result.type === 'Rerun' ? list.length : null
+  }
+  /** DNS にする本目。再出走を待っていればその本目、でなければ次の本目（走った本目と DNS にした本目のうち、いちばん後の次）。 */
+  function dnsHeat(car: number): number {
+    return rerunHeat(car) ?? (heats.get(car)?.length ?? 0) + 1
   }
 
   let busy = $state(false)
@@ -266,9 +275,14 @@
           <button
             type="button"
             class="dns-button"
-            title="次の本目を DNS（出走しない）にする"
-            aria-label="{carLabel(entry.car)} の {heatAfter(entry.car)} 本目を DNS にする"
-            onclick={() => markDns(session, entry.car, heatAfter(entry.car), queued.has(entry.car))}
+            title={undecided.has(entry.car)
+              ? '中断で止まった車です。中断中の帯で再出走を決めてから DNS にできます'
+              : rerunHeat(entry.car) !== null
+                ? `再出走を待っている ${dnsHeat(entry.car)} 本目を DNS（出走しない）にする`
+                : '次の本目を DNS（出走しない）にする'}
+            aria-label="{carLabel(entry.car)} の {dnsHeat(entry.car)} 本目を DNS にする"
+            disabled={undecided.has(entry.car)}
+            onclick={() => markDns(session, entry.car, dnsHeat(entry.car), queued.has(entry.car))}
             >DNS</button
           >
         </span>

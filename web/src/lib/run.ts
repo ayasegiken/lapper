@@ -104,6 +104,7 @@ export function dnsByCar(dns: Dns[]): Map<number, Set<number>> {
 /**
  * 走行と、その車の何本目か（スタートの順、車なしは `null`）。再出走になった走行は数えず、走り直した走行と同じ本目にする。
  * DNS にした本目（`dns`）も 1 本と数えるので、走行はその本目を飛ばした次の本目になる。
+ * ただし再出走になった走行は飛ばさない（再出走を待つ本目を DNS にしたときは、その本目のまま。欄では DNS が代わりに入る）。
  */
 export function withHeats(runs: Run[], dns: Dns[] = []): { run: Run; heat: number | null }[] {
   const skipped = dnsByCar(dns)
@@ -111,8 +112,9 @@ export function withHeats(runs: Run[], dns: Dns[] = []): { run: Run; heat: numbe
   return runs.map((run) => {
     if (run.car == null) return { run, heat: null }
     let heat = (counts.get(run.car) ?? 0) + 1
+    if (run.result.type === 'Rerun') return { run, heat }
     while (skipped.get(run.car)?.has(heat)) heat++
-    if (run.result.type !== 'Rerun') counts.set(run.car, heat)
+    counts.set(run.car, heat)
     return { run, heat }
   })
 }
@@ -135,7 +137,7 @@ export function heatsByCar(runs: Run[], dns: Dns[] = []): Map<number, HeatCell[]
     if (run.car == null || heat == null) continue
     listOf(run.car)[heat - 1] = run
   }
-  // 走行は DNS の本目を飛ばすので、重ならない
+  // 走り終えた走行は DNS の本目を飛ばすので、重なるのは再出走を待つ本目を DNS にしたときだけ（DNS で置き換える）
   for (const { car, heat } of dns) listOf(car)[heat - 1] = 'DNS'
   return cars
 }
