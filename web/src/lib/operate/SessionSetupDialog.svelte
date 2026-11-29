@@ -36,6 +36,9 @@
   let maxRunTime = $state('')
   let busy = $state(false)
   let error = $state<string | null>(null)
+  /** 「作る」を押したか（名前が空なことは、押すまで出さない。開いてすぐに問題が並ばないように）。 */
+  let tried = $state(false)
+  let nameInput: HTMLInputElement
 
   let positions = $derived(intermediates + 2)
   let segmentNames = $derived(
@@ -69,6 +72,7 @@
     maxOnCourse = config?.max_on_course != null ? String(config.max_on_course) : ''
     maxRunTime = config?.max_run_time != null ? seconds(config.max_run_time) : ''
     error = null
+    tried = false
   }
 
   function seconds(micros: number): string {
@@ -92,9 +96,10 @@
   })
   let maxRunTimeValue = $derived(readSeconds(maxRunTime, 1, 3600))
 
+  const NO_NAME = '名前を入れてください'
   let problems = $derived.by(() => {
     const list: string[] = []
-    if (name.trim() === '') list.push('名前を入れてください')
+    if (name.trim() === '') list.push(NO_NAME)
     if (pylonValue == null) list.push('パイロンタッチの秒数は 0〜60 秒で入れてください')
     if (mode === 'Auto') {
       if (minSegmentValues.some((t) => t === undefined)) list.push('最小区間タイムは 0〜600 秒で入れてください')
@@ -103,10 +108,16 @@
     }
     return list
   })
+  /** 出す問題（名前が空なことは、「作る」を押した後だけ）。 */
+  let shownProblems = $derived(problems.filter((p) => p !== NO_NAME || tried))
 
   async function submit(event: SubmitEvent) {
     event.preventDefault()
-    if (problems.length > 0) return
+    tried = true
+    if (problems.length > 0) {
+      if (name.trim() === '') nameInput.focus()
+      return
+    }
     const auto = mode === 'Auto'
     const times = auto ? minSegmentValues.map((t) => t ?? 0) : []
     busy = true
@@ -145,7 +156,7 @@
     <section>
       <label class="field">
         <span>名前</span>
-        <input bind:value={name} maxlength="100" placeholder="例: 午前の部" required />
+        <input bind:this={nameInput} bind:value={name} maxlength="100" placeholder="例: 午前の部" />
       </label>
 
       <fieldset class="field">
@@ -222,16 +233,16 @@
       {/if}
     </section>
 
-    {#if problems.length > 0 && name.trim() !== ''}
-      <ul class="problems">
-        {#each problems as problem (problem)}<li>{problem}</li>{/each}
+    {#if shownProblems.length > 0}
+      <ul class="problems" role={tried ? 'alert' : undefined}>
+        {#each shownProblems as problem (problem)}<li>{problem}</li>{/each}
       </ul>
     {/if}
     {#if error}
       <p class="error" role="alert">作れませんでした（{error}）</p>
     {/if}
     <div class="buttons">
-      <button class="primary" disabled={busy || problems.length > 0}>作る</button>
+      <button class="primary" disabled={busy}>作る</button>
     </div>
   </form>
 </dialog>
