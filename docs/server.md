@@ -148,7 +148,7 @@ HTTP では `POST /api/sessions/{id}/clock`）。最大走行時間などの時�
 
 | フィールド | 内容 |
 |---|---|
-| `at_now` | `true` なら、イベントの時刻（`Enqueue`、`Dequeue`、`MoveInQueue`、`ReportOff`、`Suspend`、`Resume`、`Close`、`Reopen` の `at`、`Passage` の `time`）を、サーバーが今のコースの時刻で置き換える |
+| `at_now` | `true` なら、イベントの時刻（`Enqueue`、`Dequeue`、`MoveInQueue`、`ReportOff`、`Suspend`、`Resume` の `at`、`Passage` の `time`）を、サーバーが今のコースの時刻で置き換える |
 | `age_ms` | `at_now` のとき、操作してから送るまでにかかった時間（ミリ秒）。サーバーは今の時刻からこの分を戻す（送り直しで遅れても、操作した時刻になる） |
 | `new_id` | `true` なら、`Passage` の `id` を、サーバーがセッションの中でまだ使われていない ID（今ある最大の ID の次）で置き換える |
 

@@ -5,7 +5,7 @@
 //! 1. 通過記録を集め、遅延を補正し、無効にされたものと二重反応を除く。
 //! 2. 走行への訂正（車の指定、コースアウトの報告、ペナルティ）を、走行の ID ごとにまとめる。
 //! 3. 残った通過記録と、出走待ちの列の操作・中断・再開を時刻順に処理し、通過を走行に割り当てる。
-//!    割り当てと矛盾する通過が来たら、直前の割り当てを付け替える。中断中と、終了した後の通過は割り当てない。
+//!    割り当てと矛盾する通過が来たら、直前の割り当てを付け替える。中断中の通過は割り当てない。
 //! 4. 区間タイムなどを確かめて、確認を促す目印を付ける。
 
 use std::collections::BTreeMap;
@@ -96,7 +96,7 @@ struct Input {
     cars: Latest<CarChoice>,
     reports: Latest<Option<Report>>,
     penalties: Latest<Penalty>,
-    /// 出走待ちの列の操作と、中断・再開、終了・開き直し。(時刻, ログでの位置, 操作)
+    /// 出走待ちの列の操作と、中断・再開。(時刻, ログでの位置, 操作)
     queue_ops: Vec<(Micros, usize, ItemKind)>,
     /// 車の本目ごとの DNS（ログで後のものが優先）。
     dns: BTreeMap<Dns, bool>,
@@ -288,8 +288,8 @@ struct Item {
     kind: ItemKind,
 }
 
-/// 出走待ちの列の操作（中断・再開、終了・開き直しを含む）と、残った通過記録を時刻順に並べる。同じ時刻なら列の操作が先
-/// （中断や終了と同じ時刻の通過は、中断中・終了した後として扱う）。
+/// 出走待ちの列の操作（中断・再開を含む）と、残った通過記録を時刻順に並べる。同じ時刻なら列の操作が先
+/// （中断と同じ時刻の通過は、中断中として扱う）。
 fn timeline(input: &Input, dispositions: &[Disposition]) -> Vec<Item> {
     let mut keyed: Vec<((Micros, u8, u64), Item)> = Vec::new();
     for &(time, i, kind) in &input.queue_ops {
