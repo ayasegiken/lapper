@@ -63,3 +63,8 @@ button:disabled {
   cursor: default;
   opacity: 0.5;
 }
+
+/* 幅（calc(100vw - 2rem) など）に余白と枠を含める（スマートフォンの幅で、画面の端からはみ出さないように） */
+dialog {
+  box-sizing: border-box;
+}
