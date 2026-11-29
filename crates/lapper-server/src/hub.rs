@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use lapper_core::{CarId, Event, MILLISECOND, Micros, PassageId, RunStatus, compute};
+use lapper_core::{CarId, Event, MILLISECOND, Micros, PassageId, RunStatus, SECOND, compute};
 use tokio::sync::watch;
 
 use crate::autoqueue::{self, AutoState, Picked};
@@ -663,7 +663,10 @@ impl Hub {
     ///   届いていれば（起動し直した。最初の通過の前に起動し直したときは時計だけ）、届いた時刻が今のコースの時刻
     ///   （最後に分かったコースの時計の時刻をサーバーの時計で進めたものと、届いているどのイベントよりも後の時刻の、
     ///   遅いほう）になるように足す。届いた時刻のほうが後なら足さない。
-    /// - なければ足さない（そのボックスの時計を、そのままコースの時計にする）。
+    /// - そうでなくても、届いた時刻が今のコースの時刻より [`BEHIND_COURSE`] より前なら、起動し直したボックスとして
+    ///   同じように足す（コースの時刻は戻らない。サーバーも起動し直していて、前の起動の通過がなく、時計もメモリーにない
+    ///   ときに分かる手がかり）。
+    /// - どちらでもなければ足さない（そのボックスの時計を、そのままコースの時計にする）。
     ///
     /// 足す時間は保存しない。サーバーを起動し直すと決め直す（起動し直したボックスなら、止まっていた間の分を詰めて、
     /// 届いているどのイベントよりも後になる）。ボックスは接続したら、通過を送り直す前に時計を送る（最初に届くのが
@@ -686,12 +689,13 @@ impl Hub {
                 .sources(id)?
                 .iter()
                 .any(other_boot);
-        let offset = if rebooted {
-            // Option の比較では None < Some なので、片方しかなければそちらになる
-            let now = state
-                .clock
-                .map(|clock| clock.running())
-                .max(state.after_log());
+        // Option の比較では None < Some なので、片方しかなければそちらになる
+        let now = state
+            .clock
+            .map(|clock| clock.running())
+            .max(state.after_log());
+        let behind = now.is_some_and(|now| now - time > BEHIND_COURSE);
+        let offset = if rebooted || behind {
             now.map_or(0, |now| (now - time).max(0))
         } else {
             0
@@ -818,6 +822,10 @@ impl State {
         PassageId(max.map_or(1, |id| id + 1))
     }
 }
+
+/// 初めて届いたボックスの時刻が、今のコースの時刻よりこれより前なら、起動し直したボックスと見なす
+/// （[`Hub::box_time`]。サーバーの時計で進めたコースの時刻と、ボックスの時計のずれは、これよりずっと小さい）。
+const BEHIND_COURSE: Micros = 10 * SECOND;
 
 /// 計測ボックスからのイベントの送り手（「ボックスの ID / 起動の ID」）。
 pub fn box_source(box_id: &str, boot: &str) -> String {
@@ -1507,6 +1515,42 @@ mod tests {
         let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
         assert_eq!(hub.open_session(), None);
         assert_eq!(hub.restarted_at(), None);
+        drop(hub);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    #[test]
+    fn a_box_clock_behind_the_log_after_a_server_restart_is_a_restarted_box() {
+        let path =
+            std::env::temp_dir().join(format!("lapper-hub-box-restart-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let id = {
+            // ボックスの起動 b1 の時計で 500 秒のときに列に入れた。通過はまだない
+            let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+            let id = hub.create_session(new_session()).unwrap().id;
+            hub.set_open_session(Some(id)).unwrap();
+            let time = hub.box_time(id, "box-1", "b1", 500 * SECOND).unwrap();
+            hub.set_clock(id, time).unwrap();
+            let mut enqueue = numbered(
+                0,
+                vec![Event::Enqueue {
+                    car: CarId(7),
+                    at: 0,
+                }],
+            );
+            enqueue.events[0].at_now = true;
+            hub.append(id, enqueue).unwrap();
+            id
+        };
+        // サーバーもボックスも起動し直した。ログに b1 の通過はないが、b2 の時計（5 秒）はログより前なので、起動し直したボックス
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        let time = hub.box_time(id, "box-1", "b2", 5 * SECOND).unwrap();
+        assert!(time > 500 * SECOND, "{time}");
+        // 起動し直していないボックス（時計がログの続き）は、そのまま
+        let same = hub.box_time(id, "box-2", "c1", 501 * SECOND).unwrap();
+        assert_eq!(same, 501 * SECOND);
         drop(hub);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
