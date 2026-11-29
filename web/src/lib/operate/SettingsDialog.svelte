@@ -417,6 +417,10 @@
     min-height: 2.75rem;
     font: inherit;
   }
+  /* 長い名前のセッションを選んでも、欄の幅を超えない（選ぶ一覧は名前の幅に広がる） */
+  select {
+    max-width: 100%;
+  }
   .muted {
     margin: 0 0 0.5rem;
     color: var(--muted);
