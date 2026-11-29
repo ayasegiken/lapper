@@ -13,9 +13,16 @@
 
   let {
     open = $bindable(),
+    unsaved = $bindable(false),
     session,
     snapshot,
-  }: { open: boolean; session: SessionInfo; snapshot: Snapshot } = $props()
+  }: {
+    open: boolean
+    /** 保存していない変更（表の変更と、まとめて入力で読み取って表に入れていないもの）があるか。 */
+    unsaved?: boolean
+    session: SessionInfo
+    snapshot: Snapshot
+  } = $props()
 
   interface Row {
     key: number
@@ -80,6 +87,10 @@
     })
   })
   let valid = $derived(rowProblems.every((p) => p === null))
+
+  $effect(() => {
+    unsaved = dirty || pasted !== '' || read !== null
+  })
 
   function edited() {
     dirty = true

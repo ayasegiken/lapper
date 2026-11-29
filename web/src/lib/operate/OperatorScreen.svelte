@@ -6,6 +6,7 @@
   import type { ConnectionState } from '../api'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
+  import { untrack } from 'svelte'
   import { operator } from '../operator.svelte'
   import AutoSkipNotice from './AutoSkipNotice.svelte'
   import { outbox } from '../outbox.svelte'
@@ -83,12 +84,33 @@
   })
   let entriesOpen = $state(false)
 
+  /** エントリーリストの編集に、保存していない変更があるか。 */
+  let entriesUnsaved = $state(false)
+  /** 開いているセッションが変わって、エントリーリストの編集中の内容を捨てたときの知らせ。 */
+  let entriesDiscarded = $state<string | null>(null)
+  /** 前に開いていたセッションの ID（変わったかを見るため。$state にしない）。 */
+  let lastOpen: number | null = null
+
   // 開いているセッションが変わったら（ほかの端末で閉じた・開いた）、そのセッションのエントリーリストの編集とリザルトを閉じる
-  // （開いたままだと、後で開いたセッションの中身で勝手に開き直る）
+  // （開いたままだと、後で開いたセッションの中身で勝手に開き直る）。編集中の内容があれば、捨てたと知らせる
+  // （編集の画面はモーダルなので、この端末からはセッションを閉じたり切り替えたりできない）
   $effect(() => {
-    void open
-    entriesOpen = false
-    resultsOpen = false
+    const now = open
+    const before = lastOpen
+    lastOpen = now
+    untrack(() => {
+      if (entriesOpen && entriesUnsaved) {
+        const name = sessions.find((s) => s.id === before)?.name ?? session?.name
+        const what = `${name ? `「${name}」の` : ''}エントリーリストの編集中の内容（保存していない変更）を捨てました`
+        entriesDiscarded =
+          now === null
+            ? `${what}。ほかの端末でセッションを閉じたためです。`
+            : `${what}。ほかの端末で別のセッションを開いたためです。`
+      }
+      entriesOpen = false
+      entriesUnsaved = false
+      resultsOpen = false
+    })
   })
 
   // 並べ替えを送り終えたら、結果の列に戻す
@@ -154,6 +176,12 @@
     <p class="alert lost" role="alert">
       サーバーとつながっていません（{lostAt.toLocaleTimeString()} から）。表示は古いままです。
       押した操作は、つながったら送り直します。
+    </p>
+  {/if}
+  {#if entriesDiscarded}
+    <p class="alert" role="alert">
+      {entriesDiscarded}
+      <button type="button" onclick={() => (entriesDiscarded = null)}>閉じる</button>
     </p>
   {/if}
   {#if outbox.error}
@@ -232,7 +260,7 @@
 />
 {#if session && snapshot}
   <ResultsDialog bind:open={resultsOpen} {session} {snapshot} />
-  <EntriesDialog bind:open={entriesOpen} {session} {snapshot} />
+  <EntriesDialog bind:open={entriesOpen} bind:unsaved={entriesUnsaved} {session} {snapshot} />
 {/if}
 {#if snapshot && keyboard.mode === 'add'}
   <KeyboardAdd {snapshot} />
