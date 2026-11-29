@@ -59,22 +59,36 @@
   /**
    * 直前に押した手動の通過。通過記録の ID はサーバーが付けるので、押した時点で知っていた手動の通過の ID を覚えておき、
    * 結果に新しく現れた、そのゲートの手動の通過を取り消しの対象にする。
+   * 同じゲートを二重反応の無視時間（`lockout`）の中で続けて押したら（ダブルタップ）、最初に押したときに知っていたものを
+   * 引き継いで、続けて押したもの全部を 1 回の押し間違いとして取り消す（後のものは二重反応で無視されているので、
+   * それだけを無効にしても、最初の通過が残る）。
    */
-  let pressed = $state<{ session: number; gate: number; known: Set<number>; at: Date } | null>(null)
+  let pressed = $state<{
+    session: number
+    gate: number
+    known: Set<number>
+    at: Date
+    /** 押した時刻（`performance.now()`）。 */
+    t: number
+    /** 続けて押した回数。 */
+    presses: number
+  } | null>(null)
   /**
    * 直前に押した、このセッションの手動の通過。押してから開いているセッションが変わったら（ほかの端末で閉じて別のセッションを
    * 開いた）、取り消さない（新しいセッションの、そのゲートの手動の通過を無効にしてしまうため）。
    */
   let last = $derived(pressed?.session === session.id ? pressed : null)
   let undone = $state<string | null>(null)
-  let target = $derived.by(() => {
-    if (!last || !snapshot) return null
-    const { gate, known } = last
-    return (
-      snapshot.outcome.passages.findLast((p) => p.source === 'Manual' && p.gate === gate && !known.has(p.id)) ??
-      null
-    )
+  /** 取り消す手動の通過（押した後に現れた、そのゲートの手動の通過のうち、新しいものから押した回数分）。 */
+  let targets = $derived.by(() => {
+    if (!last || !snapshot) return []
+    const { gate, known, presses } = last
+    return snapshot.outcome.passages
+      .filter((p) => p.source === 'Manual' && p.gate === gate && !known.has(p.id))
+      .slice(-presses)
   })
+  // 押した回数分が届くまでは取り消さない（先に届いたものだけを無効にすると、後から届いたものが二重反応でなくなり、残る）
+  let target = $derived(last && targets.length >= last.presses ? (targets.at(-1) ?? null) : null)
   let timer: ReturnType<typeof setTimeout> | undefined
 
   function gateName(gate: number): string {
@@ -89,8 +103,20 @@
         newId: true,
       },
     ])
-    const known = new Set(snapshot?.outcome.passages.filter((p) => p.source === 'Manual').map((p) => p.id))
-    pressed = { session: session.id, gate, known, at: new Date() }
+    const t = performance.now()
+    const lockout = (session.config.gates[gate] ?? session.config.default_gate).lockout / 1000
+    const again = pressed !== null && pressed.session === session.id && pressed.gate === gate && t - pressed.t <= lockout
+    const known = again
+      ? pressed!.known
+      : new Set(snapshot?.outcome.passages.filter((p) => p.source === 'Manual').map((p) => p.id))
+    pressed = {
+      session: session.id,
+      gate,
+      known,
+      at: again ? pressed!.at : new Date(),
+      t,
+      presses: again ? pressed!.presses + 1 : 1,
+    }
     undone = null
     clearTimeout(timer)
     timer = setTimeout(() => (pressed = null), UNDO_FOR)
@@ -98,7 +124,10 @@
 
   function undo() {
     if (!last || !target) return
-    outbox.send(session.id, [{ event: { type: 'SetVoid', passage: target.id, void: true } }])
+    outbox.send(
+      session.id,
+      targets.map((p) => ({ event: { type: 'SetVoid' as const, passage: p.id, void: true } })),
+    )
     undone = `${gateName(last.gate)} の通過（${last.at.toLocaleTimeString()}）を取り消しました`
     pressed = null
     clearTimeout(timer)
