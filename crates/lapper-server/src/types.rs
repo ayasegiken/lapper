@@ -120,15 +120,17 @@ pub struct ClockSync {
 pub struct Heartbeat {
     /// 今のコースの時刻の見積もり。コースの時計がまだ動いていなければ `None`。
     pub clock: Option<Micros>,
-    /// 計測中のセッションの ID（[`ActiveSession`]）。画面は、これが変わったら付いていく。計測していなければ `None`。
-    pub active: Option<i64>,
-    /// 計測していない間に届いて、記録せずに捨てた計測ボックスの通過の数（最後に計測を始めてから）。
+    /// 開いているセッションの ID（[`OpenSession`]）。画面は、これが変わったら付いていく。どれも開いていなければ `None`。
+    pub open: Option<i64>,
+    /// サーバーを起動したときに、開いているセッションを中断した UNIX 時刻（ミリ秒。[`OpenSession::restarted_at`]）。
+    pub restarted_at: Option<i64>,
+    /// どのセッションも開いていない間に届いて、記録せずに捨てた計測ボックスの通過の数（最後にセッションを開いてから）。
     pub ignored_passages: u64,
     /// サーバーを起動してからつながったことのある計測ボックス（[`BoxStatus`]）。ボックスの ID の順。
     pub boxes: Vec<BoxStatus>,
 }
 
-/// 計測ボックスの様子。画面は、計測中にボックスから何も届かなくなったら（電源が落ちた、ケーブルが抜けたなど）知らせる。
+/// 計測ボックスの様子。画面は、セッションを開いている間にボックスから何も届かなくなったら（電源が落ちた、ケーブルが抜けたなど）知らせる。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct BoxStatus {
@@ -137,26 +139,36 @@ pub struct BoxStatus {
     pub connected: bool,
     /// 最後にボックスから何か届いてからの時間（ミリ秒）。ボックスは時計を 1 秒ごとに送るので、ふつうは 1000 未満。
     pub silent_ms: u64,
-    /// 計測中のセッションで、ボックスの時刻に足している時間（マイクロ秒）。セッションの途中でボックスを起動し直すと、
+    /// 開いているセッションで、ボックスの時刻に足している時間（マイクロ秒）。セッションの途中でボックスを起動し直すと、
     /// 時計が 0 に戻るので、それまでのコースの時計の続きになるように足す。0 なら足していない。
-    /// 計測していないか、このボックスの今の起動からまだ何も届いていなければ `None`。
+    /// どのセッションも開いていないか、このボックスの今の起動からまだ何も届いていなければ `None`。
     pub clock_offset: Option<Micros>,
 }
 
-/// 計測中のセッション。計測ボックスの入力はここに入り、画面はこれに付いていく。
-/// 運営の画面で計測を始めたときだけ決まる（セッションを作っただけでは変わらない）。起動した直後は計測していない。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// 開いているセッション（一度に 1 つ）。計測ボックスの入力はここに入り、運営の画面と見る人向けの画面はこれを出す。
+/// 運営の画面で開いたときだけ決まり（セッションを作っただけでは変わらない）、保存する（サーバーを起動し直しても開いたまま）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct ActiveSession {
-    /// 計測していなければ `None`。
+pub struct OpenSession {
+    /// どれも開いていなければ `None`。
     pub session: Option<i64>,
+    /// サーバーを起動したときに、開いていたこのセッションを中断した UNIX 時刻（ミリ秒）。起動したときに中断していれば、
+    /// 中断はそのままで、この時刻を起動した時刻にする。再開するか閉じるまで持つ（運営の画面に、起動し直したことを出す）。
+    /// 起動してから再開したか、開き直したなら `None`。
+    pub restarted_at: Option<i64>,
+    /// どのセッションも開いていない間に届いて、記録せずに捨てた計測ボックスの通過の数（[`Heartbeat::ignored_passages`]）。
+    pub ignored_passages: u64,
+    /// 計測ボックスの様子（[`Heartbeat::boxes`]）。どれも開いていない間は結果の購読がなく合図も届かないので、
+    /// 画面はこれで開く前の確かめをする。
+    pub boxes: Vec<BoxStatus>,
 }
 
-/// 計測を始める・切り替える・終える要求。今の計測中のセッションが中断しているときだけ受け付ける。
+/// セッションを開く・閉じる要求。ほかのセッションが開いていれば開けない（先に閉じる）。
+/// コース上の車や、中断で止まって再出走の処理が終わっていない車がいれば閉じられない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
-pub struct SetActiveSession {
-    /// 計測するセッション。`None` なら計測を終える。
+pub struct SetOpenSession {
+    /// 開くセッション。`None` なら、開いているセッションを閉じる。
     pub session: Option<i64>,
 }
 
@@ -193,8 +205,6 @@ pub struct Snapshot {
     pub auto_queue: AutoQueue,
     /// 自動の列入れが、この本目ですでに並んだ車を最後に飛ばしたこと（サーバーを起動してから。なければ `null`）。
     pub auto_skipped: Option<AutoSkipped>,
-    /// セッションを終えていれば、終えた UNIX 時刻（ミリ秒。サーバーが `Close` を受け取った時刻）。終えていなければ `null`。
-    pub closed_at: Option<i64>,
     /// 数字だけでない車番と車の対応（[`crate::numbers`]）。ここにない車の車番は、車の数そのもの。
     pub numbers: Vec<CarNumber>,
 }

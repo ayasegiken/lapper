@@ -14,8 +14,6 @@ pub struct Outcome {
     pub queue: Vec<CarId>,
     /// 中断中なら、中断した時刻（ログの最後の時点で）。
     pub suspended_since: Option<Micros>,
-    /// 終了していれば、終えた時刻（ログの最後の時点で）。
-    pub closed_since: Option<Micros>,
     /// DNS（出走しなかった）にした車と本目（[`Event::SetDns`](crate::Event::SetDns)）。車、本目の順。
     pub dns: Vec<Dns>,
     pub warnings: Vec<Warning>,
@@ -135,8 +133,6 @@ pub enum OffCause {
     /// `requeued` は、中断の後にその車を出走待ちの列に入れたか（再出走の処理が終わったか）。
     /// 再出走にしないときは、コースアウトを報告する（`Reported` になり、結果は DNF）。
     Suspended { requeued: bool },
-    /// セッションを終えた時点でコース上にいた（ふつうは、コース上に車がいれば終えさせないので起きない）。結果は DNF。
-    Closed,
 }
 
 impl RunStatus {
@@ -273,8 +269,6 @@ pub enum Disposition {
     Void,
     /// 中断中の通過なので、どの走行にも割り当てなかった。
     Suspended,
-    /// セッションを終えた後の通過なので、どの走行にも割り当てなかった。
-    Closed,
     /// どの走行にも割り当てられなかった。誤反応か、割り当ての誤りの可能性がある。
     Orphan,
 }

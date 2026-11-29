@@ -241,6 +241,12 @@ async fn run(args: Args) -> Result<(), String> {
             session.id,
             args.speed
         );
+        // 見る人向けの画面は開いているセッションだけを出すので、どれも開いていなければ開く
+        if hub.open_session().is_none() {
+            hub.set_open_session(Some(session.id))
+                .map_err(|e| e.to_string())?;
+            println!("opened session {}", session.id);
+        }
         let hub = hub.clone();
         let speed = args.speed;
         tokio::spawn(async move {

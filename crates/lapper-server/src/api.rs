@@ -11,11 +11,11 @@
 //! | POST | `/api/sessions` | セッションを作る（[`NewSession`]） |
 //! | POST | `/api/sessions/setup` | セッションを作る（[`SessionSetup`]。コースは標準の入力端子の割り当て） |
 //! | GET | `/api/sessions/{id}` | セッションの情報 |
-//! | PUT | `/api/sessions/{id}/hidden` | セッションを一覧から隠す・戻す（[`SetHidden`]）。計測中のセッションは隠せない（409） |
+//! | PUT | `/api/sessions/{id}/hidden` | セッションを一覧から隠す・戻す（[`SetHidden`]）。開いているセッションは隠せない（409） |
 //! | GET | `/api/sessions/{id}/export` | セッションの書き出し（[`SessionExport`]）。ファイルとして保存させる |
 //! | POST | `/api/sessions/import` | 書き出したセッションを、新しいセッションとして読み込む（[`SessionExport`] → [`SessionInfo`]） |
-//! | GET | `/api/active-session` | 計測中のセッション（[`ActiveSession`]） |
-//! | PUT | `/api/active-session` | 計測を始める・切り替える・終える（[`SetActiveSession`]）。今の計測中のセッションが中断していなければ 409 |
+//! | GET | `/api/open-session` | 開いているセッション（[`OpenSession`]） |
+//! | PUT | `/api/open-session` | セッションを開く・閉じる（[`SetOpenSession`]）。ほかのセッションが開いている、コース上に車がいる、再出走の処理が終わっていなければ 409 |
 //! | POST | `/api/sessions/{id}/events` | イベントを追記する（[`AppendEvents`]）。届き済みの番号のイベントは無視する |
 //! | POST | `/api/sessions/{id}/clock` | コースの時計の時刻を知らせる（[`ClockSync`]） |
 //! | PUT | `/api/sessions/{id}/entries` | エントリーリストを置き換える（[`EntryInput`] の配列）。置き換えた [`Entry`] の配列を返す |
@@ -44,9 +44,9 @@ use tower_http::set_header::SetResponseHeader;
 use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::types::{
-    ActiveSession, AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry,
-    EntryInput, Heartbeat, NewCarNumber, NewSession, OperatorStatus, SessionExport, SessionInfo,
-    SessionSetup, SetActiveSession, SetHidden, SetPasscode, Snapshot,
+    AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry, EntryInput,
+    Heartbeat, NewCarNumber, NewSession, OpenSession, OperatorStatus, SessionExport, SessionInfo,
+    SessionSetup, SetHidden, SetOpenSession, SetPasscode, Snapshot,
 };
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
@@ -69,10 +69,7 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
             "/sessions/import",
             post(import_session).layer(DefaultBodyLimit::max(MAX_IMPORT_BYTES)),
         )
-        .route(
-            "/active-session",
-            get(get_active_session).put(set_active_session),
-        )
+        .route("/open-session", get(get_open_session).put(set_open_session))
         .route("/sessions/{id}/events", post(append_events))
         .route("/sessions/{id}/clock", post(set_clock))
         .route("/sessions/{id}/entries", put(set_entries))
@@ -207,25 +204,32 @@ async fn import_session(
         body.get("format").and_then(|v| v.as_str()).unwrap_or(""),
         body.get("version").and_then(|v| v.as_u64()),
     )?;
+    let mut body = body;
+    crate::store::retire_closing(&mut body);
     let export: SessionExport = serde_json::from_value(body)
         .map_err(|e| Error::BadRequest(format!("invalid session export: {e}")))?;
     Ok((StatusCode::CREATED, Json(hub.import_session(export)?)))
 }
 
-async fn get_active_session(State(hub): State<Arc<Hub>>) -> Json<ActiveSession> {
-    Json(ActiveSession {
-        session: hub.active_session(),
-    })
+fn open_session(hub: &Hub) -> OpenSession {
+    OpenSession {
+        session: hub.open_session(),
+        restarted_at: hub.restarted_at(),
+        ignored_passages: hub.ignored_passages(),
+        boxes: hub.boxes(),
+    }
 }
 
-async fn set_active_session(
+async fn get_open_session(State(hub): State<Arc<Hub>>) -> Json<OpenSession> {
+    Json(open_session(&hub))
+}
+
+async fn set_open_session(
     State(hub): State<Arc<Hub>>,
-    Json(body): Json<SetActiveSession>,
-) -> Result<Json<ActiveSession>> {
-    hub.set_active_session(body.session)?;
-    Ok(Json(ActiveSession {
-        session: hub.active_session(),
-    }))
+    Json(body): Json<SetOpenSession>,
+) -> Result<Json<OpenSession>> {
+    hub.set_open_session(body.session)?;
+    Ok(Json(open_session(&hub)))
 }
 
 async fn append_events(
@@ -293,7 +297,8 @@ async fn stream(
         IntervalStream::new(tokio::time::interval_at(start, HEARTBEAT)).map(move |_| {
             let heartbeat = Heartbeat {
                 clock: hub.clock(id).ok().flatten(),
-                active: hub.active_session(),
+                open: hub.open_session(),
+                restarted_at: hub.restarted_at(),
                 ignored_passages: hub.ignored_passages(),
                 boxes: hub.boxes(),
             };

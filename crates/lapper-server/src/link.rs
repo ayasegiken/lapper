@@ -1,9 +1,9 @@
 //! 計測ボックスからの入力（TCP）。
 //!
-//! やり取りの形は [`lapper_protocol`]。届いた通過は、計測中のセッション（[`Hub::active_session`]）に追記する
+//! やり取りの形は [`lapper_protocol`]。届いた通過は、開いているセッション（[`Hub::open_session`]）に追記する
 //! （送り手は「ボックスの ID / 起動の ID」、番号はボックスの連番、通過記録の ID はサーバーが付ける）。
 //! 保存できたら Ack を返す。保存できなければ返さないので、ボックスが後で送り直す。
-//! 計測していない（計測中のセッションがない）間の通過は、記録せずに Ack を返す（ボックスに捨てさせる）。
+//! どのセッションも開いていない間の通過は、記録せずに Ack を返す（ボックスに捨てさせる）。
 //! 時刻（通過と時計）は、ボックスを起動し直しても戻らないようにそろえる（[`Hub::box_time`]）。
 //! 接続の様子（つながっているか、最後に何か届いた時刻）は [`Hub::boxes`] で画面に配る。
 
@@ -91,7 +91,7 @@ async fn connection(hub: Arc<Hub>, stream: TcpStream) -> io::Result<()> {
                 }
             }
             BoxMessage::Clock { time } => {
-                if let Some(session) = hub.active_session() {
+                if let Some(session) = hub.open_session() {
                     // Hello の前の時計は、どの起動のものか分からないので使わない
                     let Some(l) = &linked else { continue };
                     // セッションは消えないので、失敗するのはデータベースのエラーのときだけ
@@ -108,14 +108,14 @@ async fn connection(hub: Arc<Hub>, stream: TcpStream) -> io::Result<()> {
     Ok(())
 }
 
-/// 通過を計測中のセッションに追記する。保存できた（届き済みだった場合も含む）か、計測していないので捨てたなら `true`。
+/// 通過を開いているセッションに追記する。保存できた（届き済みだった場合も含む）か、どれも開いていないので捨てたなら `true`。
 fn record(hub: &Hub, linked: &Linked, seq: u64, input: u16, time: Micros) -> bool {
     let source = box_source(&linked.box_id, &linked.boot);
-    let Some(session) = hub.active_session() else {
-        // 計測していない間の通過は記録しない。Ack を返して、ボックスに捨てさせる
-        // （計測を始めたときに、溜まっていた通過がまとめて入らないように）
+    let Some(session) = hub.open_session() else {
+        // どれも開いていない間の通過は記録しない。Ack を返して、ボックスに捨てさせる
+        // （セッションを開いたときに、溜まっていた通過がまとめて入らないように）
         hub.ignore_passage();
-        eprintln!("box: not timing; ignored passage {seq} from {source}");
+        eprintln!("box: no session is open; ignored passage {seq} from {source}");
         return true;
     };
     let time = match hub.box_time(session, &linked.box_id, &linked.boot, time) {

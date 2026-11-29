@@ -139,7 +139,7 @@
       <button type="button" onclick={() => (open = false)}>やめる</button>
     </div>
     <p class="muted">
-      {base ? `「${base.id}. ${base.name}」の設定を初期値にしています。` : ''}作っただけでは計測しません。作った後に「計測を始める」を押してください。
+      {base ? `「${base.id}. ${base.name}」の設定を初期値にしています。` : ''}作っただけでは開きません。作った後に「このセッションを開く」を押してください。
     </p>
 
     <section>

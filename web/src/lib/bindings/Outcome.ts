@@ -26,10 +26,6 @@ queue: Array<CarId>,
  */
 suspended_since: number | null, 
 /**
- * 終了していれば、終えた時刻（ログの最後の時点で）。
- */
-closed_since: number | null, 
-/**
  * DNS（出走しなかった）にした車と本目（[`Event::SetDns`](crate::Event::SetDns)）。車、本目の順。
  */
 dns: Array<Dns>, warnings: Array<Warning>, };

@@ -3,14 +3,12 @@
 const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
   [
     /^conflict: cars stopped by the suspension have not been requeued or reported off: (.+)$/,
-    (cars) => `中断で止まった車（${cars}）の再出走の処理が終わっていないので、再開できません`,
+    (cars) => `中断で止まった車（${cars}）の再出走の処理が終わっていません`,
   ],
-  [
-    /^conflict: timing is running in session (\d+); suspend it first$/,
-    (id) => `セッション ${id} で計測している（中断していない）ので、切り替えも終わりもできません。先に中断してください`,
-  ],
-  [/timing is not running in session (\d+); it cannot be suspended/, () => '計測していないので、中断できません'],
-  [/the session is closed; reopen it first/, () => '終了したセッションです。先に開き直してください'],
+  [/^conflict: cars are still on course: (.+)$/, (cars) => `コース上に車がいます（${cars}）`],
+  [/session (\d+) is open; close it first/, (id) => `セッション ${id} を開いています。先に閉じてください`],
+  [/session (\d+) is open; it cannot be hidden/, () => '開いているセッションは隠せません'],
+  [/session (\d+) is not open; it cannot be suspended/, () => '開いていないセッションは中断できません'],
   [/^not found$/, () => 'セッションが見つかりません'],
   [/the operator passcode is not set/, () => '運営パスコードがまだ決まっていません'],
   [/the operator passcode is required/, () => '運営パスコードを入れてください'],

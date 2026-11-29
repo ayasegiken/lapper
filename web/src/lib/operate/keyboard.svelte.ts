@@ -125,10 +125,6 @@ class Keyboard {
       return true
     }
     if (code === 'KeyE' && !alt && !shift) {
-      if (snapshot.outcome.closed_since !== null) {
-        this.say('終了したセッションでは、出走待ちの列に入れられません')
-        return true
-      }
       this.mode = 'add'
       this.typed = ''
       this.help = false

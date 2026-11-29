@@ -72,17 +72,17 @@ fn session(hub: &Hub) -> i64 {
     .id
 }
 
-/// セッションを作って計測を始める。
-fn timing(hub: &Hub) -> i64 {
+/// セッションを作って開く。
+fn opened(hub: &Hub) -> i64 {
     let id = session(hub);
-    hub.set_active_session(Some(id)).unwrap();
+    hub.set_open_session(Some(id)).unwrap();
     id
 }
 
 #[tokio::test]
 async fn passages_are_recorded_once_and_acknowledged() {
     let (hub, stream) = start().await;
-    let id = timing(&hub);
+    let id = opened(&hub);
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     let mut send = async |message: BoxMessage| {
@@ -131,7 +131,7 @@ async fn passages_are_recorded_once_and_acknowledged() {
 }
 
 #[tokio::test]
-async fn passages_are_dropped_while_not_timing() {
+async fn passages_are_dropped_while_no_session_is_open() {
     let (hub, stream) = start().await;
     let id = session(&hub);
     let (reader, mut writer) = stream.into_split();
@@ -147,7 +147,7 @@ async fn passages_are_dropped_while_not_timing() {
     };
     writer.write_all(encode(&hello).as_bytes()).await.unwrap();
     writer.write_all(encode(&passage).as_bytes()).await.unwrap();
-    // 計測していないので記録せず、Ack を返して捨てさせる
+    // どれも開いていないので記録せず、Ack を返して捨てさせる
     let line = lines.next_line().await.unwrap().unwrap();
     assert_eq!(
         decode::<ServerMessage>(&line).unwrap(),
@@ -156,8 +156,8 @@ async fn passages_are_dropped_while_not_timing() {
     assert_eq!(hub.snapshot(id).unwrap().events, 0);
     assert_eq!(hub.ignored_passages(), 1);
 
-    // 計測を始めた後の通過は記録する
-    hub.set_active_session(Some(id)).unwrap();
+    // 開いた後の通過は記録する
+    hub.set_open_session(Some(id)).unwrap();
     let passage = BoxMessage::Passage {
         seq: 1,
         input: 0,
@@ -174,10 +174,10 @@ async fn passages_are_dropped_while_not_timing() {
 }
 
 #[tokio::test]
-async fn passages_go_to_the_active_session() {
+async fn passages_go_to_the_open_session() {
     let (hub, stream) = start().await;
     let first = session(&hub);
-    let second = timing(&hub);
+    let second = opened(&hub);
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     let hello = BoxMessage::Hello {
@@ -191,7 +191,7 @@ async fn passages_go_to_the_active_session() {
         time: SECOND * (seq as Micros + 1),
     };
 
-    // 計測を始めた 2 つ目に入る
+    // 開いた 2 つ目に入る
     writer
         .write_all(encode(&passage(0)).as_bytes())
         .await
@@ -199,7 +199,7 @@ async fn passages_go_to_the_active_session() {
     lines.next_line().await.unwrap().unwrap();
     assert_eq!(hub.snapshot(second).unwrap().events, 1);
 
-    // 中断して 1 つ目に切り替えると、そちらに入る
+    // 中断して閉じ、1 つ目を開くと、そちらに入る
     hub.append(
         second,
         AppendEvents {
@@ -214,7 +214,8 @@ async fn passages_go_to_the_active_session() {
         },
     )
     .unwrap();
-    hub.set_active_session(Some(first)).unwrap();
+    hub.set_open_session(None).unwrap();
+    hub.set_open_session(Some(first)).unwrap();
     writer
         .write_all(encode(&passage(1)).as_bytes())
         .await
@@ -227,7 +228,7 @@ async fn passages_go_to_the_active_session() {
 #[tokio::test]
 async fn a_restarted_box_continues_the_course_clock() {
     let (hub, addr) = listen().await;
-    let id = timing(&hub);
+    let id = opened(&hub);
     let mut first = TestBox::connect(addr, "b1").await;
     first.send(BoxMessage::Clock { time: 100 * SECOND }).await;
     first.pass(0, 0, 110 * SECOND).await;
@@ -276,11 +277,11 @@ async fn a_restarted_box_continues_the_course_clock() {
 #[tokio::test]
 async fn a_box_in_a_new_session_keeps_its_own_clock() {
     let (hub, addr) = listen().await;
-    timing(&hub);
+    opened(&hub);
     let mut b = TestBox::connect(addr, "b1").await;
     b.pass(0, 0, 500 * SECOND).await;
-    // 中断して、新しいセッションで計測する。ボックスを起動し直していないので、そのままの時刻
-    let first = hub.active_session().unwrap();
+    // 中断して閉じ、新しいセッションを開く。ボックスを起動し直していないので、そのままの時刻
+    let first = hub.open_session().unwrap();
     hub.append(
         first,
         AppendEvents {
@@ -295,7 +296,8 @@ async fn a_box_in_a_new_session_keeps_its_own_clock() {
         },
     )
     .unwrap();
-    let second = timing(&hub);
+    hub.set_open_session(None).unwrap();
+    let second = opened(&hub);
     b.pass(1, 0, 600 * SECOND).await;
     let snapshot = hub.snapshot(second).unwrap();
     assert_eq!(snapshot.outcome.passages[0].raw_time, 600 * SECOND);

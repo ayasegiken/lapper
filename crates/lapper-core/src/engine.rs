@@ -44,11 +44,6 @@ pub fn compute(config: &Config, log: &[Event], now: Option<Micros>) -> Outcome {
             ItemKind::Move { car, before } => state.move_in_queue(car, before, &mut warnings),
             ItemKind::Suspend => state.suspend(item.time),
             ItemKind::Resume => state.suspended_since = None,
-            ItemKind::Close => state.close(item.time),
-            ItemKind::Reopen => state.reopen(),
-            ItemKind::Passage(k) if state.closed.is_some() => {
-                state.held.push((k, Disposition::Closed))
-            }
             ItemKind::Passage(k) if state.suspended_since.is_some() => {
                 state.held.push((k, Disposition::Suspended))
             }
@@ -164,8 +159,6 @@ impl Input {
                 }
                 Event::Suspend { at } => input.queue_ops.push((at, i, ItemKind::Suspend)),
                 Event::Resume { at } => input.queue_ops.push((at, i, ItemKind::Resume)),
-                Event::Close { at } => input.queue_ops.push((at, i, ItemKind::Close)),
-                Event::Reopen { at } => input.queue_ops.push((at, i, ItemKind::Reopen)),
                 Event::SetDns { car, heat, dns } => {
                     input.dns.insert(Dns { car, heat }, dns);
                 }
@@ -286,8 +279,6 @@ enum ItemKind {
     },
     Suspend,
     Resume,
-    Close,
-    Reopen,
     /// `Input::passages` の添字。
     Passage(usize),
 }
@@ -367,9 +358,7 @@ struct State<'a> {
     observed: Vec<Vec<Micros>>,
     /// 中断中なら、中断した時刻。
     suspended_since: Option<Micros>,
-    /// 終了していれば、終えた時刻。
-    closed: Option<Micros>,
-    /// 中断中か終了した後だったので割り当てなかった通過（`Input::passages` の添字）と、その扱い。
+    /// 中断中だったので割り当てなかった通過（`Input::passages` の添字）と、その扱い。
     held: Vec<(usize, Disposition)>,
 }
 
@@ -382,7 +371,6 @@ impl<'a> State<'a> {
             queue: Vec::new(),
             observed: vec![Vec::new(); config.course.segments()],
             suspended_since: None,
-            closed: None,
             held: Vec::new(),
         }
     }
@@ -408,7 +396,7 @@ impl<'a> State<'a> {
     /// 中断の後に報告した走行は、報告のポジションを通過した時点ですでに外れているが、報告がなければコース上にいたので、
     /// 中断で止まった走行として印を付ける（`stopped_at`）。
     fn suspend(&mut self, t: Micros) {
-        if self.suspended_since.is_some() || self.closed.is_some() {
+        if self.suspended_since.is_some() {
             return;
         }
         self.suspended_since = Some(t);
@@ -434,31 +422,6 @@ impl<'a> State<'a> {
             };
             run.take_off(cause, t);
         }
-    }
-
-    /// 時刻 `t` でセッションを終える。出走待ちの列は空にし（開き直しても戻さない）、中断も終える。
-    /// コース上の走行は外す（報告がある走行は報告どおり）。
-    fn close(&mut self, t: Micros) {
-        if self.closed.is_some() {
-            return;
-        }
-        self.closed = Some(t);
-        self.queue.clear();
-        self.suspended_since = None;
-        for run in &mut self.runs {
-            if run.status == RunStatus::Running {
-                let cause = match run.report {
-                    Some(_) => OffCause::Reported,
-                    None => OffCause::Closed,
-                };
-                run.take_off(cause, t);
-            }
-        }
-    }
-
-    /// 開き直す。出走待ちの列は空のまま（終えたときの列には戻さない）。
-    fn reopen(&mut self) {
-        self.closed = None;
     }
 
     /// 列の中で `car` を `before` の前（`None` なら列の最後）に移す。
@@ -725,7 +688,6 @@ fn finish(
         runs,
         queue,
         suspended_since,
-        closed,
         held,
         ..
     } = state;
@@ -844,7 +806,6 @@ fn finish(
         passages,
         queue,
         suspended_since,
-        closed_since: closed,
         dns,
         warnings,
     }

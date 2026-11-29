@@ -65,9 +65,6 @@
     void change({ type: 'NextHeat', from: auto.heat })
   }
 
-  /** 終了したセッションでは、列に入れられない。 */
-  let closed = $derived(snapshot.outcome.closed_since !== null)
-
   function enqueue(car: number) {
     enqueueCar(session, car)
   }
@@ -263,7 +260,7 @@
           <button
             type="button"
             aria-label="{carLabel(entry.car)} を出走待ちの列の最後に入れる"
-            disabled={queued.has(entry.car) || closed}
+            disabled={queued.has(entry.car)}
             onclick={() => enqueue(entry.car)}>列へ</button
           >
           <button

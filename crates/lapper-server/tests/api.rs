@@ -257,7 +257,7 @@ async fn entries_feed_the_queue_in_entry_order() {
 }
 
 #[tokio::test]
-async fn sessions_can_be_set_up_without_starting_timing() {
+async fn sessions_can_be_set_up_without_opening_them() {
     let app = app();
     let setup = json!({
         "name": " 午後の部 ",
@@ -281,11 +281,11 @@ async fn sessions_can_be_set_up_without_starting_timing() {
     );
     assert_eq!(session.gate_names[&GateId(1)], "I1");
 
-    // 作っただけでは計測しない
-    let (_, body) = send(&app, "GET", "/api/active-session", None).await;
+    // 作っただけでは開かない
+    let (_, body) = send(&app, "GET", "/api/open-session", None).await;
     assert_eq!(
         serde_json::from_slice::<Value>(&body).unwrap(),
-        json!({ "session": null })
+        json!({ "session": null, "restarted_at": null, "ignored_passages": 0, "boxes": [] })
     );
 
     let mut bad = setup;
@@ -464,6 +464,26 @@ async fn sessions_export_as_a_file_and_import_as_new_sessions() {
         String::from_utf8(body)
             .unwrap()
             .contains("unsupported export version 2")
+    );
+
+    // 前に書き出したファイルにある、なくした終了と開き直し（`Close` / `Reopen`）は、同じ時刻の `Resume` として読む
+    let mut old = export.clone();
+    let mut closed = old["events"][0].clone();
+    closed["source_seq"] = json!(3);
+    closed["event"] = json!({ "type": "Close", "at": 80_000_000 });
+    old["events"].as_array_mut().unwrap().push(closed);
+    let (status, body) = send(&app, "POST", "/api/sessions/import", Some(old)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let imported: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let request = Request::get(format!("/api/sessions/{}/export", imported.id))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let again = response.into_body().collect().await.unwrap().to_bytes();
+    let again: Value = serde_json::from_slice(&again).unwrap();
+    assert_eq!(
+        again["events"][3]["event"],
+        json!({ "type": "Resume", "at": 80_000_000 })
     );
 
     let mut broken = export;

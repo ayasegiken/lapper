@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { fetchActiveSession, fetchSessions, subscribe, type ConnectionState } from './lib/api'
+  import { fetchOpenSession, fetchSessions, subscribe, type ConnectionState } from './lib/api'
   import type { BoxStatus } from './lib/bindings/BoxStatus'
   import type { SessionInfo } from './lib/bindings/SessionInfo'
   import type { Snapshot } from './lib/bindings/Snapshot'
   import { courseClock } from './lib/clock.svelte'
-  import { formatWallClock } from './lib/format'
   import OperatorScreen from './lib/operate/OperatorScreen.svelte'
   import QueueView from './lib/QueueView.svelte'
   import StandingsView from './lib/StandingsView.svelte'
@@ -21,7 +20,13 @@
   const OPERATE = '#operate'
 
   let sessions = $state<SessionInfo[]>([])
-  let selectedId = $state<number | null>(null)
+  /**
+   * 開いているセッション（なければ `null`）。運営の画面も見る人向けの画面も、これだけを出す
+   * （運営の画面で開いたり閉じたりすると、すべての端末が付いていく）。
+   */
+  let open = $state<number | null>(null)
+  /** サーバーを起動したときに、開いているセッションを中断した時刻（再開するか閉じるまで）。 */
+  let restartedAt = $state<number | null>(null)
   // 結果は丸ごと差し替えるだけなので、中身まで追跡しない $state.raw にする
   let snapshot = $state.raw<Snapshot | null>(null)
   let connection = $state<ConnectionState>('connecting')
@@ -30,76 +35,60 @@
   let loadError = $state<string | null>(null)
   let hash = $state(location.hash || '#queue')
 
-  let session = $derived(sessions.find((s) => s.id === selectedId) ?? null)
-  /** 一覧に出すセッション。隠したセッションは、選んでいるときだけ出す。 */
-  let listed = $derived(sessions.filter((s) => !s.hidden || s.id === selectedId))
+  let session = $derived(sessions.find((s) => s.id === open) ?? null)
 
-  /** 計測中のセッション（運営の画面で計測を始めたセッション。計測ボックスの入力はここに入る）。計測していなければ `null`。 */
-  let active = $state<number | null>(null)
-  /** 計測していない間に捨てた計測ボックスの通過の数。 */
+  /** どのセッションも開いていない間に捨てた計測ボックスの通過の数。 */
   let ignoredPassages = $state(0)
   /** 計測ボックスの様子（サーバーを起動してからつながったことのあるもの）。 */
   let boxes = $state.raw<BoxStatus[]>([])
-  /** 最後に知った計測中のセッション。変わったときだけ付いていくため（$state にしない）。 */
-  let lastActive: number | null = null
 
-  /**
-   * 計測中のセッションに付いていく。運営の画面は、計測している間はいつも計測中のセッションを出す
-   * （計測していなければ、設定で選んだセッション）。
-   * 見る人向けの画面は、計測中のセッションが変わったときだけ切り替える（その間は、過去のセッションを選んで見られる）。
-   */
-  function follow(next: number | null) {
-    const changed = next !== lastActive
-    lastActive = next
-    active = next
-    if (next === null) return
-    if (!sessions.some((s) => s.id === next)) void loadSessions()
-    if (hash === OPERATE ? selectedId !== next : changed) selectedId = next
+  /** 開いているセッションに付いていく。 */
+  function follow(next: number | null, restarted: number | null) {
+    restartedAt = restarted
+    if (next !== open) open = next
   }
 
-  /** 一覧にないセッションを選んだら（作ったばかりなど）、一覧を読み直す（同じ ID で何度も読まない）。 */
+  /** 一覧にないセッションが開いたら（作ったばかりなど）、一覧を読み直す（同じ ID で何度も読まない）。 */
   const reloadedFor = new Set<number>()
   $effect(() => {
-    if (selectedId === null || sessions.some((s) => s.id === selectedId) || reloadedFor.has(selectedId)) return
-    reloadedFor.add(selectedId)
+    if (open === null || sessions.some((s) => s.id === open) || reloadedFor.has(open)) return
+    reloadedFor.add(open)
     void loadSessions()
   })
 
   async function loadSessions() {
     try {
-      const [list, current] = await Promise.all([fetchSessions(), fetchActiveSession()])
+      const [list, current] = await Promise.all([fetchSessions(), fetchOpenSession()])
       sessions = list
       loadError = null
-      if (current.session !== null && sessions.some((s) => s.id === current.session)) {
-        follow(current.session)
-      } else {
-        follow(null)
-        // 隠したセッションは、ほかになければ選ぶ
-        if (selectedId === null && sessions.length > 0) selectedId = (sessions.find((s) => !s.hidden) ?? sessions[0]).id
-      }
+      ignoredPassages = current.ignored_passages
+      boxes = current.boxes
+      follow(current.session, current.restarted_at)
     } catch (e) {
       loadError = String(e)
     }
   }
 
-  // 起動時と、その後 10 秒ごとにセッションの一覧を読み直す（新しいセッションに気付くため）
+  // 起動時と、その後 5 秒ごとにセッションの一覧と開いているセッションを読み直す
+  // （どれも開いていない間は購読がなく、合図が届かないので、開いたことにはこれで気付く）
   $effect(() => {
     loadSessions()
-    const timer = setInterval(loadSessions, 10_000)
+    const timer = setInterval(loadSessions, 5_000)
     return () => clearInterval(timer)
   })
 
-  // 選んだセッションの結果を購読する。選び直すと、前の購読をやめてから新しく購読する
+  // 開いているセッションの結果を購読する。ほかのセッションが開くと、前の購読をやめてから新しく購読する
   $effect(() => {
-    if (selectedId === null) return
+    const id = open
     snapshot = null
     carNumbers.set([])
     lostAt = null
     courseClock.reset()
+    if (id === null) return
     // $effect の中で connection を読むと購読し直してしまうので、つながっていたかはここで覚える
     let wasOpen = false
     const unsubscribe = subscribe(
-      selectedId,
+      id,
       (s) => {
         carNumbers.set(s.numbers)
         snapshot = s
@@ -118,7 +107,7 @@
         courseClock.set(heartbeat.clock)
         ignoredPassages = heartbeat.ignored_passages
         boxes = heartbeat.boxes
-        follow(heartbeat.active)
+        follow(heartbeat.open, heartbeat.restarted_at)
       },
     )
     return () => {
@@ -128,24 +117,18 @@
   })
 </script>
 
-<svelte:window
-  onhashchange={() => {
-    hash = location.hash || '#queue'
-    // 運営の画面は、計測中のセッションを出す
-    if (hash === OPERATE && active !== null) selectedId = active
-  }}
-/>
+<svelte:window onhashchange={() => (hash = location.hash || '#queue')} />
 
 {#if hash === OPERATE}
   <OperatorScreen
     {sessions}
-    bind:selectedId
     {session}
     {snapshot}
     {connection}
     {lostAt}
     {loadError}
-    {active}
+    {open}
+    {restartedAt}
     {ignoredPassages}
     {boxes}
     onSessionsChanged={loadSessions}
@@ -153,13 +136,7 @@
 {:else}
   <header>
     <h1>lapper</h1>
-    {#if sessions.length > 0}
-      <select bind:value={selectedId} aria-label="セッション">
-        {#each listed as s (s.id)}
-          <option value={s.id}>{s.id}. {s.name}{s.id === active ? '（計測中）' : ''}</option>
-        {/each}
-      </select>
-    {/if}
+    {#if session}<span class="session">{session.name}</span>{/if}
     {#if session?.config.mode === 'Strict'}
       <span class="mode strict" title="推定をせず、通過を届いた順にそのまま割り当てるモード">大会モード</span>
     {:else if session}
@@ -175,12 +152,7 @@
       サーバーとつながっていません（{lostAt.toLocaleTimeString()} から）。表示は古いままです。
     </p>
   {/if}
-  {#if snapshot?.outcome.closed_since != null}
-    <p class="closed" role="status">
-      このセッションは終わりました{#if snapshot.closed_at !== null}（{formatWallClock(snapshot.closed_at)}）{/if}。
-      <span class="sub">結果は「タイム表」と「順位」で見られます。</span>
-    </p>
-  {:else if snapshot?.outcome.suspended_since != null}
+  {#if snapshot?.outcome.suspended_since != null}
     <p class="suspended" role="status">中断中です。再開までお待ちください。</p>
   {/if}
 
@@ -193,8 +165,8 @@
   <main>
     {#if loadError}
       <p class="message">サーバーに接続できません（{loadError}）</p>
-    {:else if sessions.length === 0}
-      <p class="message">セッションがありません。</p>
+    {:else if open === null}
+      <p class="message">表示できるセッションはありません。</p>
     {:else if !session || !snapshot}
       <p class="message">読み込んでいます…</p>
     {:else if hash === '#times'}
@@ -223,9 +195,8 @@
     margin: 0;
     font-size: 1.25rem;
   }
-  select {
-    max-width: 100%;
-    font: inherit;
+  .session {
+    font-weight: bold;
   }
   .mode {
     padding: 0 0.5rem;
@@ -244,21 +215,6 @@
     text-align: center;
     color: var(--warn);
     background: var(--warn-surface);
-  }
-  .closed {
-    margin: 0;
-    padding: 0.75rem 1rem;
-    font-size: 1.5rem;
-    font-weight: bold;
-    text-align: center;
-    border-bottom: 1px solid var(--line);
-    background: var(--surface);
-  }
-  .closed .sub {
-    display: block;
-    font-size: 1rem;
-    font-weight: normal;
-    color: var(--muted);
   }
   .lost {
     margin: 0;

@@ -1,12 +1,11 @@
 <!--
   リザルト（下の帯の「リザルト」）。表示しているセッションの結果を、ファイルとして保存させる。
-  今は結果の CSV（タイム表と順位）。計測中でも、そのときの結果で作れる。
+  今は結果の CSV（タイム表と順位）。計測中でも、そのときの結果で作れる。開いているセッションのものだけ（ほかのセッションは、開いてから）。
 -->
 <script lang="ts">
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import { fileName, runsCsv, saveText, standingsCsv } from '../csv'
-  import { formatWallClock } from '../format'
 
   let {
     open = $bindable(),
@@ -16,7 +15,6 @@
 
   let dialog: HTMLDialogElement
 
-  let closed = $derived(snapshot.outcome.closed_since != null)
   let cars = $derived(new Set([...snapshot.standings.map((s) => s.car), ...snapshot.entries.map((e) => e.car)]).size)
 
   $effect(() => {
@@ -41,11 +39,7 @@
 
   <p class="session">
     <strong>{session.id}. {session.name}</strong>
-    <span class="muted">
-      {closed
-        ? `終了${snapshot.closed_at === null ? '' : `（${formatWallClock(snapshot.closed_at)}）`}`
-        : '終了していません（今の結果で作ります）'}
-    </span>
+    <span class="muted">今の結果で作ります</span>
   </p>
 
   <section>

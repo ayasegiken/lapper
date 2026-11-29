@@ -42,8 +42,6 @@
           return '時間切れ'
         case 'Suspended':
           return '中断'
-        case 'Closed':
-          return ''
       }
     }
     if (raw === null) return ''

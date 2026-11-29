@@ -14,7 +14,6 @@
   import StandingsView from '../StandingsView.svelte'
   import TimesView from '../TimesView.svelte'
   import BottomBar from './BottomBar.svelte'
-  import ClosedBanner from './ClosedBanner.svelte'
   import CoursePanel from './CoursePanel.svelte'
   import CutInDialog from './CutInDialog.svelte'
   import EntriesDialog from './EntriesDialog.svelte'
@@ -29,7 +28,7 @@
   import SettingsDialog from './SettingsDialog.svelte'
   import ResultsDialog from './ResultsDialog.svelte'
   import SuspensionBanner from './SuspensionBanner.svelte'
-  import TimingBanner from './TimingBanner.svelte'
+  import RestartBanner from './RestartBanner.svelte'
   import BoxBanner from './BoxBanner.svelte'
   import type { BoxStatus } from '../bindings/BoxStatus'
   import TimesCompactPanel from './TimesCompactPanel.svelte'
@@ -37,36 +36,38 @@
 
   let {
     sessions,
-    selectedId = $bindable(),
     session,
     snapshot,
     connection,
     lostAt,
     loadError,
-    active,
+    open,
+    restartedAt,
     ignoredPassages,
     boxes,
     onSessionsChanged,
   }: {
     sessions: SessionInfo[]
-    selectedId: number | null
+    /** 開いているセッションと、その結果（開いていないか、読み込む前は `null`）。 */
     session: SessionInfo | null
     snapshot: Snapshot | null
     connection: ConnectionState
     lostAt: Date | null
     loadError: string | null
-    /** 計測中のセッション（計測していなければ `null`）。 */
-    active: number | null
-    /** 計測していない間に捨てた計測ボックスの通過の数。 */
+    /** 開いているセッションの ID（どれも開いていなければ `null`）。 */
+    open: number | null
+    /** サーバーを起動したときに、開いているセッションを中断した時刻（再開するか閉じるまで）。 */
+    restartedAt: number | null
+    /** どのセッションも開いていない間に捨てた計測ボックスの通過の数。 */
     ignoredPassages: number
     /** 計測ボックスの様子。 */
     boxes: BoxStatus[]
-    /** セッションの一覧を読み直す（隠した・戻したとき）。 */
+    /** セッションの一覧と開いているセッションを読み直す（開いた・閉じた・隠した・戻したとき）。 */
     onSessionsChanged: () => void
   } = $props()
 
-  /** 表示しているセッションで計測している。 */
-  let timing = $derived(session !== null && session.id === active)
+  /** セッションを開いている（計測ボックスの通過を記録している）。 */
+  let timing = $derived(open !== null)
 
   /** いちばん狭い列がこれより狭くなるなら、列を減らして縦に並べる（ピクセル）。 */
   const MIN_COLUMN = 280
@@ -155,10 +156,8 @@
   {/if}
 
   <BoxBanner {boxes} {timing} />
-  {#if session && snapshot?.outcome.closed_since != null}
-    <ClosedBanner {session} {snapshot} />
-  {:else if session && !timing}
-    <TimingBanner {session} {ignoredPassages} />
+  {#if restartedAt !== null && snapshot?.outcome.suspended_since != null}
+    <RestartBanner {restartedAt} />
   {/if}
   {#if session && snapshot}
     <SuspensionBanner {session} {snapshot} />
@@ -167,8 +166,19 @@
   <main bind:clientWidth={width} class:fits style:grid-template-columns={template}>
     {#if loadError}
       <p class="message">サーバーに接続できません（{loadError}）</p>
-    {:else if sessions.length === 0}
-      <p class="message">セッションがありません。下の帯の「設定」の「新しいセッションを作る」から作ってください。</p>
+    {:else if open === null}
+      <div class="message">
+        <p><strong>開いているセッションはありません。</strong></p>
+        <p>
+          下の帯の「設定」から、セッションを開いてください（{sessions.length === 0
+            ? 'まだセッションがないので、「新しいセッションを作る」から作ります'
+            : '新しいセッションも、そこで作れます'}）。
+          開くまで、計測ボックスの通過は記録しません。見る人向けの画面にも何も出ません。
+        </p>
+        {#if ignoredPassages > 0}
+          <p class="ignored">開いていない間に、計測ボックスの通過が {ignoredPassages} 回ありました（記録していません）。</p>
+        {/if}
+      </div>
     {:else if !session || !snapshot}
       <p class="message">読み込んでいます…</p>
     {:else}
@@ -202,10 +212,9 @@
 <SettingsDialog
   bind:open={settingsOpen}
   {sessions}
-  bind:selectedId
   {session}
   {snapshot}
-  {active}
+  openId={open}
   {onSessionsChanged}
   onEditEntries={() => {
     settingsOpen = false
@@ -307,7 +316,17 @@
     overflow: auto;
   }
   .message {
+    /* 列の配置によらず、画面の幅いっぱいに出す */
+    grid-column: 1 / -1;
+    max-width: 48rem;
     color: var(--muted);
+  }
+  .message strong {
+    font-size: 1.25rem;
+    color: var(--text);
+  }
+  .ignored {
+    font-weight: bold;
   }
   .bare {
     padding: 0.5rem 1rem;

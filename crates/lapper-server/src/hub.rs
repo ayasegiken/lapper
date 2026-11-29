@@ -11,9 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use lapper_core::{
-    CarId, Event, MILLISECOND, Micros, PassageId, PassageSource, RunStatus, compute,
-};
+use lapper_core::{CarId, Event, MILLISECOND, Micros, PassageId, RunStatus, compute};
 use tokio::sync::watch;
 
 use crate::autoqueue::{self, AutoState, Picked};
@@ -30,13 +28,17 @@ use crate::types::{
 /// 自動の列入れが追記するイベントの送り手。
 pub const AUTO_SOURCE: &str = "auto";
 
+/// サーバーが自分で追記するイベント（起動したときの中断）の送り手。
+pub const SERVER_SOURCE: &str = "server";
+
 pub struct Hub {
     store: Mutex<Store>,
     sessions: RwLock<BTreeMap<i64, Arc<Session>>>,
-    /// 計測中のセッション。計測ボックスの入力はここに入れ、画面はこれに付いていく。
-    /// 運営の画面で計測を始めたときだけ決まる（[`Hub::set_active_session`]）。保存しないので、起動した直後は計測していない。
-    active: RwLock<Option<i64>>,
-    /// 計測していない間に届いて、記録せずに捨てた計測ボックスの通過の数。計測を始めると 0 に戻す。
+    /// 開いているセッション（[`Hub::set_open_session`]）。計測ボックスの入力はここに入れ、画面はこれを出す。保存する。
+    open: RwLock<Option<i64>>,
+    /// サーバーを起動したときに、開いていたセッションを中断した UNIX 時刻（ミリ秒。[`crate::types::OpenSession::restarted_at`]）。
+    restarted_at: RwLock<Option<i64>>,
+    /// どのセッションも開いていない間に届いて、記録せずに捨てた計測ボックスの通過の数。セッションを開くと 0 に戻す。
     ignored_passages: AtomicU64,
     /// 運営パスコード（[`crate::passcode`]）。まだ決めていなければ `None`。
     passcode: RwLock<Option<Passcode>>,
@@ -80,8 +82,6 @@ struct State {
     numbers: CarNumbers,
     /// 自動の列入れが、列にいる車を最後に飛ばしたこと。
     auto_skipped: Option<AutoSkipped>,
-    /// 最後にセッションを終えた（`Close` を受け取った）UNIX 時刻（ミリ秒）。
-    closed_at: Option<i64>,
     /// 計測ボックスの時刻に足す時間（送り手「ボックスの ID / 起動の ID」ごと。[`Hub::box_time`]）。保存しない。
     box_offsets: BTreeMap<String, Micros>,
 }
@@ -111,22 +111,59 @@ impl Clock {
 
 impl Hub {
     /// 保存されているセッションを読み込み、それぞれの結果を計算する。
+    ///
+    /// 開いていたセッションがあれば、開いたまま中断する（[`Hub::suspend_on_start`]）。
     pub fn open(store: Store) -> Result<Hub> {
         let mut sessions = BTreeMap::new();
         for loaded in store.load()? {
             sessions.insert(loaded.info.id, Arc::new(Session::new(loaded)));
         }
         let passcode = store.passcode()?;
-        Ok(Hub {
+        let open = store.open_session()?.filter(|id| sessions.contains_key(id));
+        let hub = Hub {
             store: Mutex::new(store),
             sessions: RwLock::new(sessions),
-            active: RwLock::new(None),
+            open: RwLock::new(open),
+            restarted_at: RwLock::new(None),
             ignored_passages: AtomicU64::new(0),
             passcode: RwLock::new(passcode),
             failed_passcodes: tokio::sync::Mutex::new(()),
             boxes: Mutex::new(BTreeMap::new()),
             next_box_link: AtomicU64::new(1),
-        })
+        };
+        if let Some(id) = open {
+            hub.suspend_on_start(id)?;
+        }
+        Ok(hub)
+    }
+
+    /// サーバーを起動したときに、開いていたセッションを中断する（中断していれば、そのまま）。
+    ///
+    /// 電源が落ちた・サーバーが止まったなどで起動し直したときに、運営が気づかないまま計測が続かないようにする。
+    /// 中断の時刻は、届いているどのイベントよりも後（止まる前に最後に記録した時刻。コースの時計は起動し直すとなくなる）。
+    /// そのときコース上にいた車は、ふつうの中断と同じく再出走の処理待ちになる。運営が機器を確かめ、再出走を決めてから再開する。
+    fn suspend_on_start(&self, id: i64) -> Result<()> {
+        *self.restarted_at.write().unwrap() = Some(unix_millis());
+        if self.snapshot(id)?.outcome.suspended_since.is_some() {
+            return Ok(());
+        }
+        // 送り手の中での番号はログでの位置にする（ログは増えるだけなので重ならない）
+        let seq = self.get(id)?.state.lock().unwrap().log.len() as u64;
+        self.append(
+            id,
+            AppendEvents {
+                source: SERVER_SOURCE.into(),
+                events: vec![NumberedEvent {
+                    seq,
+                    event: Event::Suspend { at: 0 },
+                    at_now: true,
+                    new_id: false,
+                    age_ms: 0,
+                }],
+            },
+        )?;
+        println!("session {id} was open; it is suspended until the operator resumes it");
+        Ok(())
     }
 
     pub fn create_session(&self, new: NewSession) -> Result<SessionInfo> {
@@ -154,7 +191,6 @@ impl Hub {
         let session = Arc::new(Session::new(Loaded {
             info: info.clone(),
             log: Vec::new(),
-            closed_at: None,
             entries: Vec::new(),
             auto: AutoState::default(),
             numbers: CarNumbers::default(),
@@ -173,12 +209,12 @@ impl Hub {
         Ok(self.get(id)?.info())
     }
 
-    /// セッションを一覧から隠す（`true`）か、戻す（`false`）。計測中のセッションは隠せない。
+    /// セッションを一覧から隠す（`true`）か、戻す（`false`）。開いているセッションは隠せない。
     pub fn set_hidden(&self, id: i64, hidden: bool) -> Result<SessionInfo> {
         let session = self.get(id)?;
-        if hidden && self.active_session() == Some(id) {
+        if hidden && self.open_session() == Some(id) {
             return Err(Error::Conflict(format!(
-                "timing is running in session {id}; it cannot be hidden"
+                "session {id} is open; it cannot be hidden"
             )));
         }
         self.store.lock().unwrap().set_hidden(id, hidden)?;
@@ -206,36 +242,76 @@ impl Hub {
         Ok(info)
     }
 
-    /// 計測中のセッションの ID。計測ボックスの入力はここに入れる。
-    pub fn active_session(&self) -> Option<i64> {
-        *self.active.read().unwrap()
+    /// 開いているセッションの ID。計測ボックスの入力はここに入れる。
+    pub fn open_session(&self) -> Option<i64> {
+        *self.open.read().unwrap()
     }
 
-    /// 計測を始める（`Some`、ほかのセッションからの切り替えを含む）か、終える（`None`）。
-    /// 今の計測中のセッションが中断していなければ断る（計測ボックスの入力の行き先が、走行の途中で変わらないように）。
-    /// 終えたセッションでは始められない（開き直してから始める）。
-    pub fn set_active_session(&self, id: Option<i64>) -> Result<()> {
-        if let Some(id) = id
-            && self.snapshot(id)?.outcome.closed_since.is_some()
-        {
-            return Err(Error::Conflict(format!(
-                "session {id} is closed; reopen it first"
-            )));
+    /// サーバーを起動したときに、開いているセッションを中断した時刻（再開するか閉じるまで）。
+    pub fn restarted_at(&self) -> Option<i64> {
+        *self.restarted_at.read().unwrap()
+    }
+
+    /// セッションを開く（`Some`）か、開いているセッションを閉じる（`None`）。
+    ///
+    /// - ほかのセッションが開いていれば開けない（先に閉じる。計測ボックスの入力の行き先が、知らないうちに変わらないように）。
+    /// - コース上に車がいる（今の時点で走行中の走行がある）か、中断で止まった車の再出走の処理が終わっていなければ、
+    ///   閉じられない（黙って走行を外さないように）。
+    /// - 閉じても、出走待ちの列や中断はそのまま（開き直せば、閉じる前の状態に戻る）。
+    pub fn set_open_session(&self, id: Option<i64>) -> Result<()> {
+        if let Some(id) = id {
+            self.get(id)?;
         }
-        let mut active = self.active.write().unwrap();
-        if *active == id {
+        let mut open = self.open.write().unwrap();
+        if *open == id {
             return Ok(());
         }
-        if let Some(current) = *active
-            && self.snapshot(current)?.outcome.suspended_since.is_none()
-        {
-            return Err(Error::Conflict(format!(
-                "timing is running in session {current}; suspend it first"
-            )));
+        match (*open, id) {
+            (Some(current), Some(_)) => {
+                return Err(Error::Conflict(format!(
+                    "session {current} is open; close it first"
+                )));
+            }
+            (Some(current), None) => self.check_closable(current)?,
+            (None, _) => {}
         }
-        *active = id;
+        self.store.lock().unwrap().set_open_session(id)?;
+        *open = id;
+        *self.restarted_at.write().unwrap() = None;
         if id.is_some() {
             self.ignored_passages.store(0, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    /// セッションを閉じられるか（コース上に車がいない、再出走の処理が終わっている）。
+    fn check_closable(&self, id: i64) -> Result<()> {
+        let session = self.get(id)?;
+        let state = session.state.lock().unwrap();
+        let now = state.clock.map(|clock| clock.running());
+        let outcome = compute(&session.info.config, &state.log, now);
+        let label = |run: &lapper_core::Run| match run.car {
+            Some(car) => format!("#{}", state.numbers.label(car)),
+            None => format!("run {}", run.id.0.0),
+        };
+        let running: Vec<String> = outcome
+            .runs
+            .iter()
+            .filter(|run| run.status == RunStatus::Running)
+            .map(label)
+            .collect();
+        if !running.is_empty() {
+            return Err(Error::Conflict(format!(
+                "cars are still on course: {}",
+                running.join(", ")
+            )));
+        }
+        let waiting: Vec<String> = outcome.awaiting_rerun().map(label).collect();
+        if !waiting.is_empty() {
+            return Err(Error::Conflict(format!(
+                "cars stopped by the suspension have not been requeued or reported off: {}",
+                waiting.join(", ")
+            )));
         }
         Ok(())
     }
@@ -284,12 +360,12 @@ impl Hub {
         Ok(())
     }
 
-    /// 計測していない間に届いた計測ボックスの通過を、記録せずに捨てたことを数える。
+    /// どのセッションも開いていない間に届いた計測ボックスの通過を、記録せずに捨てたことを数える。
     pub fn ignore_passage(&self) {
         self.ignored_passages.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// 計測していない間に捨てた計測ボックスの通過の数（最後に計測を始めてから）。
+    /// どのセッションも開いていない間に捨てた計測ボックスの通過の数（最後にセッションを開いてから）。
     pub fn ignored_passages(&self) -> u64 {
         self.ignored_passages.load(Ordering::Relaxed)
     }
@@ -297,9 +373,9 @@ impl Hub {
     /// イベントを追記して結果を計算し直す。届き済みの番号のイベント（再送）は無視する。
     ///
     /// 中断中に `Resume` が来たとき、その直前の時点で再出走の処理が終わっていない走行があれば、要求全体を断る。
-    /// セッションを終えるとき・終えた後の決まり（[`check_closing`]）に合わないときも、要求全体を断る。
+    /// 中断できるのは、開いているセッションだけ。
     ///
-    /// セッションを終えたら、そのセッションで計測していれば計測も終える。
+    /// 開いているセッションを再開したら、起動し直したことの知らせ（[`Hub::restarted_at`]）を消す。
     pub fn append(&self, id: i64, append: AppendEvents) -> Result<Appended> {
         let AppendEvents { source, mut events } = append;
         if source.trim().is_empty() {
@@ -346,15 +422,14 @@ impl Hub {
             return Err(Error::BadRequest("heat starts at 1".into()));
         }
         check_resume(&session.info, &state.log, &events, &state.numbers)?;
-        check_closing(&session.info, &state.log, &events, &state.numbers, clock)?;
-        // 中断は計測しているセッションだけ（計測していなければ、止める計測がない）
+        // 中断は開いているセッションだけ（開いていなければ、止める計測がない）
         if events
             .iter()
             .any(|e| matches!(e.event, Event::Suspend { .. }))
-            && self.active_session() != Some(id)
+            && self.open_session() != Some(id)
         {
             return Err(Error::Conflict(format!(
-                "timing is not running in session {id}; it cannot be suspended"
+                "session {id} is not open; it cannot be suspended"
             )));
         }
         if stamped && state.clock.is_none() {
@@ -369,12 +444,9 @@ impl Hub {
                 .unwrap()
                 .append(id, state.log.len(), &source, events, received_at)?;
         let count = accepted.len();
-        let closed = accepted
+        let resumed = accepted
             .iter()
-            .any(|event| matches!(event, Event::Close { .. }));
-        if closed {
-            state.closed_at = Some(received_at);
-        }
+            .any(|event| matches!(event, Event::Resume { .. }));
         state.log.extend(accepted);
         if count > 0 {
             self.fill_queue(&session, &mut state)?;
@@ -387,11 +459,8 @@ impl Hub {
             events: state.log.len(),
         };
         drop(state);
-        if closed {
-            let mut active = self.active.write().unwrap();
-            if *active == Some(id) {
-                *active = None;
-            }
+        if resumed && self.open_session() == Some(id) {
+            *self.restarted_at.write().unwrap() = None;
         }
         Ok(appended)
     }
@@ -461,17 +530,13 @@ impl Hub {
         Ok(state.auto.view(&state.entries, &state.log))
     }
 
-    /// 自動の列入れが有効で、列が足りなければ、エントリー順に車を列に入れる。セッションを終えていれば入れない。
+    /// 自動の列入れが有効で、列が足りなければ、エントリー順に車を列に入れる。
     fn fill_queue(&self, session: &Session, state: &mut State) -> Result<()> {
         if !state.auto.enabled {
             return Ok(());
         }
         let now = state.clock.map(|clock| clock.running());
-        let outcome = compute(&session.info.config, &state.log, now);
-        if outcome.closed_since.is_some() {
-            return Ok(());
-        }
-        let queue = outcome.queue;
+        let queue = compute(&session.info.config, &state.log, now).queue;
         let mut auto = state.auto.clone();
         let Picked {
             cars,
@@ -552,8 +617,8 @@ impl Hub {
 
     /// 計測ボックスの様子（ボックスの ID の順）。
     pub fn boxes(&self) -> Vec<BoxStatus> {
-        let active = self.active_session().and_then(|id| self.get(id).ok());
-        let offsets = active.map(|session| session.state.lock().unwrap().box_offsets.clone());
+        let open = self.open_session().and_then(|id| self.get(id).ok());
+        let offsets = open.map(|session| session.state.lock().unwrap().box_offsets.clone());
         self.boxes
             .lock()
             .unwrap()
@@ -655,7 +720,6 @@ impl Session {
         let Loaded {
             info,
             log,
-            closed_at,
             entries,
             auto,
             numbers,
@@ -667,7 +731,6 @@ impl Session {
             auto,
             numbers,
             auto_skipped: None,
-            closed_at,
             box_offsets: BTreeMap::new(),
         };
         let snapshot = Arc::new(calculate(&info, &state));
@@ -773,94 +836,6 @@ fn check_resume(
     )))
 }
 
-/// セッションを終えるとき・終えた後の決まり。合わなければ要求全体を断る。
-///
-/// - 終えるのは、コース上に車がいない（`now` の時点で走行中の走行がない）ときと、中断で止まった車の再出走の処理が
-///   終わっているときだけ（黙って走行を外さないように）。すでに終えていれば断る。
-/// - 開き直すのは、終えているときだけ。
-/// - 終えている間は、出走待ちの列の操作、中断・再開、終えた時刻以降の手動の通過を断る。結果の訂正（ペナルティ、
-///   コースアウトの報告、車の指定、通過の無効、終えた時刻より前の手動の通過＝手計測）はできる。
-///   計測ボックスの通過は断らない（どの走行にも割り当てない）。
-fn check_closing(
-    info: &SessionInfo,
-    log: &[Event],
-    events: &[NumberedEvent],
-    numbers: &CarNumbers,
-    now: Option<Micros>,
-) -> Result<()> {
-    let concerns = |event: &Event| {
-        matches!(
-            event,
-            Event::Close { .. }
-                | Event::Reopen { .. }
-                | Event::Enqueue { .. }
-                | Event::Dequeue { .. }
-                | Event::MoveInQueue { .. }
-                | Event::Suspend { .. }
-                | Event::Resume { .. }
-        ) || matches!(event, Event::Passage(p) if p.source == PassageSource::Manual)
-    };
-    if !events.iter().any(|e| concerns(&e.event)) {
-        return Ok(());
-    }
-    // 終えていれば、終えた時刻
-    let mut closed = compute(&info.config, log, now).closed_since;
-    for (i, numbered) in events.iter().enumerate() {
-        match numbered.event {
-            Event::Close { at } => {
-                if closed.is_some() {
-                    return Err(Error::Conflict("the session is already closed".into()));
-                }
-                let before: Vec<Event> = log
-                    .iter()
-                    .cloned()
-                    .chain(events[..i].iter().map(|e| e.event.clone()))
-                    .collect();
-                let outcome = compute(&info.config, &before, now);
-                let label = |run: &lapper_core::Run| match run.car {
-                    Some(car) => format!("#{}", numbers.label(car)),
-                    None => format!("run {}", run.id.0.0),
-                };
-                let running: Vec<String> = outcome
-                    .runs
-                    .iter()
-                    .filter(|run| run.status == RunStatus::Running)
-                    .map(label)
-                    .collect();
-                if !running.is_empty() {
-                    return Err(Error::Conflict(format!(
-                        "cars are still on course: {}",
-                        running.join(", ")
-                    )));
-                }
-                let waiting: Vec<String> = outcome.awaiting_rerun().map(label).collect();
-                if !waiting.is_empty() {
-                    return Err(Error::Conflict(format!(
-                        "cars stopped by the suspension have not been requeued or reported off: {}",
-                        waiting.join(", ")
-                    )));
-                }
-                closed = Some(at);
-            }
-            Event::Reopen { .. } => {
-                if closed.is_none() {
-                    return Err(Error::Conflict("the session is not closed".into()));
-                }
-                closed = None;
-            }
-            // 終えた時刻より前の手動の通過は、結果の訂正（手計測）
-            Event::Passage(passage) if closed.is_some_and(|since| passage.time < since) => {}
-            ref event if closed.is_some() && concerns(event) => {
-                return Err(Error::Conflict(
-                    "the session is closed; reopen it first".into(),
-                ));
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
 /// 時刻（`at`）を持つイベントなら、その時刻を返す。
 fn event_at(event: &Event) -> Option<Micros> {
     match *event {
@@ -869,9 +844,7 @@ fn event_at(event: &Event) -> Option<Micros> {
         | Event::MoveInQueue { at, .. }
         | Event::ReportOff { at, .. }
         | Event::Suspend { at }
-        | Event::Resume { at }
-        | Event::Close { at }
-        | Event::Reopen { at } => Some(at),
+        | Event::Resume { at } => Some(at),
         _ => None,
     }
 }
@@ -884,16 +857,13 @@ fn at_mut(event: &mut Event) -> Option<&mut Micros> {
         | Event::MoveInQueue { at, .. }
         | Event::ReportOff { at, .. }
         | Event::Suspend { at }
-        | Event::Resume { at }
-        | Event::Close { at }
-        | Event::Reopen { at } => Some(at),
+        | Event::Resume { at } => Some(at),
         _ => None,
     }
 }
 
 fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
     let outcome = compute(&info.config, &state.log, state.clock.map(|c| c.time));
-    let closed_at = outcome.closed_since.and(state.closed_at);
     let standings = outcome.standings();
     Snapshot {
         session: info.id,
@@ -903,7 +873,6 @@ fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
         entries: state.entries.clone(),
         auto_queue: state.auto.view(&state.entries, &state.log),
         auto_skipped: state.auto_skipped.clone(),
-        closed_at,
         numbers: state.numbers.list(),
     }
 }
@@ -1215,7 +1184,7 @@ mod tests {
             car: CarId(car),
             at,
         };
-        hub.set_active_session(Some(id)).unwrap();
+        hub.set_open_session(Some(id)).unwrap();
         hub.append(
             id,
             numbered(
@@ -1242,148 +1211,87 @@ mod tests {
     }
 
     #[test]
-    fn timing_starts_only_when_asked_and_switches_only_when_suspended() {
+    fn sessions_open_only_when_asked_and_one_at_a_time() {
         let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
         let first = hub.create_session(new_session()).unwrap().id;
         let second = hub.create_session(new_session()).unwrap().id;
-        // 作っただけでは計測しない
-        assert_eq!(hub.active_session(), None);
+        // 作っただけでは開かない
+        assert_eq!(hub.open_session(), None);
         assert!(matches!(
-            hub.set_active_session(Some(99)),
+            hub.set_open_session(Some(99)),
             Err(Error::NotFound)
         ));
         hub.ignore_passage();
-        hub.set_active_session(Some(second)).unwrap();
-        assert_eq!(hub.active_session(), Some(second));
+        hub.set_open_session(Some(second)).unwrap();
+        assert_eq!(hub.open_session(), Some(second));
         assert_eq!(hub.ignored_passages(), 0);
-        // 中断していなければ、切り替えも終わりもできない
-        for next in [Some(first), None] {
-            assert!(matches!(
-                hub.set_active_session(next),
-                Err(Error::Conflict(m)) if m.contains(&format!("session {second}"))
-            ));
-        }
-        hub.set_active_session(Some(second)).unwrap();
+        // 開いたままでは、ほかのセッションを開けない（中断していても）
         hub.append(second, numbered(0, vec![Event::Suspend { at: 0 }]))
             .unwrap();
-        hub.set_active_session(Some(first)).unwrap();
-        assert_eq!(hub.active_session(), Some(first));
-        hub.append(first, numbered(0, vec![Event::Suspend { at: 0 }]))
-            .unwrap();
-        hub.set_active_session(None).unwrap();
-        assert_eq!(hub.active_session(), None);
+        assert!(matches!(
+            hub.set_open_session(Some(first)),
+            Err(Error::Conflict(m)) if m.contains(&format!("session {second}"))
+        ));
+        hub.set_open_session(Some(second)).unwrap();
+        hub.set_open_session(None).unwrap();
+        assert_eq!(hub.open_session(), None);
+        hub.set_open_session(Some(first)).unwrap();
+        assert_eq!(hub.open_session(), Some(first));
     }
 
     #[test]
-    fn only_the_timed_session_can_be_suspended() {
+    fn only_the_open_session_can_be_suspended() {
         let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
         let id = hub.create_session(new_session()).unwrap().id;
         let suspend = || numbered(0, vec![Event::Suspend { at: 0 }]);
         assert!(matches!(
             hub.append(id, suspend()),
-            Err(Error::Conflict(m)) if m.contains("not running")
+            Err(Error::Conflict(m)) if m.contains("not open")
         ));
         assert_eq!(hub.snapshot(id).unwrap().events, 0);
-        hub.set_active_session(Some(id)).unwrap();
+        hub.set_open_session(Some(id)).unwrap();
         hub.append(id, suspend()).unwrap();
         assert!(hub.snapshot(id).unwrap().outcome.suspended_since.is_some());
     }
 
     #[test]
-    fn closing_waits_for_cars_on_course_and_stops_timing() {
+    fn closing_waits_for_cars_on_course_and_keeps_the_session_as_it_is() {
         let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
         let id = hub.create_session(new_session()).unwrap().id;
         let enqueue = |car| Event::Enqueue {
             car: CarId(car),
             at: 0,
         };
-        hub.set_active_session(Some(id)).unwrap();
+        hub.set_open_session(Some(id)).unwrap();
         hub.append(
             id,
             numbered(0, vec![enqueue(7), enqueue(8), pass(1, S, 10 * SECOND)]),
         )
         .unwrap();
-        let close = |seq, at| numbered(seq, vec![Event::Close { at }]);
         // #7 がコース上にいる
         assert!(matches!(
-            hub.append(id, close(3, 20 * SECOND)),
+            hub.set_open_session(None),
             Err(Error::Conflict(m)) if m.contains("#7")
         ));
+        assert_eq!(hub.open_session(), Some(id));
         hub.append(id, numbered(3, vec![pass(2, G, 70 * SECOND)]))
             .unwrap();
-        hub.append(id, close(4, 80 * SECOND)).unwrap();
-        assert_eq!(hub.active_session(), None);
+        hub.set_open_session(None).unwrap();
+        assert_eq!(hub.open_session(), None);
+        // 閉じても、列や結果はそのまま。開き直せば続けられる
         let snapshot = hub.snapshot(id).unwrap();
-        assert_eq!(snapshot.outcome.closed_since, Some(80 * SECOND));
-        assert!(snapshot.closed_at.is_some());
-        assert!(snapshot.outcome.queue.is_empty());
+        assert_eq!(snapshot.outcome.queue, [CarId(8)]);
         assert_eq!(
             snapshot.outcome.runs[0].result,
             RunResult::Time(60 * SECOND)
         );
-
-        // 終えている間は、列の操作、中断、終えた時刻以降の手動の通過、もう一度終えること、計測を始めることを断る
-        let manual = Event::Passage(Passage {
-            id: PassageId(3),
-            gate: S,
-            time: 90 * SECOND,
-            source: PassageSource::Manual,
-        });
-        for event in [
-            close(5, 90 * SECOND).events[0].event.clone(),
-            enqueue(9),
-            Event::Suspend { at: 90 * SECOND },
-            manual,
-        ] {
-            assert!(matches!(
-                hub.append(id, numbered(5, vec![event])),
-                Err(Error::Conflict(_))
-            ));
-        }
-        assert!(matches!(
-            hub.set_active_session(Some(id)),
-            Err(Error::Conflict(m)) if m.contains("closed")
-        ));
-        // 結果の訂正と、計測ボックスの通過（割り当てない）は受け付ける
-        let penalty = Event::SetPenalty {
-            run: RunId(PassageId(1)),
-            penalty: Penalty {
-                pylons: 1,
-                ..Penalty::default()
-            },
-        };
-        hub.append(id, numbered(5, vec![penalty, pass(4, S, 95 * SECOND)]))
+        hub.set_open_session(Some(id)).unwrap();
+        hub.append(id, numbered(4, vec![pass(3, S, 90 * SECOND)]))
             .unwrap();
-        let snapshot = hub.snapshot(id).unwrap();
-        assert_eq!(snapshot.outcome.runs.len(), 1);
-        assert_eq!(snapshot.outcome.runs[0].penalty.pylons, 1);
-        // 終えた時刻より前の手動の通過（手計測でゴールを直す）も受け付ける
-        let hand_timed = Event::Passage(Passage {
-            id: PassageId(5),
-            gate: G,
-            time: 65 * SECOND,
-            source: PassageSource::Manual,
-        });
-        hub.append(id, numbered(7, vec![hand_timed])).unwrap();
-        let snapshot = hub.snapshot(id).unwrap();
         assert_eq!(
-            snapshot.outcome.runs[0].passes[1].passage(),
-            Some(PassageId(5))
+            hub.snapshot(id).unwrap().outcome.runs[1].car,
+            Some(CarId(8))
         );
-        assert_eq!(snapshot.outcome.runs[0].total(), Some(55 * SECOND));
-
-        // 開き直すと計測を始められる。終えたときの列には戻さない
-        let reopen = |seq| numbered(seq, vec![Event::Reopen { at: 100 * SECOND }]);
-        hub.append(id, reopen(8)).unwrap();
-        let snapshot = hub.snapshot(id).unwrap();
-        assert_eq!(snapshot.outcome.closed_since, None);
-        assert_eq!(snapshot.closed_at, None);
-        assert!(snapshot.outcome.queue.is_empty());
-        assert!(matches!(
-            hub.append(id, reopen(9)),
-            Err(Error::Conflict(m)) if m.contains("not closed")
-        ));
-        hub.set_active_session(Some(id)).unwrap();
     }
 
     #[test]
@@ -1433,7 +1341,7 @@ mod tests {
     fn closing_waits_for_stopped_cars_to_be_handled() {
         let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
         let id = hub.create_session(new_session()).unwrap().id;
-        hub.set_active_session(Some(id)).unwrap();
+        hub.set_open_session(Some(id)).unwrap();
         hub.append(
             id,
             numbered(
@@ -1449,9 +1357,8 @@ mod tests {
             ),
         )
         .unwrap();
-        let close = |seq| numbered(seq, vec![Event::Close { at: 30 * SECOND }]);
         assert!(matches!(
-            hub.append(id, close(3)),
+            hub.set_open_session(None),
             Err(Error::Conflict(m)) if m.contains("suspension") && m.contains("#7")
         ));
         let report = Event::ReportOff {
@@ -1460,43 +1367,78 @@ mod tests {
             at: 25 * SECOND,
         };
         hub.append(id, numbered(3, vec![report])).unwrap();
-        hub.append(id, close(4)).unwrap();
+        hub.set_open_session(None).unwrap();
+        // 中断はそのまま
         let snapshot = hub.snapshot(id).unwrap();
-        assert_eq!(snapshot.outcome.suspended_since, None);
-        assert_eq!(snapshot.outcome.closed_since, Some(30 * SECOND));
+        assert_eq!(snapshot.outcome.suspended_since, Some(20 * SECOND));
     }
 
     #[test]
-    fn closed_sessions_do_not_fill_the_queue_and_are_restored_closed() {
+    fn the_open_session_stays_open_and_is_suspended_after_a_restart() {
         let path =
-            std::env::temp_dir().join(format!("lapper-hub-closed-{}.db", std::process::id()));
+            std::env::temp_dir().join(format!("lapper-hub-restart-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let (id, closed_at) = {
+        let id = {
             let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
             let id = hub.create_session(new_session()).unwrap().id;
-            hub.set_entries(id, ["1", "2", "3"].map(input).to_vec())
-                .unwrap();
-            hub.change_auto_queue(id, AutoQueueChange::SetDepth { depth: 2 })
-                .unwrap();
-            hub.change_auto_queue(id, AutoQueueChange::SetEnabled { enabled: true })
-                .unwrap();
-            hub.append(id, numbered(0, vec![Event::Close { at: 0 }]))
-                .unwrap();
-            let events = hub.snapshot(id).unwrap().events;
-            hub.change_auto_queue(id, AutoQueueChange::SetDepth { depth: 3 })
-                .unwrap();
-            let snapshot = hub.snapshot(id).unwrap();
-            assert_eq!(snapshot.events, events);
-            assert!(snapshot.outcome.queue.is_empty());
-            (id, snapshot.closed_at.unwrap())
-        };
-        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
-        let snapshot = hub.snapshot(id).unwrap();
-        assert_eq!(snapshot.closed_at, Some(closed_at));
-        // 開き直すと、空の列に補充する。終えたときに列にいた車（1 と 2）は、この本目で並び済みなので入れ直さない
-        hub.append(id, numbered(1, vec![Event::Reopen { at: 0 }]))
+            hub.set_open_session(Some(id)).unwrap();
+            assert_eq!(hub.restarted_at(), None);
+            hub.append(
+                id,
+                numbered(
+                    0,
+                    vec![
+                        Event::Enqueue {
+                            car: CarId(7),
+                            at: 0,
+                        },
+                        pass(1, S, 10 * SECOND),
+                    ],
+                ),
+            )
             .unwrap();
-        assert_eq!(hub.snapshot(id).unwrap().outcome.queue, [CarId(3)]);
+            id
+        };
+        // 起動し直すと、開いたまま中断している。#7 は再出走の処理待ち
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(hub.open_session(), Some(id));
+        assert!(hub.restarted_at().is_some());
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(snapshot.events, 3);
+        assert_eq!(snapshot.outcome.suspended_since, Some(10 * SECOND + 1));
+        assert!(snapshot.outcome.runs[0].awaits_rerun());
+        drop(hub);
+        // 中断したまま起動し直しても、中断を足さない
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        assert!(hub.restarted_at().is_some());
+        assert_eq!(hub.snapshot(id).unwrap().events, 3);
+        // 再出走を決めて再開すると、起動し直したことの知らせを消す
+        hub.append(
+            id,
+            numbered(
+                3,
+                vec![
+                    Event::Enqueue {
+                        car: CarId(7),
+                        at: 20 * SECOND,
+                    },
+                    Event::Resume { at: 20 * SECOND },
+                ],
+            ),
+        )
+        .unwrap();
+        assert_eq!(hub.restarted_at(), None);
+        assert_eq!(hub.snapshot(id).unwrap().outcome.suspended_since, None);
+        drop(hub);
+        // 閉じていれば、起動し直しても何も開かない
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        hub.append(id, numbered(5, vec![Event::Resume { at: 30 * SECOND }]))
+            .unwrap();
+        hub.set_open_session(None).unwrap();
+        drop(hub);
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(hub.open_session(), None);
+        assert_eq!(hub.restarted_at(), None);
         drop(hub);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
@@ -1504,7 +1446,7 @@ mod tests {
     }
 
     #[test]
-    fn sessions_can_be_hidden_unless_timing_and_stay_hidden() {
+    fn sessions_can_be_hidden_unless_open_and_stay_hidden() {
         let path =
             std::env::temp_dir().join(format!("lapper-hub-hidden-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
@@ -1513,7 +1455,7 @@ mod tests {
             let old = hub.create_session(new_session()).unwrap().id;
             let current = hub.create_session(new_session()).unwrap().id;
             assert!(hub.set_hidden(old, true).unwrap().hidden);
-            hub.set_active_session(Some(current)).unwrap();
+            hub.set_open_session(Some(current)).unwrap();
             assert!(matches!(
                 hub.set_hidden(current, true),
                 Err(Error::Conflict(_))
@@ -1552,7 +1494,6 @@ mod tests {
                         pass(2, G, 70 * SECOND),
                         pass(3, S, 80 * SECOND),
                         pass(4, G, 150 * SECOND),
-                        Event::Close { at: 160 * SECOND },
                     ],
                 ),
             )
@@ -1587,7 +1528,6 @@ mod tests {
             },
             *original
         );
-        assert!(copy.closed_at.is_some());
         assert_eq!(copy.outcome.runs.len(), 2);
         assert_eq!(copy.numbers.len(), 1);
         drop(hub);

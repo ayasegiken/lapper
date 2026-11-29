@@ -10,11 +10,15 @@ export type Heartbeat = {
  */
 clock: number | null, 
 /**
- * 計測中のセッションの ID（[`ActiveSession`]）。画面は、これが変わったら付いていく。計測していなければ `None`。
+ * 開いているセッションの ID（[`OpenSession`]）。画面は、これが変わったら付いていく。どれも開いていなければ `None`。
  */
-active: number | null, 
+open: number | null, 
 /**
- * 計測していない間に届いて、記録せずに捨てた計測ボックスの通過の数（最後に計測を始めてから）。
+ * サーバーを起動したときに、開いているセッションを中断した UNIX 時刻（ミリ秒。[`OpenSession::restarted_at`]）。
+ */
+restarted_at: number | null, 
+/**
+ * どのセッションも開いていない間に届いて、記録せずに捨てた計測ボックスの通過の数（最後にセッションを開いてから）。
  */
 ignored_passages: number, 
 /**

@@ -5,7 +5,6 @@
     無効にしない。手計測を入れると、その通過は次の車に戻る）。
   - 通過記録から開く: スタートからその通過までのタイムで、スタートの手動の通過を足す（スタートが反応しなかった）。
     足したスタートには、その時刻に出走待ちの列の先頭にいた車が割り当たる。
-  終了したセッションでは、終了した時刻より前の通過だけ足せる（結果の訂正）。
 -->
 <script lang="ts">
   import type { Event } from '../bindings/Event'
@@ -48,14 +47,11 @@
     if (passage) return passage.time - duration
     return null
   })
-  let closedSince = $derived(snapshot.outcome.closed_since)
   let problem = $derived.by(() => {
     if (text.trim() === '') return null
     if (duration === null) return '「63.04」か「1:03.04」の形で入れてください'
     if (duration <= 0) return '0 より長いタイムを入れてください'
     if (time !== null && time < 0) return 'コースの時計の 0 より前になります（タイムが長すぎます）'
-    if (time !== null && closedSince !== null && time >= closedSince)
-      return '終了した時刻より後になります。後の通過を足すなら、先に開き直してください'
     return null
   })
 

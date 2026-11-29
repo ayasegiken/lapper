@@ -51,8 +51,6 @@ export function statusText(run: Run): string {
           return '時間切れ（推定）'
         case 'Suspended':
           return s.cause.requeued ? '中断で止まった（列に戻した）' : '中断で止まった（再出走の処理待ち）'
-        case 'Closed':
-          return 'セッションを終えたときに走行中だった'
       }
   }
 }

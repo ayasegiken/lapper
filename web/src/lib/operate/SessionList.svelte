@@ -1,17 +1,13 @@
 <!--
   セッションの一覧（設定の中）。古いセッションを一覧から隠す・戻す。
-  隠したセッションは、見る人向けの画面と、設定のセッションを選ぶ一覧に出さない（選んでいるときは出す）。消しはしない。
-  計測中のセッションは隠せない。
+  隠したセッションは、設定の開くセッションを選ぶ一覧に出さない（選んでいるときは出す）。消しはしない。
+  一覧は、どのセッションも開いていないときだけ出す（開いているセッションは隠せない）。
 -->
 <script lang="ts">
   import { setHidden } from '../api'
   import type { SessionInfo } from '../bindings/SessionInfo'
 
-  let {
-    sessions,
-    active,
-    onChanged,
-  }: { sessions: SessionInfo[]; active: number | null; onChanged: () => void } = $props()
+  let { sessions, onChanged }: { sessions: SessionInfo[]; onChanged: () => void } = $props()
 
   let busy = $state<number | null>(null)
   let hiddenCount = $derived(sessions.filter((s) => s.hidden).length)
@@ -35,18 +31,13 @@
 
 <details>
   <summary>セッションの一覧（古いセッションを隠す）{hiddenCount > 0 ? `、${hiddenCount} 件を隠しています` : ''}</summary>
-  <p class="muted">隠したセッションは、見る人向けの画面とセッションを選ぶ一覧に出しません。消しはしないので、いつでも戻せます。</p>
+  <p class="muted">隠したセッションは、開くセッションを選ぶ一覧に出しません。消しはしないので、いつでも戻せます。</p>
   <ul>
     {#each sessions as s (s.id)}
       <li class:hidden={s.hidden}>
         <span class="name">{s.id}. {s.name}</span>
-        <span class="muted">{created(s)}{s.id === active ? '・計測中' : ''}{s.hidden ? '・隠しています' : ''}</span>
-        <button
-          type="button"
-          disabled={busy !== null || (!s.hidden && s.id === active)}
-          title={!s.hidden && s.id === active ? '計測中のセッションは隠せません' : undefined}
-          onclick={() => toggle(s)}>{s.hidden ? '戻す' : '隠す'}</button
-        >
+        <span class="muted">{created(s)}{s.hidden ? '・隠しています' : ''}</span>
+        <button type="button" disabled={busy !== null} onclick={() => toggle(s)}>{s.hidden ? '戻す' : '隠す'}</button>
       </li>
     {/each}
   </ul>

@@ -21,8 +21,6 @@ use crate::types::{
 pub struct Loaded {
     pub info: SessionInfo,
     pub log: Vec<Event>,
-    /// 最後にセッションを終えた（`Close` を受け取った）UNIX 時刻（ミリ秒）。終えたことがなければ `None`。
-    pub closed_at: Option<i64>,
     pub entries: Vec<Entry>,
     pub auto: AutoState,
     pub numbers: CarNumbers,
@@ -37,7 +35,15 @@ pub struct Loaded {
 /// - 5: 計測中のセッションを保存しないようにし（起動した直後は計測していない）、運営パスコードを足した
 ///   （1〜4 からは表を足し、計測中のセッションの表を消すだけで移れる）
 /// - 6: 一覧から隠したセッションを足した（1〜5 からは表を足すだけで移れる）
-pub const VERSION: i64 = 6;
+/// - 7: セッションの終了（`Close` / `Reopen`）をなくし、開いているセッションを足した（1〜6 からは表を足し、
+///   ログの `Close` と `Reopen` を同じ時刻の `Resume` に置き換えて移れる。[`RETIRED_TO_RESUME`]）
+pub const VERSION: i64 = 7;
+
+/// 版 7 でなくしたイベント（セッションの終了と開き直し）を置き換える SQL の条件と式。ログの位置（連番）と送り手の番号を
+/// 変えないよう、消さずに同じ時刻の `Resume` にする（中断していなければ何もしない。中断していれば、終了と同じく中断を
+/// 終える）。終了で空にした出走待ちの列は戻る。
+const RETIRED_EVENTS: &str = "json_extract(event, '$.type') IN ('Close', 'Reopen')";
+const RETIRED_TO_RESUME: &str = "json_object('type', 'Resume', 'at', json_extract(event, '$.at'))";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -84,6 +90,10 @@ CREATE TABLE IF NOT EXISTS car_numbers (
 CREATE TABLE IF NOT EXISTS hidden_sessions (
     session_id INTEGER PRIMARY KEY REFERENCES sessions (id) -- 一覧から隠したセッション
 );
+CREATE TABLE IF NOT EXISTS open_session (
+    singleton  INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ
+    session_id INTEGER NOT NULL REFERENCES sessions (id)  -- 開いているセッション（なければ行がない）
+);
 CREATE TABLE IF NOT EXISTS operator_passcode (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ
     salt      TEXT    NOT NULL, -- ランダムな値（16 進）
@@ -124,6 +134,10 @@ impl Store {
             // 前の版からは、新しい表を足し、使わなくなった表を消すだけ
             conn.execute_batch(SCHEMA)?;
             conn.execute_batch("DROP TABLE IF EXISTS active_session")?;
+            conn.execute(
+                &format!("UPDATE events SET event = {RETIRED_TO_RESUME} WHERE {RETIRED_EVENTS}"),
+                [],
+            )?;
             conn.pragma_update(None, "user_version", VERSION)?;
         } else if version != VERSION {
             return Err(Error::DbVersion(version));
@@ -233,11 +247,10 @@ impl Store {
     /// 1 つのセッションを、イベントのログ、エントリーリスト、自動の列入れの状態と一緒に読み込む。
     pub fn load_session(&self, id: i64) -> Result<Loaded> {
         let info = self.session_info(id)?;
-        let (log, closed_at) = self.events(id)?;
+        let log = self.events(id)?;
         Ok(Loaded {
             info,
             log,
-            closed_at,
             entries: self.entries(id)?,
             auto: self.auto_queue(id)?,
             numbers: self.car_numbers(id)?,
@@ -381,6 +394,27 @@ impl Store {
         Ok(id)
     }
 
+    /// 開いているセッション。なければ `None`。
+    pub fn open_session(&self) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT session_id FROM open_session", [], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// 開いているセッションを決める（`None` なら、どれも開いていない）。
+    pub fn set_open_session(&self, session: Option<i64>) -> Result<()> {
+        match session {
+            Some(id) => self.conn.execute(
+                "INSERT INTO open_session (singleton, session_id) VALUES (1, ?1)
+                 ON CONFLICT (singleton) DO UPDATE SET session_id = excluded.session_id",
+                [id],
+            )?,
+            None => self.conn.execute("DELETE FROM open_session", [])?,
+        };
+        Ok(())
+    }
+
     /// セッションを一覧から隠す（`true`）か、戻す（`false`）。
     pub fn set_hidden(&self, session: i64, hidden: bool) -> Result<()> {
         if hidden {
@@ -502,25 +536,37 @@ impl Store {
         Ok(state.unwrap_or_default())
     }
 
-    /// セッションのイベントのログと、最後に `Close` を受け取った時刻。
-    fn events(&self, session: i64) -> Result<(Vec<Event>, Option<i64>)> {
+    /// セッションのイベントのログ。
+    fn events(&self, session: i64) -> Result<Vec<Event>> {
         let mut select = self
             .conn
-            .prepare("SELECT event, received_at FROM events WHERE session_id = ?1 ORDER BY seq")?;
-        let rows = select.query_map([session], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?;
+            .prepare("SELECT event FROM events WHERE session_id = ?1 ORDER BY seq")?;
+        let rows = select.query_map([session], |row| row.get::<_, String>(0))?;
         let mut events = Vec::new();
-        let mut closed_at = None;
         for row in rows {
-            let (event, received_at) = row?;
-            let event: Event = serde_json::from_str(&event)?;
-            if matches!(event, Event::Close { .. }) {
-                closed_at = Some(received_at);
-            }
-            events.push(event);
+            events.push(serde_json::from_str(&row?)?);
         }
-        Ok((events, closed_at))
+        Ok(events)
+    }
+}
+
+/// 書き出したセッションの JSON のイベントのうち、版 7 でなくしたもの（`Close` / `Reopen`）を、データベースと同じく
+/// 同じ時刻の `Resume` に置き換える（前に書き出したファイルも読み込めるように）。
+pub fn retire_closing(export: &mut serde_json::Value) {
+    let Some(events) = export.get_mut("events").and_then(|e| e.as_array_mut()) else {
+        return;
+    };
+    for e in events {
+        let Some(event) = e.get_mut("event") else {
+            continue;
+        };
+        if matches!(
+            event.get("type").and_then(|t| t.as_str()),
+            Some("Close" | "Reopen")
+        ) {
+            let at = event.get("at").cloned().unwrap_or(serde_json::Value::Null);
+            *event = serde_json::json!({ "type": "Resume", "at": at });
+        }
     }
 }
 
@@ -621,6 +667,48 @@ mod tests {
             store.load().unwrap()[0].numbers.lookup("12A"),
             Some(CarId(crate::numbers::LABELED_BASE))
         );
+    }
+
+    #[test]
+    fn version_6_databases_replace_closing_with_resuming() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            SCHEMA
+                .split("CREATE TABLE IF NOT EXISTS open_session")
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO sessions (id, name, config, gate_names, created_at) VALUES (1, 'old', '{}', '{}', 0);
+               INSERT INTO events VALUES (1, 0, 'op', 0, 0, '{"type":"Suspend","at":5}');
+               INSERT INTO events VALUES (1, 1, 'op', 1, 0, '{"type":"Close","at":7}');
+               INSERT INTO events VALUES (1, 2, 'op', 2, 0, '{"type":"Reopen","at":9}');
+               PRAGMA user_version = 6;"#,
+        )
+        .unwrap();
+        let store = Store::init(conn).unwrap();
+        let events: Vec<Event> = store
+            .conn
+            .prepare("SELECT event FROM events ORDER BY seq")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(|e| serde_json::from_str(&e.unwrap()).unwrap())
+            .collect();
+        assert_eq!(
+            events,
+            [
+                Event::Suspend { at: 5 },
+                Event::Resume { at: 7 },
+                Event::Resume { at: 9 }
+            ]
+        );
+        assert_eq!(store.open_session().unwrap(), None);
+        store.set_open_session(Some(1)).unwrap();
+        assert_eq!(store.open_session().unwrap(), Some(1));
+        store.set_open_session(None).unwrap();
+        assert_eq!(store.open_session().unwrap(), None);
     }
 
     #[test]

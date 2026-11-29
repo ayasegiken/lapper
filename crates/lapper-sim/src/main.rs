@@ -323,7 +323,6 @@ fn print_passages(sim: &Simulation, outcome: &Outcome) {
             Disposition::Void => "void".into(),
             Disposition::Orphan => "orphan".into(),
             Disposition::Suspended => "suspended".into(),
-            Disposition::Closed => "closed".into(),
         };
         println!(
             "{:>6} {:>4} {:>10} | {:<22} | {}",
@@ -355,7 +354,6 @@ fn status_text(run: &Run) -> String {
             OffCause::PushedOut { .. } => "pushed out",
             OffCause::TimedOut => "timed out",
             OffCause::Suspended { .. } => "suspended",
-            OffCause::Closed => "closed",
         },
     };
     if run.flags.is_empty() {

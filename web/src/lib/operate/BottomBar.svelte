@@ -29,7 +29,7 @@
     session: SessionInfo
     snapshot: Snapshot | null
     connection: ConnectionState
-    /** このセッションで計測している。計測していなければ、手動の通過を記録しない。 */
+    /** このセッションを開いている。開いていなければ、手動の通過を記録しない。 */
     timing: boolean
     onSettings: () => void
     /** リザルト（結果の CSV など）を開く。 */
@@ -103,9 +103,8 @@
   $effect(() => () => clearTimeout(timer))
 
   let suspended = $derived(snapshot?.outcome.suspended_since != null)
-  let closed = $derived(snapshot?.outcome.closed_since != null)
   /** 手動の通過を記録できない理由（記録できるなら `null`）。 */
-  let noPass = $derived(closed ? 'セッションを終了した' : !timing ? '計測していない' : suspended ? '中断中' : null)
+  let noPass = $derived(!timing ? 'セッションを開いていない' : suspended ? '中断中' : null)
 
   // Ctrl+数字: その番目のゲートの手動の通過
   $effect(() => {
@@ -238,12 +237,8 @@
         <button
           type="button"
           class="toggle suspend"
-          disabled={closed || !timing}
-          title={closed
-            ? '終了したセッションでは中断できません'
-            : !timing
-              ? '計測していないときは中断できません'
-              : undefined}
+          disabled={!timing}
+          title={!timing ? 'セッションを開いていないときは中断できません' : undefined}
           onclick={suspend}>中断する</button
         >
       {/if}

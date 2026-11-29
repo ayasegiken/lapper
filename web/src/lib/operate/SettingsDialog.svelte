@@ -1,24 +1,19 @@
 <!--
   運営の画面の設定。2 つのタブに分ける。
-  - 走行セッション: 「セッション」（表示しているセッションの状態に応じた操作）、エントリーリスト、運営パスコード。
-    「セッション」でできることは、表示しているセッションの状態で変える（何でもできると、かえって迷うため）。
-    - 計測している: 「このセッションを終了する」だけ（ほかのセッションの表示や切り替えもしない）。
-    - 計測していない（終了していない。作ったばかり、サーバーを起動し直した後など）: 「このセッションで計測を始める」と終了、
-      ほかのセッションを選ぶ・作る・読み込む。
-    - 終了した: 開き直す、書き出す、ほかのセッションを選ぶ・作る・読み込む、古いセッションを隠す。
-    計測中のセッションはサーバーが 1 つ持ち、計測ボックスの入力とすべての端末の画面がそれに付いていく。
-    計測は明示的に始めたときだけ始まる（起動した直後や、セッションを作っただけでは計測しない）。
-    計測を終えるのは、セッションを終了したとき。
+  - 走行セッション: 「セッション」（開く・閉じる）、エントリーリスト、運営パスコード。
+    - セッションを開いている: その名前と状態（計測中・中断中）、書き出す、閉じる。ほかのセッションの操作はしない
+      （開いたままでは、ほかのセッションを開けないため）。
+    - どれも開いていない: 開くセッションを選んで開く・書き出す、新しいセッションを作る、読み込む、古いセッションを隠す。
+    開いているセッションはサーバーが 1 つ持ち（保存する）、計測ボックスの入力とすべての端末の画面がそれに付いていく。
+    セッションは明示的に開いたときだけ開く（作っただけでは開かない）。
   - 画面設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
 <script lang="ts">
-  import { setActiveSession } from '../api'
   import { operator } from '../operator.svelte'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
-  import { formatWallClock } from '../format'
   import AutoQueueSettings from './AutoQueueSettings.svelte'
-  import { closeBlocker, closeSession, reopenSession } from './closing'
+  import { closeBlocker, closeSession, openSession } from './opening'
   import SessionList from './SessionList.svelte'
   import { importSessionFile, saveSessionFile } from './sessionFile'
   import SessionSetupDialog from './SessionSetupDialog.svelte'
@@ -27,22 +22,20 @@
   let {
     open = $bindable(),
     sessions,
-    selectedId = $bindable(),
     session,
     snapshot,
-    active,
+    openId,
     onSessionsChanged,
     onEditEntries,
   }: {
     open: boolean
     sessions: SessionInfo[]
-    selectedId: number | null
-    /** 選んでいるセッションと、その結果（読み込む前は `null`）。 */
+    /** 開いているセッションと、その結果（開いていないか、読み込む前は `null`）。 */
     session: SessionInfo | null
     snapshot: Snapshot | null
-    /** 計測中のセッション（計測していなければ `null`）。 */
-    active: number | null
-    /** セッションの一覧を読み直す（隠した・戻したとき）。 */
+    /** 開いているセッションの ID（どれも開いていなければ `null`）。 */
+    openId: number | null
+    /** セッションの一覧と開いているセッションを読み直す（開いた・閉じた・作った・隠した・戻したとき）。 */
     onSessionsChanged: () => void
     onEditEntries: () => void
   } = $props()
@@ -50,18 +43,17 @@
   let dialog: HTMLDialogElement
   let tab = $state<'session' | 'screen'>('session')
 
-  /** 計測している（計測中のセッションを表示している）。終了のほかは何もさせない。 */
-  let timing = $derived(active !== null)
-  /** 選ぶ一覧に出すセッション。隠したセッションは、表示しているときだけ出す。 */
-  let listed = $derived(sessions.filter((s) => !s.hidden || s.id === selectedId))
-  /** 表示しているセッションを終えている。 */
-  let closed = $derived(snapshot?.outcome.closed_since != null)
-  /**
-   * 表示しているセッションが中断中。計測していないのに中断中なのは、中断中にサーバーを起動し直したとき
-   * （計測中かどうかは保存しないので、計測が外れる）。計測を始めると、中断中に戻る。
-   */
+  /** どれも開いていないときに、開く・書き出すために選んでいるセッション。 */
+  let chosenId = $state<number | null>(null)
+  /** 選ぶ一覧に出すセッション。隠したセッションは、選んでいるときだけ出す。 */
+  let listed = $derived(sessions.filter((s) => !s.hidden || s.id === chosenId))
+  let chosen = $derived(sessions.find((s) => s.id === chosenId) ?? null)
+  // 選んでいなければ（初めて開いたとき、選んでいたものを隠したとき）、いちばん新しい隠していないセッションを選ぶ
+  $effect(() => {
+    if (chosen === null && listed.length > 0) chosenId = listed[0].id
+  })
   let suspended = $derived(snapshot?.outcome.suspended_since != null)
-  let blocker = $derived(snapshot && !closed ? closeBlocker(snapshot) : null)
+  let blocker = $derived(snapshot ? closeBlocker(snapshot) : null)
 
   function sessionName(s: SessionInfo): string {
     return `${s.id}. ${s.name}`
@@ -72,11 +64,11 @@
   /** 作った・読み込んだセッションの知らせ。 */
   let notice = $state<string | null>(null)
 
-  /** 作った・読み込んだセッションを一覧に出して表示する（計測していないときだけ作れる）。 */
+  /** 作った・読み込んだセッションを一覧に出して選ぶ（どれも開いていないときだけ作れる）。 */
   function show(info: SessionInfo, verb: string) {
     onSessionsChanged()
-    selectedId = info.id
-    notice = `「${sessionName(info)}」を${verb}。`
+    chosenId = info.id
+    notice = `「${sessionName(info)}」を${verb}。開くと、計測ボックスの通過を記録し、画面に出します。`
   }
 
   async function importFile() {
@@ -85,32 +77,31 @@
     if (info) show(info, '読み込みました')
   }
 
-  async function exportFile() {
-    if (!session) return
+  async function exportFile(s: SessionInfo) {
     busy = true
-    await saveSessionFile(session)
+    await saveSessionFile(s)
     busy = false
   }
 
-  async function startTiming() {
-    if (!session) return
-    const lines = [
-      `「${sessionName(session)}」で計測を始めますか？`,
-      '',
-      '・ここからの計測ボックスの通過を、このセッションに記録します。',
-      '・すべての端末の画面が、このセッションに切り替わります。',
-      '・計測は、このセッションを終了するまで続きます。',
-    ]
-    if (!confirm(lines.join('\n'))) return
+  async function openChosen() {
+    if (!chosen) return
     busy = true
-    try {
-      await setActiveSession(session.id)
-      notice = null
-    } catch (e) {
-      alert(`計測を始められませんでした（${e instanceof Error ? e.message : String(e)}）`)
-    } finally {
-      busy = false
-    }
+    const opened = await openSession(chosen)
+    busy = false
+    if (!opened) return
+    notice = null
+    onSessionsChanged()
+    open = false
+  }
+
+  async function close() {
+    if (!session || !snapshot) return
+    busy = true
+    const closed = await closeSession(session, snapshot)
+    busy = false
+    if (!closed) return
+    chosenId = session.id
+    onSessionsChanged()
   }
 
   $effect(() => {
@@ -159,85 +150,54 @@
     <div id="settings-session" role="tabpanel">
       <section>
         <h3>セッション</h3>
-        {#if sessions.length > 0 && (!session || !snapshot)}
-          <p class="muted">読み込んでいます…</p>
-        {:else if session && snapshot}
-          <p class="current">
-            <strong>{sessionName(session)}</strong>
-            {#if closed}
-              <span class="state">終了{snapshot.closed_at === null ? '' : `（${formatWallClock(snapshot.closed_at)}）`}</span>
-            {:else if timing}
-              <span class="state on">計測中{suspended ? '（中断中）' : ''}</span>
-            {:else}
-              <span class="state off">計測していません{suspended ? '（中断中）' : ''}</span>
-            {/if}
-          </p>
-          {#if closed}
-            <p class="muted">
-              見る人向けの画面には、終わったことを出しています。結果はそのまま見られ、ペナルティなどの訂正もできます。
-            </p>
-            <div class="row start">
-              <button type="button" disabled={busy} onclick={exportFile}>このセッションを書き出す</button>
-              <button type="button" onclick={() => reopenSession(session) && (open = false)}>開き直す</button>
-            </div>
-            <p class="muted">
-              書き出したファイル（JSON）には記録がすべて入っています。保管しておけば、このサーバーや別のサーバーで読み込んで元に戻せます。
-            </p>
+        {#if openId !== null}
+          {#if !session || !snapshot}
+            <p class="muted">読み込んでいます…</p>
           {:else}
-            {#if timing}
-              <p class="muted">
-                計測ボックスの通過は、このセッションに記録します。すべての端末の画面も、このセッションに付いていきます。
-              </p>
-            {:else}
-              <p class="muted">
-                計測ボックスの通過は記録しません。計測を始めるまでの間も、エントリーリストの準備などはできます。
-              </p>
-              {#if suspended}
-                <p class="note before">
-                  中断中に計測が外れています（サーバーを起動し直したときなど）。「このセッションで計測を始める」を押すと、中断中に戻ります。
-                </p>
-              {/if}
-            {/if}
+            <p class="current">
+              <strong>{sessionName(session)}</strong>
+              <span class="state on">開いています{suspended ? '（中断中）' : '（計測中）'}</span>
+            </p>
+            <p class="muted">
+              計測ボックスの通過は、このセッションに記録します。運営の画面と見る人向けの画面は、すべての端末でこのセッションを出します。
+            </p>
             <div class="row start">
-              {#if !timing}
-                <button type="button" class="primary" disabled={busy} onclick={startTiming}>このセッションで計測を始める</button>
-              {/if}
-              <button
-                type="button"
-                class="danger"
-                disabled={blocker !== null}
-                onclick={() => closeSession(session, snapshot) && (open = false)}>このセッションを終了する</button
+              <button type="button" disabled={busy} onclick={() => exportFile(session)}>このセッションを書き出す</button>
+              <button type="button" class="danger" disabled={busy || blocker !== null} onclick={close}
+                >このセッションを閉じる</button
               >
             </div>
             {#if blocker}<p class="note">{blocker}</p>{/if}
             <p class="muted">
-              会が終わったら終了します。計測を終え、出走待ちの列を空にして、見る人向けの画面に終わったことを出します。
-              {timing ? 'ほかのセッションへの切り替えや、新しいセッションを作るのは、終了してからです。' : ''}
+              閉じると、計測ボックスの通過を記録せず、画面にも何も出さなくなります。列や結果はそのまま残り、もう一度開けば続けられます。
+              ほかのセッションを開く、新しいセッションを作るのは、閉じてからです。
             </p>
           {/if}
         {:else}
-          <p class="muted">セッションがありません。</p>
-        {/if}
-
-        {#if !timing}
-          <div class="others">
-            <h4>ほかのセッション</h4>
+          <p class="current"><strong>開いているセッションはありません</strong></p>
+          <p class="muted">開くまで、計測ボックスの通過は記録しません。運営の画面と見る人向けの画面にも何も出しません。</p>
+          {#if listed.length > 0}
             <div class="row start">
-              {#if listed.length > 0}
-                <select bind:value={selectedId} disabled={busy} aria-label="表示するセッション">
-                  {#each listed as s (s.id)}
-                    <option value={s.id}>{sessionName(s)}</option>
-                  {/each}
-                </select>
-              {/if}
-              <button type="button" disabled={busy} onclick={() => ((notice = null), (setupOpen = true))}
-                >新しいセッションを作る</button
-              >
-              <button type="button" disabled={busy} onclick={importFile}>書き出したセッションを読み込む</button>
+              <select bind:value={chosenId} disabled={busy} aria-label="開くセッション">
+                {#each listed as s (s.id)}
+                  <option value={s.id}>{sessionName(s)}</option>
+                {/each}
+              </select>
+              <button type="button" class="primary" disabled={busy || !chosen} onclick={openChosen}>このセッションを開く</button>
+              <button type="button" disabled={busy || !chosen} onclick={() => chosen && exportFile(chosen)}>書き出す</button>
             </div>
-            {#if notice}<p class="created" role="status">{notice}</p>{/if}
-            <SessionList {sessions} {active} onChanged={onSessionsChanged} />
+          {/if}
+          <div class="row start">
+            <button type="button" disabled={busy} onclick={() => ((notice = null), (setupOpen = true))}
+              >新しいセッションを作る</button
+            >
+            <button type="button" disabled={busy} onclick={importFile}>書き出したセッションを読み込む</button>
           </div>
+          {#if notice}<p class="created" role="status">{notice}</p>{/if}
+          <p class="muted">
+            書き出したファイル（JSON）には記録がすべて入っています。保管しておけば、このサーバーや別のサーバーで読み込んで元に戻せます。
+          </p>
+          <SessionList {sessions} onChanged={onSessionsChanged} />
         {/if}
       </section>
 
@@ -345,11 +305,7 @@
   {/if}
 </dialog>
 
-<SessionSetupDialog
-  bind:open={setupOpen}
-  base={session}
-  onCreated={(info) => show(info, '作りました。「このセッションで計測を始める」で計測を始めます')}
-/>
+<SessionSetupDialog bind:open={setupOpen} base={chosen} onCreated={(info) => show(info, '作りました')} />
 
 <style>
   dialog {
@@ -405,7 +361,7 @@
   .primary {
     font-weight: bold;
   }
-  /* セッションの終了（取り返しはつくが、すべての端末と見る人向けの画面に効く） */
+  /* セッションを閉じる（取り返しはつくが、すべての端末と見る人向けの画面に効く） */
   .danger:not(:disabled) {
     border-color: var(--warn);
     color: var(--warn);
@@ -435,20 +391,8 @@
     color: var(--ok);
     border-color: var(--ok);
   }
-  .state.off {
-    color: var(--accent);
-    border-color: var(--accent);
-  }
-  /* ほかのセッション（選ぶ、作る、読み込む、隠す）は線で分ける */
-  .others {
-    margin-top: 0.75rem;
-    padding-top: 0.75rem;
-    border-top: 1px solid var(--line);
-  }
-  h4 {
-    margin: 0 0 0.5rem;
-    font-size: 0.875rem;
-    color: var(--muted);
+  .row + .row {
+    margin-top: 0.5rem;
   }
   .created {
     margin: 0.5rem 0 0;
@@ -458,9 +402,6 @@
     margin: 0.5rem 0 0;
     font-size: 0.875rem;
     color: var(--warn);
-  }
-  .note.before {
-    margin: 0 0 0.75rem;
   }
   h3 {
     margin: 0 0 0.5rem;

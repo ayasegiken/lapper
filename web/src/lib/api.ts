@@ -1,6 +1,6 @@
 // lapper-server の API とのやり取り。
 
-import type { ActiveSession } from './bindings/ActiveSession'
+import type { OpenSession } from './bindings/OpenSession'
 import type { AutoQueue } from './bindings/AutoQueue'
 import type { AutoQueueChange } from './bindings/AutoQueueChange'
 import type { CarNumber } from './bindings/CarNumber'
@@ -22,22 +22,25 @@ export async function fetchSessions(): Promise<SessionInfo[]> {
   return response.json()
 }
 
-/** セッションを作る（コースは計測ボックスの標準の入力端子の割り当て）。作っただけでは計測しない。 */
+/** セッションを作る（コースは計測ボックスの標準の入力端子の割り当て）。作っただけでは開かない。 */
 export async function setUpSession(setup: SessionSetup): Promise<SessionInfo> {
   return request('POST', '/api/sessions/setup', setup)
 }
 
-/** 計測中のセッション（計測ボックスの入力が入り、画面が付いていくセッション）。 */
-export async function fetchActiveSession(): Promise<ActiveSession> {
-  return request('GET', '/api/active-session')
+/** 開いているセッション（計測ボックスの入力が入り、運営の画面と見る人向けの画面が出すセッション）。 */
+export async function fetchOpenSession(): Promise<OpenSession> {
+  return request('GET', '/api/open-session')
 }
 
-/** 計測を始める・切り替える（`null` なら終える）。今の計測中のセッションが中断していなければ断られる。 */
-export async function setActiveSession(session: number | null): Promise<ActiveSession> {
-  return request('PUT', '/api/active-session', { session })
+/**
+ * セッションを開く（`null` なら、開いているセッションを閉じる）。ほかのセッションが開いている、コース上に車がいる、
+ * 再出走の処理が終わっていなければ断られる。
+ */
+export async function setOpenSession(session: number | null): Promise<OpenSession> {
+  return request('PUT', '/api/open-session', { session })
 }
 
-/** セッションを一覧から隠す・戻す。計測中のセッションは隠せない（409）。 */
+/** セッションを一覧から隠す・戻す。開いているセッションは隠せない（409）。 */
 export async function setHidden(session: number, hidden: boolean): Promise<SessionInfo> {
   return request('PUT', `/api/sessions/${session}/hidden`, { hidden })
 }
@@ -118,7 +121,7 @@ const SILENCE = 6_000
 
 /**
  * セッションの計算結果を購読する（SSE）。接続時と、結果が変わるたびに `onSnapshot` が呼ばれる。
- * `heartbeat`（コースの時刻の見積もりと、計測中のセッション）が届くたびに `onHeartbeat` が呼ばれる。
+ * `heartbeat`（コースの時刻の見積もりと、開いているセッション）が届くたびに `onHeartbeat` が呼ばれる。
  * 接続が切れるとブラウザーが自動でつなぎ直す。戻り値の関数で購読をやめる。
  *
  * サーバーの電源が落ちたり Wi-Fi の圏外に出たりして接続が黙って途絶えると、EventSource は気付かない。

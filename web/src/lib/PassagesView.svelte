@@ -61,8 +61,6 @@
         return '未割当'
       case 'Suspended':
         return '中断中（割り当てない）'
-      case 'Closed':
-        return 'セッションを終えた後（割り当てない）'
     }
   }
 
