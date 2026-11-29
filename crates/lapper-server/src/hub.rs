@@ -262,18 +262,28 @@ impl Hub {
         if let Some(id) = id {
             self.get(id)?;
         }
+        // 追記はセッションの状態を押さえたまま開いているセッションを読むので、同じ順（状態が先）に押さえる
+        // （開いているセッションの書き換えを構えたまま状態を待つと、互いに待ち合って止まる）
+        let current = self.open_session();
+        let session = current.map(|current| self.get(current)).transpose()?;
+        let state = session.as_ref().map(|s| s.state.lock().unwrap());
         let mut open = self.open.write().unwrap();
         if *open == id {
             return Ok(());
         }
-        match (*open, id) {
-            (Some(current), Some(_)) => {
+        if *open != current {
+            return Err(Error::Conflict(
+                "the open session was changed by someone else".into(),
+            ));
+        }
+        if let (Some(session), Some(state)) = (&session, &state) {
+            if id.is_some() {
                 return Err(Error::Conflict(format!(
-                    "session {current} is open; close it first"
+                    "session {} is open; close it first",
+                    session.info.id
                 )));
             }
-            (Some(current), None) => self.check_closable(current)?,
-            (None, _) => {}
+            Self::check_closable(session, state)?;
         }
         self.store.lock().unwrap().set_open_session(id)?;
         *open = id;
@@ -285,9 +295,7 @@ impl Hub {
     }
 
     /// セッションを閉じられるか（コース上に車がいない、再出走の処理が終わっている）。
-    fn check_closable(&self, id: i64) -> Result<()> {
-        let session = self.get(id)?;
-        let state = session.state.lock().unwrap();
+    fn check_closable(session: &Session, state: &State) -> Result<()> {
         let now = state.clock.map(|clock| clock.running());
         let outcome = compute(&session.info.config, &state.log, now);
         let label = |run: &lapper_core::Run| match run.car {
@@ -1335,6 +1343,31 @@ mod tests {
             hub.append(id, numbered(1, vec![zero])),
             Err(Error::BadRequest(_))
         ));
+    }
+
+    #[test]
+    fn closing_does_not_block_reading_the_open_session_while_an_append_runs() {
+        // 追記はセッションの状態を押さえたまま、開いているセッションを読む（中断の確かめ）。閉じる側が、
+        // 開いているセッションを書き換える構えのままセッションの状態を待つと、互いに待ち合って止まる
+        let hub = Arc::new(Hub::open(Store::open_in_memory().unwrap()).unwrap());
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.set_open_session(Some(id)).unwrap();
+        let session = hub.get(id).unwrap();
+        let appending = session.state.lock().unwrap();
+        let closing = {
+            let hub = hub.clone();
+            std::thread::spawn(move || hub.set_open_session(None))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let hub = hub.clone();
+            std::thread::spawn(move || tx.send(hub.open_session()).unwrap());
+        }
+        let read = rx.recv_timeout(std::time::Duration::from_secs(2));
+        drop(appending);
+        closing.join().unwrap().unwrap();
+        assert_eq!(read, Ok(Some(id)), "reading the open session was blocked");
     }
 
     #[test]
