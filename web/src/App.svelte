@@ -163,7 +163,8 @@
   </nav>
 
   <main>
-    {#if loadError}
+    <!-- 読み直しが一度失敗しても、届いている結果は出したままにする（つながっていないことは上の帯で知らせる） -->
+    {#if loadError && !snapshot}
       <p class="message">サーバーに接続できません（{loadError}）</p>
     {:else if open === null}
       <p class="message">表示できるセッションはありません。</p>
