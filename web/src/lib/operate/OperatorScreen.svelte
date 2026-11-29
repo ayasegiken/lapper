@@ -83,6 +83,14 @@
   })
   let entriesOpen = $state(false)
 
+  // 開いているセッションが変わったら（ほかの端末で閉じた・開いた）、そのセッションのエントリーリストの編集とリザルトを閉じる
+  // （開いたままだと、後で開いたセッションの中身で勝手に開き直る）
+  $effect(() => {
+    void open
+    entriesOpen = false
+    resultsOpen = false
+  })
+
   // 並べ替えを送り終えたら、結果の列に戻す
   $effect(() => {
     if (outbox.pending === 0) queueOrder.optimistic = null
