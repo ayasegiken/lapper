@@ -48,9 +48,11 @@
   /** 選ぶ一覧に出すセッション。隠したセッションは、選んでいるときだけ出す。 */
   let listed = $derived(sessions.filter((s) => !s.hidden || s.id === chosenId))
   let chosen = $derived(sessions.find((s) => s.id === chosenId) ?? null)
-  // 選んでいなければ（初めて開いたとき、選んでいたものを隠したとき）、いちばん新しい隠していないセッションを選ぶ
+  // 選んでいなければ（初めて開いたとき）、いちばん新しい隠していないセッションを選ぶ。
+  // 作った・読み込んだばかりのセッションは、一覧を読み直すまで `sessions` にないが、選んだままにする
+  // （ほかのセッションに選び直すと、知らせと違うセッションを開いてしまう）
   $effect(() => {
-    if (chosen === null && listed.length > 0) chosenId = listed[0].id
+    if (chosenId === null && listed.length > 0) chosenId = listed[0].id
   })
   let suspended = $derived(snapshot?.outcome.suspended_since != null)
   let blocker = $derived(snapshot ? closeBlocker(snapshot) : null)
