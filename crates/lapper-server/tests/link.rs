@@ -303,3 +303,50 @@ async fn a_box_in_a_new_session_keeps_its_own_clock() {
     assert_eq!(snapshot.outcome.passages[0].raw_time, 600 * SECOND);
     assert_eq!(hub.boxes()[0].clock_offset, Some(0));
 }
+
+#[tokio::test]
+async fn a_box_restarted_before_its_first_passage_continues_the_course_clock() {
+    let (hub, addr) = listen().await;
+    let id = opened(&hub);
+    let mut first = TestBox::connect(addr, "b1").await;
+    first
+        .send(BoxMessage::Clock {
+            time: 3600 * SECOND,
+        })
+        .await;
+    for _ in 0..100 {
+        if hub.clock(id).unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    // ボックスの時計で、車を列に入れた（自動の列入れも同じ）
+    hub.append(
+        id,
+        AppendEvents {
+            source: "operator".into(),
+            events: vec![NumberedEvent {
+                seq: 0,
+                event: Event::Enqueue {
+                    car: CarId(7),
+                    at: 0,
+                },
+                at_now: true,
+                new_id: false,
+                age_ms: 0,
+            }],
+        },
+    )
+    .unwrap();
+
+    // 最初の通過の前にボックスを起動し直した（時計が 0 から）
+    drop(first);
+    let mut second = TestBox::connect(addr, "b2").await;
+    second.send(BoxMessage::Clock { time: 5 * SECOND }).await;
+    second.pass(0, 0, 10 * SECOND).await;
+
+    // スタートは列に入れた後のことなので、列の車の走行になる
+    let snapshot = hub.snapshot(id).unwrap();
+    assert!(hub.boxes()[0].clock_offset.unwrap() > 0);
+    assert_eq!(snapshot.outcome.runs[0].car, Some(CarId(7)));
+}

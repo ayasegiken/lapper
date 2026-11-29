@@ -647,7 +647,8 @@ impl Hub {
     /// ボックスの時計は起動からの時間なので、セッションの途中でボックスを起動し直すと、時刻が前の通過より前に戻る。
     /// そこで、送り手（ボックスと起動）ごとに足す時間を決める。決めるのは、そのセッションでその送り手から最初に届いたとき:
     ///
-    /// - そのボックスのほかの起動からのイベントがセッションにあれば（起動し直した）、届いた時刻が今のコースの時刻
+    /// - そのボックスのほかの起動からのイベントがセッションにあるか、サーバーを起動してからほかの起動の時計がこのセッションに
+    ///   届いていれば（起動し直した。最初の通過の前に起動し直したときは時計だけ）、届いた時刻が今のコースの時刻
     ///   （最後に分かったコースの時計の時刻をサーバーの時計で進めたものと、届いているどのイベントよりも後の時刻の、
     ///   遅いほう）になるように足す。届いた時刻のほうが後なら足さない。
     /// - なければ足さない（そのボックスの時計を、そのままコースの時計にする）。
@@ -662,14 +663,17 @@ impl Hub {
         if let Some(&offset) = state.box_offsets.get(&source) {
             return Ok(time + offset);
         }
+        // ほかの起動から、通過（ログ）か時計（メモリー。通過の前に起動し直したとき）が届いていれば、起動し直した
         let prefix = box_source(box_id, "");
-        let rebooted = self
-            .store
-            .lock()
-            .unwrap()
-            .sources(id)?
-            .iter()
-            .any(|s| s.starts_with(&prefix) && *s != source);
+        let other_boot = |s: &String| s.starts_with(&prefix) && *s != source;
+        let rebooted = state.box_offsets.keys().any(other_boot)
+            || self
+                .store
+                .lock()
+                .unwrap()
+                .sources(id)?
+                .iter()
+                .any(other_boot);
         let offset = if rebooted {
             // Option の比較では None < Some なので、片方しかなければそちらになる
             let now = state
