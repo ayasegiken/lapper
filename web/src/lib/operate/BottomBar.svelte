@@ -60,7 +60,12 @@
    * 直前に押した手動の通過。通過記録の ID はサーバーが付けるので、押した時点で知っていた手動の通過の ID を覚えておき、
    * 結果に新しく現れた、そのゲートの手動の通過を取り消しの対象にする。
    */
-  let last = $state<{ gate: number; known: Set<number>; at: Date } | null>(null)
+  let pressed = $state<{ session: number; gate: number; known: Set<number>; at: Date } | null>(null)
+  /**
+   * 直前に押した、このセッションの手動の通過。押してから開いているセッションが変わったら（ほかの端末で閉じて別のセッションを
+   * 開いた）、取り消さない（新しいセッションの、そのゲートの手動の通過を無効にしてしまうため）。
+   */
+  let last = $derived(pressed?.session === session.id ? pressed : null)
   let undone = $state<string | null>(null)
   let target = $derived.by(() => {
     if (!last || !snapshot) return null
@@ -85,17 +90,17 @@
       },
     ])
     const known = new Set(snapshot?.outcome.passages.filter((p) => p.source === 'Manual').map((p) => p.id))
-    last = { gate, known, at: new Date() }
+    pressed = { session: session.id, gate, known, at: new Date() }
     undone = null
     clearTimeout(timer)
-    timer = setTimeout(() => (last = null), UNDO_FOR)
+    timer = setTimeout(() => (pressed = null), UNDO_FOR)
   }
 
   function undo() {
     if (!last || !target) return
     outbox.send(session.id, [{ event: { type: 'SetVoid', passage: target.id, void: true } }])
     undone = `${gateName(last.gate)} の通過（${last.at.toLocaleTimeString()}）を取り消しました`
-    last = null
+    pressed = null
     clearTimeout(timer)
     timer = setTimeout(() => (undone = null), UNDO_FOR)
   }
