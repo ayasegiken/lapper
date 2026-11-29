@@ -20,7 +20,7 @@ import { MAX_NUMBER_LEN, carLabel, carNumbers, resolveCar } from '../car.svelte'
 import { penalties } from '../penalty.svelte'
 import { movable, queueOrder } from '../queueOrder.svelte'
 import { carName } from '../run'
-import { dequeue, enqueue, reportOff } from './actions'
+import { dequeue, enqueueChecked, reportOff } from './actions'
 
 export type Area = 'queue' | 'course'
 
@@ -229,17 +229,17 @@ class Keyboard {
             this.say('車番を打つか、↑↓ で選んでください')
             return true
           }
-          this.#enqueue(session, car)
+          this.#enqueue(session, snapshot, car)
           if (this.entryAt < entries.length - 1) this.entryAt++
           return true
         }
         const found = entriesMatching(entries, typed)
         if (found !== -1) {
-          this.#enqueue(session, entries[found].car)
+          this.#enqueue(session, snapshot, entries[found].car)
           return true
         }
         resolveCar(session.id, typed).then(
-          (car) => this.#enqueue(session, car),
+          (car) => this.#enqueue(session, snapshot, car),
           (e) => this.say(`車番「${typed}」を入れられませんでした（${e instanceof Error ? e.message : e}）`),
         )
         return true
@@ -254,9 +254,9 @@ class Keyboard {
     return false
   }
 
-  #enqueue(session: SessionInfo, car: number) {
-    enqueue(session, car)
-    this.say(`${carLabel(car)} を列の最後に入れました`)
+  /** 列の最後に入れる（列にもういれば確かめる）。 */
+  #enqueue(session: SessionInfo, snapshot: Snapshot, car: number) {
+    if (enqueueChecked(session, snapshot.outcome.queue, car)) this.say(`${carLabel(car)} を列の最後に入れました`)
   }
 
   /** 打った車番のエントリーの位置（なければ -1）。 */

@@ -7,7 +7,7 @@
   import type { Snapshot } from '../bindings/Snapshot'
   import { carNumbers, normalizeNumber, numberProblem, resolveCar } from '../car.svelte'
   import { entryOf } from '../entries'
-  import { enqueue } from './actions'
+  import { enqueueChecked } from './actions'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
@@ -19,6 +19,8 @@
   /** 車番の車。まだ車のない（数字だけでない）車番なら `null`（列に入れるときにサーバーが割り当てる）。 */
   let car = $derived(number === '' ? null : carNumbers.lookup(number))
   let entry = $derived(entryOf(snapshot, car))
+  /** 列にいる位置（いなければ -1）。 */
+  let queuedAt = $derived(car === null ? -1 : snapshot.outcome.queue.indexOf(car))
   let busy = $state(false)
   let error = $state<string | null>(null)
 
@@ -35,8 +37,7 @@
     busy = true
     error = null
     try {
-      enqueue(session, await resolveCar(session.id, number))
-      dialog.close()
+      if (enqueueChecked(session, snapshot.outcome.queue, await resolveCar(session.id, number))) dialog.close()
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     } finally {
@@ -71,10 +72,15 @@
       {problem}
     {:else if number === ''}
       &nbsp;
-    {:else if entry}
-      エントリーリストの車です: {entry.class ? `${entry.class} ` : ''}{entry.name}
     {:else}
-      エントリーリストにない車です。
+      {#if entry}
+        エントリーリストの車です: {entry.class ? `${entry.class} ` : ''}{entry.name}
+      {:else}
+        エントリーリストにない車です。
+      {/if}
+      {#if queuedAt !== -1}
+        <strong>もう列にいます（{queuedAt + 1} 番目）。</strong>
+      {/if}
     {/if}
   </p>
   <p class="muted">

@@ -19,6 +19,20 @@ export function enqueue(session: SessionInfo, car: number) {
   outbox.send(session.id, [{ event: { type: 'Enqueue', car, at: 0 }, atNow: true }])
 }
 
+/**
+ * 出走待ちの列の最後に車を入れる。列にもういる車なら、もう一度入れるか確かめる（キーボードと割り込みから。
+ * エントリーリストの「列へ」は、列にいる車では押せない）。入れたら `true`。
+ */
+export function enqueueChecked(session: SessionInfo, queue: number[], car: number): boolean {
+  const at = queue.indexOf(car)
+  if (at !== -1) {
+    const lines = [`${carLabel(car)} はもう出走待ちの列にいます（${at + 1} 番目）。`, '', 'もう一度、列の最後に入れますか？']
+    if (!confirm(lines.join('\n'))) return false
+  }
+  enqueue(session, car)
+  return true
+}
+
 /** 走行中の車を、最後に通過したポジションの後でコースアウト / リタイアしたと報告する（確認あり）。報告したら `true`。 */
 export function reportOff(session: SessionInfo, run: Run): boolean {
   const last = lastPosition(run)
