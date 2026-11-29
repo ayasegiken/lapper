@@ -49,7 +49,7 @@
   let heatColumns = $derived(Array.from({ length: Math.max(1, heatCount(heats)) }, (_, i) => i))
 </script>
 
-{#if snapshot.standings.length === 0 && snapshot.entries.length === 0}
+{#if groups.every((group) => group.rows.length === 0)}
   <p class="empty">走行はまだありません。</p>
 {:else}
   {#if !single}
