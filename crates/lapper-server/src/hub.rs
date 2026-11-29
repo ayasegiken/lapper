@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use lapper_core::{CarId, Event, MILLISECOND, Micros, PassageId, RunStatus, SECOND, compute};
+use lapper_core::{
+    CarId, Event, MILLISECOND, Micros, PassageId, PassageSource, RunStatus, SECOND, compute,
+};
 use tokio::sync::watch;
 
 use crate::autoqueue::{self, AutoState, Picked};
@@ -428,6 +430,15 @@ impl Hub {
                     }
                 }
                 stamped = true;
+            } else if let (Event::Passage(passage), Some(now)) = (&numbered.event, clock) {
+                // 時刻を決めて足す手動の通過（手計測）は、すでに起きた通過。まだ来ていない時刻なら、タイムの打ち間違い。
+                // 受け付けると、その後の列の操作などがその時刻の後になり（after_log）、無効にしても戻らない
+                if passage.source == PassageSource::Manual && passage.time > now + HAND_TIME_AHEAD {
+                    return Err(Error::BadRequest(format!(
+                        "manual passage time {} is later than the course clock {now}",
+                        passage.time
+                    )));
+                }
             }
             if numbered.new_id {
                 let Event::Passage(passage) = &mut numbered.event else {
@@ -839,6 +850,9 @@ impl State {
 /// 初めて届いたボックスの時刻が、今のコースの時刻よりこれより前なら、起動し直したボックスと見なす
 /// （[`Hub::box_time`]。サーバーの時計で進めたコースの時刻と、ボックスの時計のずれは、これよりずっと小さい）。
 const BEHIND_COURSE: Micros = 10 * SECOND;
+
+/// 時刻を決めて足す手動の通過（手計測）が、今のコースの時刻の見積もりより後でもよい幅（見積もりのずれの分）。
+const HAND_TIME_AHEAD: Micros = SECOND;
 
 /// 計測ボックスからのイベントの送り手（「ボックスの ID / 起動の ID」）。
 pub fn box_source(box_id: &str, boot: &str) -> String {
@@ -2022,6 +2036,39 @@ mod tests {
         );
         bad.events[0].new_id = true;
         assert!(matches!(hub.append(id, bad), Err(Error::BadRequest(_))));
+    }
+
+    #[test]
+    fn hand_timed_passages_cannot_be_later_than_the_course_clock() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.append(id, numbered(0, vec![pass(5, S, 10 * SECOND)]))
+            .unwrap();
+        hub.set_clock(id, 20 * SECOND).unwrap();
+        let hand = |seq: u64, time: Micros| {
+            let mut hand = numbered(
+                seq,
+                vec![Event::Passage(Passage {
+                    id: PassageId(0),
+                    gate: G,
+                    time,
+                    source: PassageSource::Manual,
+                })],
+            );
+            hand.events[0].new_id = true;
+            hand
+        };
+
+        // ストップウォッチのタイムを打ち間違えた（63.04 秒のつもりで 6304 秒）。まだ来ていない時刻は断る。
+        // 受け付けると、その後の列の操作がすべてその時刻の後になり、スタートに車が付かなくなる
+        let typo = hand(1, 10 * SECOND + 6304 * SECOND);
+        assert!(matches!(hub.append(id, typo), Err(Error::BadRequest(_))));
+        assert_eq!(hub.snapshot(id).unwrap().events, 1);
+
+        // 過去の時刻なら足せる
+        hub.append(id, hand(2, 10 * SECOND + 8 * SECOND)).unwrap();
+        let run = &hub.snapshot(id).unwrap().outcome.runs[0];
+        assert_eq!(run.status, RunStatus::Finished);
     }
 
     #[test]

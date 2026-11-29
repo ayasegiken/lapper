@@ -12,6 +12,7 @@
   import type { Run } from '../bindings/Run'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
+  import { courseClock } from '../clock.svelte'
   import { formatClock, formatTime, parseDuration, positionName } from '../format'
   import { outbox, type Operation } from '../outbox.svelte'
   import { carName } from '../run'
@@ -52,6 +53,11 @@
     if (duration === null) return '「63.04」か「1:03.04」の形で入れてください'
     if (duration <= 0) return '0 より長いタイムを入れてください'
     if (time !== null && time < 0) return 'コースの時計の 0 より前になります（タイムが長すぎます）'
+    // すでに起きた通過なので、まだ来ていない時刻にはならない（サーバーも断る。見積もりのずれの分だけ余裕を見る）
+    const now = courseClock.now
+    if (time !== null && now !== null && time > now + 1_000_000) {
+      return `まだ来ていない時刻（${formatClock(time)}。今は ${formatClock(now)}）になります。タイムを確かめてください`
+    }
     return null
   })
 

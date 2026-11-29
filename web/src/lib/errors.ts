@@ -35,6 +35,10 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
   [/car (\d+) is not an entry/, (car) => `#${car} はエントリーリストにありません`],
   [/too many entries: (\d+) \(at most (\d+)\)/, (count, max) => `エントリーが多すぎます（${count} 台。${max} 台まで）`],
   [/depth must be 1 to (\d+)/, (max) => `列に保つ台数は 1〜${max} 台です`],
+  [
+    /manual passage time (\d+) is later than the course clock/,
+    () => 'まだ来ていない時刻の通過は足せません（手計測のタイムを確かめてください）',
+  ],
   [/not a lapper session export/, () => 'lapper のセッションの書き出しのファイルではありません'],
   [
     /unsupported export version (\w+) \(this server reads version (\d+)\)/,
