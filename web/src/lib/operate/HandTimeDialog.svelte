@@ -5,6 +5,8 @@
     無効にしない。手計測を入れると、その通過は次の車に戻る）。
   - 通過記録から開く: スタートからその通過までのタイムで、スタートの手動の通過を足す（スタートが反応しなかった）。
     足したスタートには、その時刻に出走待ちの列の先頭にいた車が割り当たる。
+  - 入れたタイムが、ほかの走行のそのポジションまでのタイムの中央値の 5 倍を超えるか 5 分の 1 未満なら、打ち間違いかもしれないと
+    出し、「足す」を押したときに確かめる（断りはしない。比べる走行がなければ出さない）。
 -->
 <script lang="ts">
   import type { Event } from '../bindings/Event'
@@ -61,6 +63,44 @@
     return null
   })
 
+  /** 打ち間違いかもしれないとみなす、ほかの走行のタイム（中央値）との比。 */
+  const UNUSUAL = 5
+  /** 足すポジション（通過記録から開いたときは、その通過のポジション。分からなければ `null`）。 */
+  let measured = $derived.by(() => {
+    if (run) return position
+    if (!passage) return null
+    // スタートとゴールが同じ光電管なら、その通過はゴール
+    const p = course.indexOf(passage.gate, 1)
+    return p === -1 ? null : p
+  })
+  /** ほかの走行の、スタートからそのポジションまでのタイムの中央値（比べる走行がなければ `null`）。 */
+  let typical = $derived.by(() => {
+    const p = measured
+    if (p === null) return null
+    const times = snapshot.outcome.runs
+      .filter((r) => r.id !== run?.id)
+      .flatMap((r) => {
+        const slot = r.passes[p]
+        return slot?.type === 'Passed' ? [slot.time - r.start_time] : []
+      })
+    return median(times)
+  })
+  /** 入れたタイムが、ほかの走行と比べて長すぎる・短すぎるときの知らせ。 */
+  let unusual = $derived.by(() => {
+    if (problem !== null || duration === null || duration <= 0 || typical === null || measured === null) return null
+    const what = `ほかの走行の${positionName(measured, positions)}までのタイム（中央値 ${formatTime(typical)}）`
+    if (duration > typical * UNUSUAL) return `${what}の ${UNUSUAL} 倍を超えています。打ち間違いがないか確かめてください`
+    if (duration < typical / UNUSUAL) return `${what}の ${UNUSUAL} 分の 1 より短いです。打ち間違いがないか確かめてください`
+    return null
+  })
+
+  function median(values: number[]): number | null {
+    if (values.length === 0) return null
+    const sorted = [...values].sort((a, b) => a - b)
+    const mid = Math.floor(sorted.length / 2)
+    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+  }
+
   function gateName(gate: number): string {
     return session.gate_names[gate] ?? `ゲート ${gate}`
   }
@@ -93,6 +133,7 @@
   function submit(event: SubmitEvent) {
     event.preventDefault()
     if (time === null || problem !== null) return
+    if (unusual && !confirm(`${unusual}。\n\n${formatTime(duration!)} 秒で足しますか？`)) return
     const gate = run ? course[position] : course[0]
     const operations: Operation[] = []
     if (run && voidCurrent && current?.type === 'Passed') {
@@ -180,6 +221,7 @@
         {problem}
       {:else if time !== null}
         {run ? positionName(position, positions) : 'スタート'}の通過を {formatClock(time)}（コースの時計）に足します。
+        {#if unusual}<strong class="error">{unusual}。</strong>{/if}
       {:else}
         &nbsp;
       {/if}
