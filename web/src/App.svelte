@@ -42,10 +42,20 @@
   /** 計測ボックスの様子（サーバーを起動してからつながったことのあるもの）。 */
   let boxes = $state.raw<BoxStatus[]>([])
 
-  /** 開いているセッションに付いていく。 */
-  function follow(next: number | null, restarted: number | null) {
+  /**
+   * 開いているセッションを知る順番。読み直しは送った時、合図は届いた時に番号を取り、使った番号より古い番号の知らせは使わない
+   * （開いた・閉じた直後の読み直しより、その前に送った読み直しの応答が後に届くと、前のセッションに戻ってしまうため）。
+   */
+  let stamps = 0
+  let followed = 0
+
+  /** 開いているセッションに付いていく。`stamp` は知らせの番号。古い知らせなら `false`。 */
+  function follow(next: number | null, restarted: number | null, stamp: number): boolean {
+    if (stamp < followed) return false
+    followed = stamp
     restartedAt = restarted
     if (next !== open) open = next
+    return true
   }
 
   /** 一覧にないセッションが開いたら（作ったばかりなど）、一覧を読み直す（同じ ID で何度も読まない）。 */
@@ -57,13 +67,14 @@
   })
 
   async function loadSessions() {
+    const stamp = ++stamps
     try {
       const [list, current] = await Promise.all([fetchSessions(), fetchOpenSession()])
       sessions = list
       loadError = null
+      if (!follow(current.session, current.restarted_at, stamp)) return
       ignoredPassages = current.ignored_passages
       boxes = current.boxes
-      follow(current.session, current.restarted_at)
     } catch (e) {
       loadError = String(e)
     }
@@ -107,7 +118,7 @@
         courseClock.set(heartbeat.clock)
         ignoredPassages = heartbeat.ignored_passages
         boxes = heartbeat.boxes
-        follow(heartbeat.open, heartbeat.restarted_at)
+        follow(heartbeat.open, heartbeat.restarted_at, ++stamps)
       },
     )
     return () => {
