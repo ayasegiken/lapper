@@ -164,6 +164,7 @@ impl Hub {
                     new_id: false,
                     age_ms: 0,
                     penalty_before: None,
+                    time_before: None,
                 }],
             },
         )?;
@@ -460,6 +461,7 @@ impl Hub {
             return Err(Error::BadRequest("entered time must be more than 0".into()));
         }
         check_penalties(&state.log, &events)?;
+        check_entered_times(&state.log, &events)?;
         check_resume(&session.info, &state.log, &events, &state.numbers)?;
         // 中断は開いているセッションだけ（開いていなければ、止める計測がない）
         if events
@@ -610,6 +612,7 @@ impl Hub {
                 new_id: false,
                 age_ms: 0,
                 penalty_before: None,
+                time_before: None,
             })
             .collect();
         // 先にイベントを保存する。状態の保存の前に止まっても、この本目で入れた車は次の補充で飛ばすので二重に入らない
@@ -896,6 +899,35 @@ fn check_penalties(log: &[Event], events: &[NumberedEvent]) -> Result<()> {
     Ok(())
 }
 
+/// `time_before` のある `SetTime` が、その直前の時点（ログとそれまでのイベント）の走行の入れたタイムと違う値を
+/// 見ていたら断る（ほかの送り手が先に入れた、変えた、取り消した）。
+fn check_entered_times(log: &[Event], events: &[NumberedEvent]) -> Result<()> {
+    for (i, numbered) in events.iter().enumerate() {
+        let (Event::SetTime { run, .. }, Some(before)) = (&numbered.event, numbered.time_before)
+        else {
+            continue;
+        };
+        // 走行の入れたタイムは、その走行への最後の SetTime（なければ、なし）
+        let current = events[..i]
+            .iter()
+            .rev()
+            .map(|e| &e.event)
+            .chain(log.iter().rev())
+            .find_map(|event| match event {
+                Event::SetTime { run: r, time } if r == run => Some(*time),
+                _ => None,
+            })
+            .flatten();
+        if current != before {
+            return Err(Error::Conflict(format!(
+                "the entered time of run {} was changed by someone else",
+                run.0.0
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// 要求の中に `Resume` があれば、その直前の時点（ログとそれまでのイベント）で中断中かつ再出走の処理が終わっていない
 /// 走行があるときに断る。
 fn check_resume(
@@ -1129,6 +1161,7 @@ mod tests {
                     new_id: false,
                     age_ms: 0,
                     penalty_before: None,
+                    time_before: None,
                 })
                 .collect(),
         }
@@ -1391,6 +1424,7 @@ mod tests {
                 new_id: false,
                 age_ms: 0,
                 penalty_before: Some(pylons(before)),
+                time_before: None,
             }],
         };
         hub.append(id, set("a", 0, 0, 1)).unwrap();
@@ -1517,6 +1551,64 @@ mod tests {
         hub.append(id, numbered(2, vec![set(None)])).unwrap();
         let run = &hub.snapshot(id).unwrap().outcome.runs[0];
         assert_eq!(run.entered_time, None);
+    }
+
+    #[test]
+    fn an_entered_time_changed_by_another_terminal_is_refused() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.append(id, numbered(0, vec![pass(1, S, SECOND)]))
+            .unwrap();
+        let set = |source: &str, seq, before: Option<Option<Micros>>, time| AppendEvents {
+            source: source.into(),
+            events: vec![NumberedEvent {
+                seq,
+                event: Event::SetTime {
+                    run: RunId(PassageId(1)),
+                    time,
+                },
+                at_now: false,
+                new_id: false,
+                age_ms: 0,
+                penalty_before: None,
+                time_before: before,
+            }],
+        };
+        // 送り手 a と b が、どちらもタイムのない走行を見て入れた
+        hub.append(id, set("a", 0, Some(None), Some(61 * SECOND)))
+            .unwrap();
+        assert!(matches!(
+            hub.append(id, set("b", 0, Some(None), Some(62 * SECOND))),
+            Err(Error::Conflict(m)) if m.contains("entered time of run 1 was changed")
+        ));
+        // 古い値を見て取り消すのも断る
+        assert!(matches!(
+            hub.append(id, set("b", 1, Some(Some(60 * SECOND)), None)),
+            Err(Error::Conflict(_))
+        ));
+        // 今の値を見ていれば入る。確かめなければ（省略）、いつでも入る
+        hub.append(id, set("b", 2, Some(Some(61 * SECOND)), Some(62 * SECOND)))
+            .unwrap();
+        hub.append(id, set("c", 0, None, None)).unwrap();
+        hub.append(id, set("a", 1, Some(None), Some(63 * SECOND)))
+            .unwrap();
+        let run = &hub.snapshot(id).unwrap().outcome.runs[0];
+        assert_eq!(run.entered_time, Some(63 * SECOND));
+    }
+
+    #[test]
+    fn time_before_tells_null_from_missing() {
+        let numbered = |json: &str| serde_json::from_str::<NumberedEvent>(json).unwrap();
+        let event = r#""seq": 0, "event": { "type": "SetTime", "run": 1, "time": null }"#;
+        assert_eq!(numbered(&format!("{{{event}}}")).time_before, None);
+        assert_eq!(
+            numbered(&format!(r#"{{{event}, "time_before": null}}"#)).time_before,
+            Some(None)
+        );
+        assert_eq!(
+            numbered(&format!(r#"{{{event}, "time_before": 5}}"#)).time_before,
+            Some(Some(5))
+        );
     }
 
     #[test]

@@ -98,6 +98,25 @@ pub struct NumberedEvent {
     /// `null` なら確かめない。JSON では省略できる（省略すると `null`）。
     #[serde(default)]
     pub penalty_before: Option<Penalty>,
+    /// `SetTime` のとき、送り手が見ていたその走行の入れたタイム（置き換える前の値。入れていなければ `null`）。
+    /// 今の値と違えば、ほかの送り手が先に入れた（変えた、取り消した）ので断る（409。ほかの端末が入れたタイムを、
+    /// 知らないまま上書きしたり取り消したりしないように）。JSON で省略すると確かめない（`null` は「入れていなかった」）。
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    #[ts(optional)]
+    pub time_before: Option<Option<Micros>>,
+}
+
+/// JSON にあった値を `Some` にする（`null` は `Some(None)`。省略は `#[serde(default)]` で `None`）。
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 /// 追記の結果。

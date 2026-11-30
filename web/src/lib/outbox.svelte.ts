@@ -14,12 +14,15 @@ import { operator } from './operator.svelte'
  * - `atNow`: イベントの時刻（`at`、通過記録なら `time`）を、サーバーが操作した時点のコースの時刻で置き換える。
  * - `newId`: 通過記録の ID を、サーバーがまだ使われていない ID で置き換える。
  * - `penaltyBefore`: `SetPenalty` で、置き換える前に見ていた値。サーバーの今の値と違えば断られる（ほかの端末が先に変えた）。
+ * - `timeBefore`: `SetTime` で、置き換える前に見ていた入れたタイム（入れていなければ `null`。`undefined` なら確かめない）。
+ *   サーバーの今の値と違えば断られる（ほかの端末が先に入れた、変えた、取り消した）。
  */
 export interface Operation {
   event: Event
   atNow?: boolean
   newId?: boolean
   penaltyBefore?: Penalty
+  timeBefore?: number | null
 }
 
 interface Request {
@@ -59,6 +62,8 @@ class Outbox {
       new_id: op.newId ?? false,
       age_ms: 0,
       penalty_before: op.penaltyBefore ?? null,
+      // 省略は「確かめない」、null は「入れていなかった」なので、undefined のときだけ省く
+      ...(op.timeBefore === undefined ? {} : { time_before: op.timeBefore }),
     }))
     this.#queue.push({
       session,

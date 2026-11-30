@@ -4,6 +4,9 @@
   - 結果のタイムだけを置き換える。通過の割り当ても、走行の状態も、ほかの車の結果も変えない（ゴールが反応せず後の車がずれたときは、
     手計測でゴールを足すほうが合う）。ゴールの通過がない走行（コースアウト、時間切れ、走行中）でも、入れればタイムになる。
   - 入れたタイムは「取り消す」で外せる（通過記録からの結果に戻る）。
+  - 開いたときに見ていた入れたタイムを `timeBefore` に付けて送る。その間にほかの端末が入れた（変えた、取り消した）ら、
+    サーバーが断り、理由を画面の上に出す（知らないまま上書きしない）。開いている間に変わったら、画面にそう出し、
+    「入れる」と「取り消す」を押せなくする（開き直すと、今の値から始める）。
   - ほかの走行のタイム（入れたタイムを含む）の中央値の 5 倍を超えるか 5 分の 1 未満なら、打ち間違いかもしれないと出し、
     「入れる」を押したときに確かめる（比べる走行がなければ出さない）。
   - 再出走の走行には入れられない（走り直した走行に入れる）。
@@ -23,11 +26,15 @@
   let input = $state<HTMLInputElement>()
   let target = $state<number | null>(null)
   let text = $state('')
+  /** 開いたときの、走行の入れたタイム（送るときに、これを見ていたとサーバーに伝える）。 */
+  let seen = $state<number | null>(null)
 
   let positions = $derived(session.config.course.length)
   // 開いている間に結果が変わっても、最新の走行を見る
   let run = $derived(target === null ? undefined : snapshot.outcome.runs.find((r) => r.id === target))
   let rerun = $derived(run?.result.type === 'Rerun')
+  /** 開いている間に、ほかの端末が入れたタイムを変えたか。 */
+  let changed = $derived(run !== undefined && run.entered_time !== seen)
   let recorded = $derived(run ? recordedTime(run, positions) : null)
   let duration = $derived(parseDuration(text))
   let problem = $derived.by(() => {
@@ -61,6 +68,7 @@
   /** 走行のタイムを入れる。 */
   export function forRun(r: Run) {
     target = r.id
+    seen = r.entered_time
     text = r.entered_time === null ? '' : formatTime(r.entered_time)
     dialog.showModal()
     input?.focus()
@@ -69,17 +77,17 @@
 
   function submit(event: SubmitEvent) {
     event.preventDefault()
-    if (!run || rerun || duration === null || duration <= 0) return
+    if (!run || rerun || changed || duration === null || duration <= 0) return
     if (unusual && !confirm(`${unusual}。\n\n${formatTime(duration)} 秒を入れますか？`)) return
-    outbox.send(session.id, [{ event: { type: 'SetTime', run: run.id, time: duration } }])
+    outbox.send(session.id, [{ event: { type: 'SetTime', run: run.id, time: duration }, timeBefore: seen }])
     dialog.close()
   }
 
   function cancelEntered() {
-    if (!run || run.entered_time === null) return
+    if (!run || changed || seen === null) return
     const back = recorded === null ? '通過記録の結果（ゴールの記録がないので DNF など）' : `通過記録のタイム（${formatTime(recorded)}）`
-    if (!confirm(`入れたタイム（${formatTime(run.entered_time)}）を取り消して、${back}に戻しますか？`)) return
-    outbox.send(session.id, [{ event: { type: 'SetTime', run: run.id, time: null } }])
+    if (!confirm(`入れたタイム（${formatTime(seen)}）を取り消して、${back}に戻しますか？`)) return
+    outbox.send(session.id, [{ event: { type: 'SetTime', run: run.id, time: null }, timeBefore: seen }])
     dialog.close()
   }
 </script>
@@ -103,11 +111,19 @@
       <dl class="now">
         <dt>通過記録のタイム</dt>
         <dd>{recorded === null ? 'なし（ゴールの記録がない）' : formatTime(recorded)}</dd>
-        {#if run.entered_time !== null}
+        {#if seen !== null}
           <dt>入れたタイム</dt>
-          <dd>{formatTime(run.entered_time)}</dd>
+          <dd>{formatTime(seen)}</dd>
         {/if}
       </dl>
+    {/if}
+
+    {#if changed}
+      <p class="error" role="alert">
+        開いている間に、ほかの端末がこの走行のタイムを{run?.entered_time == null
+          ? '取り消しました'
+          : ` ${formatTime(run.entered_time)} にしました`}。閉じて、今の値を確かめてから開き直してください。
+      </p>
     {/if}
 
     {#if rerun}
@@ -141,11 +157,11 @@
     {/if}
 
     <div class="actions">
-      {#if run && run.entered_time !== null}
-        <button type="button" class="cancel" onclick={cancelEntered}>入れたタイムを取り消す</button>
+      {#if run && seen !== null}
+        <button type="button" class="cancel" disabled={changed} onclick={cancelEntered}>入れたタイムを取り消す</button>
       {/if}
       <button type="button" onclick={() => dialog.close()}>やめる</button>
-      <button class="primary" disabled={!run || rerun || duration === null || problem !== null}>入れる</button>
+      <button class="primary" disabled={!run || rerun || changed || duration === null || problem !== null}>入れる</button>
     </div>
   </form>
   <p class="muted">
