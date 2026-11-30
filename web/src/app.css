@@ -6,6 +6,15 @@
   --muted: #6b7280;
   --warn: #b45309;
   --warn-surface: #fef3c7;
+  --focus: #2563eb;
+  /* 問題なし（接続中など） */
+  --ok: #15803d;
+  /* 問題あり、止める操作（接続切れ、中断する） */
+  --danger: #b91c1c;
+  --danger-surface: #fee2e2;
+  /* 手動の通過のボタン */
+  --accent: #1d4ed8;
+  --accent-surface: #dbeafe;
 
   color-scheme: light dark;
   font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
@@ -23,9 +32,39 @@
     --muted: #9ca3af;
     --warn: #f59e0b;
     --warn-surface: #3a2a0a;
+    --focus: #60a5fa;
+    --ok: #4ade80;
+    --danger: #f87171;
+    --danger-surface: #3b1416;
+    --accent: #93c5fd;
+    --accent-surface: #172554;
   }
 }
 
 body {
   margin: 0;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  color: inherit;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* 幅（calc(100vw - 2rem) など）に余白と枠を含める（スマートフォンの幅で、画面の端からはみ出さないように） */
+dialog {
+  box-sizing: border-box;
 }

@@ -1,7 +1,18 @@
 // lapper-server の API とのやり取り。
 
+import type { OpenSession } from './bindings/OpenSession'
+import type { AutoQueue } from './bindings/AutoQueue'
+import type { AutoQueueChange } from './bindings/AutoQueueChange'
+import type { CarNumber } from './bindings/CarNumber'
+import type { Entry } from './bindings/Entry'
+import type { EntryInput } from './bindings/EntryInput'
+import type { Heartbeat } from './bindings/Heartbeat'
+import type { SessionExport } from './bindings/SessionExport'
 import type { SessionInfo } from './bindings/SessionInfo'
+import type { SessionSetup } from './bindings/SessionSetup'
 import type { Snapshot } from './bindings/Snapshot'
+import { describeError, knownError } from './errors'
+import { operator } from './operator.svelte'
 
 export async function fetchSessions(): Promise<SessionInfo[]> {
   const response = await fetch('/api/sessions')
@@ -11,23 +22,155 @@ export async function fetchSessions(): Promise<SessionInfo[]> {
   return response.json()
 }
 
+/** セッションを作る（コースは計測ボックスの標準の入力端子の割り当て）。作っただけでは開かない。 */
+export async function setUpSession(setup: SessionSetup): Promise<SessionInfo> {
+  return request('POST', '/api/sessions/setup', setup)
+}
+
+/** 開いているセッション（計測ボックスの入力が入り、運営の画面と見る人向けの画面が出すセッション）。 */
+export async function fetchOpenSession(): Promise<OpenSession> {
+  return request('GET', '/api/open-session')
+}
+
+/**
+ * セッションを開く（`null` なら、開いているセッションを閉じる）。ほかのセッションが開いている、コース上に車がいる、
+ * 再出走の処理が終わっていなければ断られる。
+ */
+export async function setOpenSession(session: number | null): Promise<OpenSession> {
+  return request('PUT', '/api/open-session', { session })
+}
+
+/** セッションを一覧から隠す・戻す。開いているセッションは隠せない（409）。 */
+export async function setHidden(session: number, hidden: boolean): Promise<SessionInfo> {
+  return request('PUT', `/api/sessions/${session}/hidden`, { hidden })
+}
+
+/** セッションの書き出し（イベントのログ、エントリーリストなど、セッションを作り直せるもの全部）を JSON のファイルの中身として取る。 */
+export async function fetchExport(session: number): Promise<Blob> {
+  const response = await fetch(`/api/sessions/${session}/export`)
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    throw new Error(text ? describeError(text) : `GET /api/sessions/${session}/export: ${response.status}`)
+  }
+  return response.blob()
+}
+
+/** 書き出したセッションを、新しいセッションとして読み込む（ID は新しく付く）。 */
+export async function importSession(json: string): Promise<SessionInfo> {
+  const response = await fetch('/api/sessions/import', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...operator.headers() },
+    body: json,
+  })
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    if (response.status === 401) operator.rejected(text)
+    // 中身の確かめで断られた理由は、手で書き換えたか壊れたファイルでしか出ないので、一つずつ訳さずにまとめて出す
+    const reason =
+      response.status === 400 && text && knownError(text) === null
+        ? `ファイルの中身におかしいところがあります。理由: ${text.trim()}`
+        : text
+          ? describeError(text)
+          : `POST /api/sessions/import: ${response.status}`
+    throw new Error(reason)
+  }
+  return response.json()
+}
+
+export async function fetchSnapshot(session: number): Promise<Snapshot> {
+  return request('GET', `/api/sessions/${session}/snapshot`)
+}
+
+/** エントリーリストを置き換える。サーバーが整えた（前後の空白を除き、車番を車にした）リストが返る。 */
+export async function putEntries(session: number, entries: EntryInput[]): Promise<Entry[]> {
+  return request('PUT', `/api/sessions/${session}/entries`, entries)
+}
+
+/** 車番の車を求める。数字だけでない車番にまだ車がなければ、サーバーが割り当てる。 */
+export async function resolveCarNumber(session: number, number: string): Promise<CarNumber> {
+  return request('POST', `/api/sessions/${session}/car-numbers`, { number })
+}
+
+export async function changeAutoQueue(session: number, change: AutoQueueChange): Promise<AutoQueue> {
+  return request('POST', `/api/sessions/${session}/auto-queue`, change)
+}
+
+/** 運営パスコードを決める・変える（変えるときは、端末に覚えた今のパスコードを付ける）。 */
+export async function setPasscode(passcode: string): Promise<void> {
+  await request('PUT', '/api/operator/passcode', { passcode })
+}
+
+/**
+ * JSON の要求を送る。書き込みには端末に覚えた運営パスコードを付ける。うまくいかなければ、サーバーが返した理由を付けて投げる
+ * （パスコードがない・違うと断られたら、運営の画面がパスコードの画面を出す）。
+ */
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: {
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...(method === 'GET' ? {} : operator.headers()),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    if (response.status === 401 && !path.endsWith('/operator/passcode')) operator.rejected(text)
+    throw new Error(text ? describeError(text) : `${method} ${path}: ${response.status}`)
+  }
+  return response.status === 204 ? (undefined as T) : response.json()
+}
+
 export type ConnectionState = 'connecting' | 'open' | 'reconnecting'
+
+/** この時間、何も届かなければ接続が途絶えたとみなす（ミリ秒）。サーバーは 2 秒ごとに `heartbeat` を送る。 */
+const SILENCE = 6_000
 
 /**
  * セッションの計算結果を購読する（SSE）。接続時と、結果が変わるたびに `onSnapshot` が呼ばれる。
+ * `heartbeat`（コースの時刻の見積もりと、開いているセッション）が届くたびに `onHeartbeat` が呼ばれる。
  * 接続が切れるとブラウザーが自動でつなぎ直す。戻り値の関数で購読をやめる。
+ *
+ * サーバーの電源が落ちたり Wi-Fi の圏外に出たりして接続が黙って途絶えると、EventSource は気付かない。
+ * そのため、`snapshot` も `heartbeat` も届かない時間が `SILENCE` を超えたら、途絶えたとみなして自分でつなぎ直す。
  */
 export function subscribe(
   session: number,
   onSnapshot: (snapshot: Snapshot) => void,
   onState: (state: ConnectionState) => void,
+  onHeartbeat: (heartbeat: Heartbeat) => void = () => {},
 ): () => void {
+  let source: EventSource
+  let lastHeard = Date.now()
+
+  function connect() {
+    source = new EventSource(`/api/sessions/${session}/stream`)
+    source.onopen = () => {
+      lastHeard = Date.now()
+      onState('open')
+    }
+    source.onerror = () => onState('reconnecting')
+    source.addEventListener('snapshot', (event) => {
+      lastHeard = Date.now()
+      onSnapshot(JSON.parse(event.data))
+    })
+    source.addEventListener('heartbeat', (event) => {
+      lastHeard = Date.now()
+      onHeartbeat(JSON.parse(event.data))
+    })
+  }
+
   onState('connecting')
-  const source = new EventSource(`/api/sessions/${session}/stream`)
-  source.onopen = () => onState('open')
-  source.onerror = () => onState('reconnecting')
-  source.addEventListener('snapshot', (event) => {
-    onSnapshot(JSON.parse(event.data))
-  })
-  return () => source.close()
+  connect()
+  const watchdog = setInterval(() => {
+    if (Date.now() - lastHeard < SILENCE) return
+    source.close()
+    onState('reconnecting')
+    lastHeard = Date.now()
+    connect()
+  }, 1_000)
+  return () => {
+    clearInterval(watchdog)
+    source.close()
+  }
 }

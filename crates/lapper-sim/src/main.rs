@@ -8,7 +8,7 @@ const USAGE: &str = "\
 usage: lapper-sim [options]
 
 options:
-  --preset NAME   gymkhana | shared | dirt (default: gymkhana)
+  --preset NAME   busy | single | long (default: busy)
   --faults NAME   none | light | heavy (default: light)
   --seed N        random seed (default: 1)
   --sweep N       run seeds 1..=N and print totals
@@ -39,7 +39,7 @@ struct Args {
 
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
-        preset: "gymkhana".into(),
+        preset: "busy".into(),
         faults: "light".into(),
         seed: 1,
         sweep: None,
@@ -322,6 +322,7 @@ fn print_passages(sim: &Simulation, outcome: &Outcome) {
             Disposition::Debounced { by } => format!("debounced by {by}"),
             Disposition::Void => "void".into(),
             Disposition::Orphan => "orphan".into(),
+            Disposition::Suspended => "suspended".into(),
         };
         println!(
             "{:>6} {:>4} {:>10} | {:<22} | {}",
@@ -340,6 +341,7 @@ fn result_text(run: &Run) -> String {
         RunResult::Running => "running".into(),
         RunResult::MissCourse => "MC".into(),
         RunResult::Dnf => "DNF".into(),
+        RunResult::Rerun => "rerun".into(),
     }
 }
 
@@ -351,6 +353,7 @@ fn status_text(run: &Run) -> String {
             OffCause::Reported => "reported",
             OffCause::PushedOut { .. } => "pushed out",
             OffCause::TimedOut => "timed out",
+            OffCause::Suspended { .. } => "suspended",
         },
     };
     if run.flags.is_empty() {

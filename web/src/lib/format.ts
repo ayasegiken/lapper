@@ -7,6 +7,18 @@ export function formatTime(micros: number): string {
   return `${sign}${Math.floor(ms / 1000)}.${String(ms % 1000).padStart(3, '0')}`
 }
 
+/**
+ * 手で入れた時間（`63.04`、`1:03.04` の形。秒の小数は 6 桁まで、全角の数字でもよい）をマイクロ秒にする。読めなければ `null`。
+ */
+export function parseDuration(text: string): number | null {
+  const half = text.trim().replace(/[０-９．：]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+  const match = /^(?:(\d+):)?(\d+)(?:\.(\d{1,6}))?$/.exec(half)
+  if (!match) return null
+  const [, minutes, seconds, fraction = ''] = match
+  if (minutes !== undefined && Number(seconds) >= 60) return null
+  return (Number(minutes ?? 0) * 60 + Number(seconds)) * 1_000_000 + Number(fraction.padEnd(6, '0'))
+}
+
 /** コースの時計の時刻を `時:分:秒.ミリ秒`（1 時間未満は `分:秒.ミリ秒`）にする。 */
 export function formatClock(micros: number): string {
   const ms = Math.floor(micros / 1000)
@@ -22,4 +34,18 @@ export function positionName(position: number, positions: number): string {
   if (position === 0) return 'スタート'
   if (position === positions - 1) return 'ゴール'
   return `中間 ${position}`
+}
+
+/** 時間を 0.1 秒単位の `秒.1`（例: `63.0`）にする（切り捨て）。走行中のタイムが進む表示用。 */
+export function formatTenths(micros: number): string {
+  const tenths = Math.floor(Math.max(0, micros) / 100_000)
+  return `${Math.floor(tenths / 10)}.${tenths % 10}`
+}
+
+/** UNIX 時刻（ミリ秒）を、その端末の時刻の `時:分`（今日でなければ日付も）にする。サーバーを起動し直した時刻などに使う。 */
+export function formatWallClock(millis: number): string {
+  const date = new Date(millis)
+  const time = date.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })
+  if (date.toDateString() === new Date().toDateString()) return time
+  return `${date.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })} ${time}`
 }

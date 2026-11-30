@@ -20,6 +20,13 @@ pub enum Event {
     Enqueue { car: CarId, at: Micros },
     /// 出走待ちの列から車を外す（列の中で最初に見つかったもの）。
     Dequeue { car: CarId, at: Micros },
+    /// 出走待ちの列の中で車を移す。`before` の車の前に入れる（`None` なら列の最後）。
+    /// どちらも列の中で最初に見つかったものを使う。
+    MoveInQueue {
+        car: CarId,
+        before: Option<CarId>,
+        at: Micros,
+    },
     /// 走行の車を指定する。出走待ちの列からの自動の割り当てより優先する。
     SetCar { run: RunId, car: CarChoice },
     /// コースアウト / リタイアの報告。
@@ -35,6 +42,27 @@ pub enum Event {
     CancelReport { run: RunId },
     /// ペナルティを設定する（加算ではなく置き換え）。
     SetPenalty { run: RunId, penalty: Penalty },
+    /// 走行のタイム（スタートからゴールまで、ペナルティの前）を、運営が入れた値にする（`Some`）か、取り消す（`None`）。
+    /// 置き換えで、ログで後のものが優先される。
+    ///
+    /// ストップウォッチなどの別の計測の値を採るときに使う。結果のタイムだけを置き換え、通過の割り当ても、走行の状態も、
+    /// ほかの走行も変えない。ゴールの通過がない走行（押し出し、時間切れ、コースアウトの報告、走行中）でも、タイムの結果になる。
+    /// ペナルティはこのタイムに足す。ミスコースと DNF のペナルティ、再出走は、こちらより優先する。
+    SetTime { run: RunId, time: Option<Micros> },
+    /// 計測を中断する（パイロンを直す、コースの障害を取り除くなど）。
+    ///
+    /// `at` から次の `Resume` までの通過は、記録だけ残してどの走行にも割り当てない（スタートも受け付けない）。
+    /// `at` の時点でコース上にいた走行は、再出走として外す（[`OffCause::Suspended`](crate::OffCause::Suspended)）。
+    /// すでに中断中なら何もしない。
+    Suspend { at: Micros },
+    /// 中断から再開する。中断中でなければ何もしない。
+    Resume { at: Micros },
+    /// 車の `heat` 本目（1 から）を DNS（出走しなかった）にする（`dns: true`）か、取り消す（`dns: false`）。
+    ///
+    /// 本目は、その車の何本目の走行か（再出走になった走行は数えない）。DNS にした本目も 1 本と数えるので、その後に走った
+    /// 走行は次の本目になる（数えるのは画面。計算は [`Outcome::dns`](crate::Outcome::dns) に並べるだけで、割り当ても
+    /// 順位も変えない）。
+    SetDns { car: CarId, heat: u32, dns: bool },
 }
 
 /// 通過記録。

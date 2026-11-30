@@ -13,4 +13,8 @@ gate_names: { [key in GateId]: string },
 /**
  * 作った時刻（UNIX 時刻、ミリ秒）。
  */
-created_at: number, };
+created_at: number, 
+/**
+ * 一覧から隠したか（古いセッションなど。見る人向けの画面の一覧に出さない）。
+ */
+hidden: boolean, };

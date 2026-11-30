@@ -3,4 +3,4 @@
 /**
  * 走行の結果。
  */
-export type RunResult = { "type": "Running" } | { "type": "Time", "time": number } | { "type": "MissCourse" } | { "type": "Dnf" };
+export type RunResult = { "type": "Running" } | { "type": "Time", "time": number } | { "type": "MissCourse" } | { "type": "Dnf" } | { "type": "Rerun" };

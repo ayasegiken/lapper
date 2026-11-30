@@ -1,0 +1,234 @@
+// 走行の表示に使う、結果からの読み取り。
+
+import type { Dns } from './bindings/Dns'
+import type { Run } from './bindings/Run'
+import type { RunFlag } from './bindings/RunFlag'
+import type { Snapshot } from './bindings/Snapshot'
+import { carLabel } from './car.svelte'
+import { formatTime, positionName } from './format'
+
+/** 走行の車番の表示（`#12`、車番なしなら `車なし`）。 */
+export function carName(run: Run): string {
+  return run.car == null ? '車なし' : carLabel(run.car)
+}
+
+/** 走行が最後に通過したポジション（スタートは必ず通過している）。 */
+export function lastPosition(run: Run): number {
+  return run.passes.findLastIndex((slot) => slot.type === 'Passed')
+}
+
+/** 走行の結果（ペナルティ込みのタイム、MC、DNF）。走行中なら空。 */
+export function resultText(run: Run): string {
+  switch (run.result.type) {
+    case 'Running':
+      return ''
+    case 'Time':
+      return formatTime(run.result.time)
+    case 'MissCourse':
+      return 'MC'
+    case 'Dnf':
+      return 'DNF'
+    case 'Rerun':
+      return '再出走'
+  }
+}
+
+/** 走行の状態（走行中、ゴール、コースアウトなど。推定ならそう書く）。 */
+export function statusText(run: Run): string {
+  const s = run.status
+  switch (s.type) {
+    case 'Running':
+      return '走行中'
+    case 'Finished':
+      return 'ゴール'
+    case 'Off':
+      switch (s.cause.type) {
+        case 'Reported':
+          return 'コースアウト'
+        case 'PushedOut':
+          return 'コースアウト（推定: 次の車がスタート）'
+        case 'TimedOut':
+          return '時間切れ（推定）'
+        case 'Suspended':
+          return s.cause.requeued ? '中断で止まった（列に戻した）' : '中断で止まった（再出走の処理待ち）'
+      }
+  }
+}
+
+/** 区間 `segment`（ポジション `segment` から次のポジションまで）のタイム（両端を通過していなければ `null`）。 */
+export function segmentTime(run: Run, segment: number): number | null {
+  const from = run.passes[segment]
+  const to = run.passes[segment + 1]
+  return from?.type === 'Passed' && to?.type === 'Passed' ? to.time - from.time : null
+}
+
+/**
+ * ペナルティなしのタイム。運営が入れたタイム（`entered_time`）があればそれ、なければ通過記録のスタートからゴールまで
+ * （ゴールしていなければ `null`）。`positions` はコースのポジションの数。
+ */
+export function rawTime(run: Run, positions: number): number | null {
+  return run.entered_time ?? recordedTime(run, positions)
+}
+
+/** 通過記録の、スタートからゴールまでのタイム（ゴールしていなければ `null`。入れたタイムは見ない）。 */
+export function recordedTime(run: Run, positions: number): number | null {
+  const finish = run.passes[positions - 1]
+  return run.status.type === 'Finished' && finish?.type === 'Passed' ? finish.time - run.start_time : null
+}
+
+/** 入れたタイム（手計測、手入力）を、打ち間違いかもしれないとみなす、ほかの走行のタイム（中央値）との比。 */
+export const UNUSUAL = 5
+
+/** 中央値（空なら `null`）。 */
+export function median(values: number[]): number | null {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+/**
+ * 入れたタイム `duration` が、ほかの走行のタイムの中央値 `typical` の {@link UNUSUAL} 倍を超えるか、その分の 1 より短いときの知らせ
+ * （`what` は「ほかの走行のゴールまでのタイム」など）。そうでなければ `null`。
+ */
+export function unusualTime(duration: number, typical: number, what: string): string | null {
+  const base = `${what}（中央値 ${formatTime(typical)}）`
+  if (duration > typical * UNUSUAL) return `${base}の ${UNUSUAL} 倍を超えています。打ち間違いがないか確かめてください`
+  if (duration < typical / UNUSUAL) return `${base}の ${UNUSUAL} 分の 1 より短いです。打ち間違いがないか確かめてください`
+  return null
+}
+
+/** 区間タイムの速い・遅い以外の目印。 */
+export type ShownFlag = Exclude<RunFlag, { type: 'SlowSegment' | 'FastSegment' }>
+
+/**
+ * 表に出す目印。区間タイムの速い・遅い（`SlowSegment` / `FastSegment`）は、区間タイムの列を見れば分かり、
+ * 速い車や遅い車でも付くので出さない。
+ */
+export function shownFlags(run: Run): ShownFlag[] {
+  return run.flags.filter((flag): flag is ShownFlag => flag.type !== 'SlowSegment' && flag.type !== 'FastSegment')
+}
+
+export function flagText(flag: ShownFlag, positions: number): string {
+  switch (flag.type) {
+    case 'MissingPass':
+      return `${positionName(flag.position, positions)}の通過記録なし`
+    case 'Reassigned':
+      return `${positionName(flag.position, positions)}の割り当てを付け替えた`
+    case 'NoCar':
+      return '車番なし'
+  }
+}
+
+/** 車ごとの、DNS（出走しなかった）にした本目。 */
+export function dnsByCar(dns: Dns[]): Map<number, Set<number>> {
+  const cars = new Map<number, Set<number>>()
+  for (const { car, heat } of dns) {
+    let heats = cars.get(car)
+    if (!heats) cars.set(car, (heats = new Set()))
+    heats.add(heat)
+  }
+  return cars
+}
+
+/**
+ * 走行と、その車の何本目か（スタートの順、車なしは `null`）。再出走になった走行は数えず、走り直した走行と同じ本目にする。
+ * DNS にした本目（`dns`）も 1 本と数えるので、走行はその本目を飛ばした次の本目になる。
+ * ただし再出走になった走行は飛ばさない（再出走を待つ本目を DNS にしたときは、その本目のまま。欄では DNS が代わりに入る）。
+ */
+export function withHeats(runs: Run[], dns: Dns[] = []): { run: Run; heat: number | null }[] {
+  const skipped = dnsByCar(dns)
+  const counts = new Map<number, number>()
+  return runs.map((run) => {
+    if (run.car == null) return { run, heat: null }
+    let heat = (counts.get(run.car) ?? 0) + 1
+    if (run.result.type === 'Rerun') return { run, heat }
+    while (skipped.get(run.car)?.has(heat)) heat++
+    counts.set(run.car, heat)
+    return { run, heat }
+  })
+}
+
+/** 本目の欄の中身。走行か、DNS（出走しなかった）。 */
+export type HeatCell = Run | 'DNS'
+
+/**
+ * 車ごとの、本目の順の欄（`[0]` が 1 本目。まだ走っていない本目は空）。再出走になった走行は、走り直した走行で置き換える
+ * （まだ走り直していなければ、再出走になった走行のまま）。DNS にした本目は `'DNS'`。車なしの走行は入れない。
+ */
+export function heatsByCar(runs: Run[], dns: Dns[] = []): Map<number, HeatCell[]> {
+  const cars = new Map<number, HeatCell[]>()
+  const listOf = (car: number) => {
+    let list = cars.get(car)
+    if (!list) cars.set(car, (list = []))
+    return list
+  }
+  for (const { run, heat } of withHeats(runs, dns)) {
+    if (run.car == null || heat == null) continue
+    listOf(run.car)[heat - 1] = run
+  }
+  // 走り終えた走行は DNS の本目を飛ばすので、重なるのは再出走を待つ本目を DNS にしたときだけ（DNS で置き換える）
+  for (const { car, heat } of dns) listOf(car)[heat - 1] = 'DNS'
+  return cars
+}
+
+/** いちばん多く走った（DNS を含む）車の本数（本目の列の数）。 */
+export function heatCount(heats: Map<number, HeatCell[]>): number {
+  let max = 0
+  for (const list of heats.values()) max = Math.max(max, list.length)
+  return max
+}
+
+/** 本目の欄の結果（ペナルティ込みのタイム、MC、DNF、再出走、走行中、DNS）。 */
+export function heatText(cell: HeatCell): string {
+  if (cell === 'DNS') return 'DNS'
+  return cell.result.type === 'Running' ? '走行中' : resultText(cell)
+}
+
+/** 本目の欄の走行（空か DNS なら `undefined`）。 */
+export function heatRun(cell: HeatCell | undefined): Run | undefined {
+  return cell === 'DNS' ? undefined : cell
+}
+
+/** 今の中断で止まった（中断した時点でコース上にいた）走行。再出走にしなかった走行も含む。中断中でなければ空。 */
+export function stoppedRuns(snapshot: Snapshot): Run[] {
+  const since = snapshot.outcome.suspended_since
+  if (since === null) return []
+  return snapshot.outcome.runs.filter((r) => r.stopped_at === since)
+}
+
+/**
+ * 再出走を待っている車（その車の最後の走行が、中断で止まって列に戻した走行）。列に同じ車が 2 回以上いれば、先のほうが再出走。
+ */
+export function rerunCars(snapshot: Snapshot): Set<number> {
+  const last = new Map<number, Run>()
+  for (const run of snapshot.outcome.runs) {
+    if (run.car != null) last.set(run.car, run)
+  }
+  const cars = new Set<number>()
+  for (const [car, run] of last) {
+    if (run.status.type === 'Off' && run.status.cause.type === 'Suspended' && run.status.cause.requeued) cars.add(car)
+  }
+  return cars
+}
+
+/** 再出走の処理が終わっていない走行（中断で止まり、列に戻しても、再出走なしにしてもいない）。 */
+export function awaitingRerun(snapshot: Snapshot): Run[] {
+  return snapshot.outcome.runs.filter(
+    (r) => r.car != null && r.status.type === 'Off' && r.status.cause.type === 'Suspended' && !r.status.cause.requeued,
+  )
+}
+
+/** 次にポジション `position` を通過すると見込まれる車の説明。 */
+export function expectedAt(snapshot: Snapshot, position: number, positions: number): string {
+  if (position === 0) {
+    const next = snapshot.outcome.queue[0]
+    return next == null ? '列が空（車なしで記録）' : `${carLabel(next)} の通過待機中`
+  }
+  // 走行はスタートの時刻順なので、最初に見つかったものがいちばん先にスタートした車
+  const run = snapshot.outcome.runs.find(
+    (r) => r.status.type === 'Running' && r.passes.slice(position).every((slot) => slot.type !== 'Passed'),
+  )
+  if (!run) return position === positions - 1 ? 'コース上に車なし' : '区間上に車なし'
+  return run.car == null ? '車番なしの走行の通過待機中' : `${carLabel(run.car)} の通過待機中`
+}

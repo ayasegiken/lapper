@@ -1,15 +1,49 @@
-//! SQLite への保存。セッションと、セッションごとの追記だけのイベントのログを持つ。
+//! SQLite への保存。セッションと、セッションごとの追記だけのイベントのログ、エントリーリスト、自動の列入れの状態を持つ。
 //!
 //! イベントは書き換えも削除もしない。訂正も新しいイベントとして追記する（[`lapper_core::Event`]）。
+//! エントリーリストと自動の列入れの状態は、書き換えるたびに置き換える。
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use lapper_core::{Config, Event, GateId};
-use rusqlite::{Connection, params};
+use lapper_core::{CarId, Config, Event, GateId};
+use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::error::Result;
-use crate::types::SessionInfo;
+use crate::autoqueue::AutoState;
+use crate::error::{Error, Result};
+use crate::numbers::CarNumbers;
+use crate::passcode::Passcode;
+use crate::types::{
+    EXPORT_FORMAT, EXPORT_VERSION, Entry, ExportedEvent, NumberedEvent, SessionExport, SessionInfo,
+};
+
+/// 読み込んだセッション。
+pub struct Loaded {
+    pub info: SessionInfo,
+    pub log: Vec<Event>,
+    pub entries: Vec<Entry>,
+    pub auto: AutoState,
+    pub numbers: CarNumbers,
+}
+
+/// データベースの形式の版（`PRAGMA user_version`）。形式を変えたら上げる。
+///
+/// - 1: セッションとイベント
+/// - 2: エントリーリストと自動の列入れを足した（1 からは表を足すだけで移れる）
+/// - 3: 計測中のセッションを足した（1 と 2 からは表を足すだけで移れる）
+/// - 4: 数字だけでない車番と車の対応を足した（1〜3 からは表を足すだけで移れる）
+/// - 5: 計測中のセッションを保存しないようにし（起動した直後は計測していない）、運営パスコードを足した
+///   （1〜4 からは表を足し、計測中のセッションの表を消すだけで移れる）
+/// - 6: 一覧から隠したセッションを足した（1〜5 からは表を足すだけで移れる）
+/// - 7: セッションの終了（`Close` / `Reopen`）をなくし、開いているセッションを足した（1〜6 からは表を足し、
+///   ログの `Close` と `Reopen` を同じ時刻の `Resume` に置き換えて移れる。[`RETIRED_TO_RESUME`]）
+pub const VERSION: i64 = 7;
+
+/// 版 7 でなくしたイベント（セッションの終了と開き直し）を置き換える SQL の条件と式。ログの位置（連番）と送り手の番号を
+/// 変えないよう、消さずに同じ時刻の `Resume` にする（中断していなければ何もしない。中断していれば、終了と同じく中断を
+/// 終える）。終了で空にした出走待ちの列は戻る。
+const RETIRED_EVENTS: &str = "json_extract(event, '$.type') IN ('Close', 'Reopen')";
+const RETIRED_TO_RESUME: &str = "json_object('type', 'Resume', 'at', json_extract(event, '$.at'))";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -22,9 +56,48 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS events (
     session_id  INTEGER NOT NULL REFERENCES sessions (id),
     seq         INTEGER NOT NULL, -- セッションの中での連番（0 から）
+    source      TEXT    NOT NULL, -- 送り手の ID
+    source_seq  INTEGER NOT NULL, -- 送り手が付けた番号
     received_at INTEGER NOT NULL, -- サーバーが受け取った UNIX 時刻（ミリ秒）
     event       TEXT    NOT NULL, -- lapper_core::Event の JSON
-    PRIMARY KEY (session_id, seq)
+    PRIMARY KEY (session_id, seq),
+    UNIQUE (session_id, source, source_seq)
+);
+CREATE TABLE IF NOT EXISTS entries (
+    session_id INTEGER NOT NULL REFERENCES sessions (id),
+    position   INTEGER NOT NULL, -- エントリー順（0 から）
+    car        INTEGER NOT NULL,
+    name       TEXT    NOT NULL,
+    class      TEXT    NOT NULL,
+    PRIMARY KEY (session_id, position),
+    UNIQUE (session_id, car)
+);
+CREATE TABLE IF NOT EXISTS auto_queue (
+    session_id INTEGER PRIMARY KEY REFERENCES sessions (id),
+    enabled    INTEGER NOT NULL,
+    depth      INTEGER NOT NULL,
+    heat       INTEGER NOT NULL,
+    next_index INTEGER NOT NULL,
+    heat_start INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS car_numbers (
+    session_id INTEGER NOT NULL REFERENCES sessions (id),
+    number     TEXT    NOT NULL, -- 車番（数字だけでないもの）
+    car        INTEGER NOT NULL, -- 割り当てた車（crate::numbers::LABELED_BASE から）
+    PRIMARY KEY (session_id, number),
+    UNIQUE (session_id, car)
+);
+CREATE TABLE IF NOT EXISTS hidden_sessions (
+    session_id INTEGER PRIMARY KEY REFERENCES sessions (id) -- 一覧から隠したセッション
+);
+CREATE TABLE IF NOT EXISTS open_session (
+    singleton  INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ
+    session_id INTEGER NOT NULL REFERENCES sessions (id)  -- 開いているセッション（なければ行がない）
+);
+CREATE TABLE IF NOT EXISTS operator_passcode (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ
+    salt      TEXT    NOT NULL, -- ランダムな値（16 進）
+    hash      TEXT    NOT NULL  -- salt とパスコードの SHA-256（16 進）
 );
 ";
 
@@ -47,7 +120,28 @@ impl Store {
 
     fn init(conn: Connection) -> Result<Store> {
         conn.pragma_update(None, "foreign_keys", true)?;
-        conn.execute_batch(SCHEMA)?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version == 0 {
+            // 版が付いていないのに表があるなら、版を付ける前の形式
+            let tables: i64 =
+                conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
+            if tables > 0 {
+                return Err(Error::DbVersion(0));
+            }
+            conn.execute_batch(SCHEMA)?;
+            conn.pragma_update(None, "user_version", VERSION)?;
+        } else if (1..VERSION).contains(&version) {
+            // 前の版からは、新しい表を足し、使わなくなった表を消すだけ
+            conn.execute_batch(SCHEMA)?;
+            conn.execute_batch("DROP TABLE IF EXISTS active_session")?;
+            conn.execute(
+                &format!("UPDATE events SET event = {RETIRED_TO_RESUME} WHERE {RETIRED_EVENTS}"),
+                [],
+            )?;
+            conn.pragma_update(None, "user_version", VERSION)?;
+        } else if version != VERSION {
+            return Err(Error::DbVersion(version));
+        }
         Ok(Store { conn })
     }
 
@@ -71,26 +165,328 @@ impl Store {
         Ok(self.conn.last_insert_rowid())
     }
 
-    /// イベントをまとめて追記する。`first_seq` は最初のイベントの連番（それまでのイベントの数）。
+    /// 運営パスコード（salt とハッシュ）。まだ決めていなければ `None`。
+    pub fn passcode(&self) -> Result<Option<Passcode>> {
+        Ok(self
+            .conn
+            .query_row("SELECT salt, hash FROM operator_passcode", [], |row| {
+                Ok(Passcode {
+                    salt: row.get(0)?,
+                    hash: row.get(1)?,
+                })
+            })
+            .optional()?)
+    }
+
+    pub fn set_passcode(&self, passcode: &Passcode) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO operator_passcode (singleton, salt, hash) VALUES (1, ?1, ?2)
+             ON CONFLICT (singleton) DO UPDATE SET salt = excluded.salt, hash = excluded.hash",
+            [&passcode.salt, &passcode.hash],
+        )?;
+        Ok(())
+    }
+
+    /// 運営パスコードを消す（次に運営の画面を開いた人が、新しく決める）。消したら `true`。
+    pub fn clear_passcode(&self) -> Result<bool> {
+        Ok(self.conn.execute("DELETE FROM operator_passcode", [])? > 0)
+    }
+
+    /// 送り手 `source` のイベントをまとめて追記し、追記したイベントを返す。
+    /// 送り手と番号の組がすでにあるイベント（再送）は飛ばす。
+    ///
+    /// `first_seq` は、最初に追記するイベントのセッションの中での連番（それまでのイベントの数）。
     pub fn append(
         &mut self,
         session: i64,
         first_seq: usize,
-        events: &[Event],
+        source: &str,
+        events: Vec<NumberedEvent>,
         received_at: i64,
-    ) -> Result<()> {
+    ) -> Result<Vec<Event>> {
         let tx = self.conn.transaction()?;
+        let mut accepted = Vec::new();
         {
+            // 主キー（連番）の衝突は不具合なのでエラーにし、送り手と番号の衝突だけを飛ばす
             let mut insert = tx.prepare(
-                "INSERT INTO events (session_id, seq, received_at, event) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO events (session_id, seq, source, source_seq, received_at, event)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT (session_id, source, source_seq) DO NOTHING",
             )?;
-            for (i, event) in events.iter().enumerate() {
-                let seq = (first_seq + i) as i64;
-                insert.execute(params![
+            for NumberedEvent { seq, event, .. } in events {
+                // SQLite の整数は i64 なので、それを超える番号は保存できない（追記はすべて取り消す）
+                let seq = i64::try_from(seq)
+                    .map_err(|_| Error::BadRequest(format!("seq is too large: {seq}")))?;
+                let inserted = insert.execute(params![
                     session,
+                    (first_seq + accepted.len()) as i64,
+                    source,
                     seq,
                     received_at,
-                    serde_json::to_string(event)?
+                    serde_json::to_string(&event)?
+                ])?;
+                if inserted > 0 {
+                    accepted.push(event);
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(accepted)
+    }
+
+    /// すべてのセッションを、イベントのログ、エントリーリスト、自動の列入れの状態と一緒に読み込む。作った順。
+    pub fn load(&self) -> Result<Vec<Loaded>> {
+        let ids: Vec<i64> = self
+            .conn
+            .prepare("SELECT id FROM sessions ORDER BY id")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        ids.into_iter().map(|id| self.load_session(id)).collect()
+    }
+
+    /// 1 つのセッションを、イベントのログ、エントリーリスト、自動の列入れの状態と一緒に読み込む。
+    pub fn load_session(&self, id: i64) -> Result<Loaded> {
+        let info = self.session_info(id)?;
+        let log = self.events(id)?;
+        Ok(Loaded {
+            info,
+            log,
+            entries: self.entries(id)?,
+            auto: self.auto_queue(id)?,
+            numbers: self.car_numbers(id)?,
+        })
+    }
+
+    fn session_info(&self, id: i64) -> Result<SessionInfo> {
+        let (name, config, gate_names, created_at, hidden) = self
+            .conn
+            .query_row(
+                "SELECT name, config, gate_names, created_at,
+                        EXISTS (SELECT 1 FROM hidden_sessions WHERE session_id = sessions.id)
+                 FROM sessions WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, bool>(4)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        Ok(SessionInfo {
+            id,
+            name,
+            config: serde_json::from_str(&config)?,
+            gate_names: serde_json::from_str(&gate_names)?,
+            created_at,
+            hidden,
+        })
+    }
+
+    /// セッションを書き出す（[`SessionExport`]）。
+    pub fn export_session(&self, id: i64, exported_at: i64) -> Result<SessionExport> {
+        let info = self.session_info(id)?;
+        let mut select = self.conn.prepare(
+            "SELECT source, source_seq, received_at, event FROM events WHERE session_id = ?1 ORDER BY seq",
+        )?;
+        let rows = select.query_map([id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut events = Vec::new();
+        for row in rows {
+            let (source, source_seq, received_at, event) = row?;
+            events.push(ExportedEvent {
+                source,
+                source_seq: source_seq as u64,
+                received_at,
+                event: serde_json::from_str(&event)?,
+            });
+        }
+        Ok(SessionExport {
+            format: EXPORT_FORMAT.into(),
+            version: EXPORT_VERSION,
+            exported_at,
+            id,
+            name: info.name,
+            config: info.config,
+            gate_names: info.gate_names,
+            created_at: info.created_at,
+            events,
+            entries: self.entries(id)?,
+            car_numbers: self.car_numbers(id)?.list(),
+            auto_queue: self.auto_queue(id)?,
+        })
+    }
+
+    /// 書き出したセッションを、新しいセッションとして保存し、その ID を返す（すべて保存するか、何も保存しない）。
+    /// 中身は呼ぶ側が確かめる。
+    pub fn import_session(&mut self, export: &SessionExport) -> Result<i64> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO sessions (name, config, gate_names, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                export.name,
+                serde_json::to_string(&export.config)?,
+                serde_json::to_string(&export.gate_names)?,
+                export.created_at
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO events (session_id, seq, source, source_seq, received_at, event)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for (seq, e) in export.events.iter().enumerate() {
+                let source_seq = i64::try_from(e.source_seq).map_err(|_| {
+                    Error::BadRequest(format!("source_seq is too large: {}", e.source_seq))
+                })?;
+                insert.execute(params![
+                    id,
+                    seq as i64,
+                    e.source,
+                    source_seq,
+                    e.received_at,
+                    serde_json::to_string(&e.event)?
+                ])?;
+            }
+            let mut insert = tx.prepare(
+                "INSERT INTO entries (session_id, position, car, name, class) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (position, entry) in export.entries.iter().enumerate() {
+                insert.execute(params![
+                    id,
+                    position as i64,
+                    entry.car.0,
+                    entry.name,
+                    entry.class
+                ])?;
+            }
+            let mut insert = tx
+                .prepare("INSERT INTO car_numbers (session_id, number, car) VALUES (?1, ?2, ?3)")?;
+            for n in &export.car_numbers {
+                insert.execute(params![id, n.number, n.car.0])?;
+            }
+            let auto = &export.auto_queue;
+            tx.execute(
+                "INSERT INTO auto_queue (session_id, enabled, depth, heat, next_index, heat_start)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    id,
+                    auto.enabled,
+                    auto.depth,
+                    auto.heat,
+                    auto.next_index as i64,
+                    auto.heat_start as i64
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// 開いているセッション。なければ `None`。
+    pub fn open_session(&self) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT session_id FROM open_session", [], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// 開いているセッションを決める（`None` なら、どれも開いていない）。
+    pub fn set_open_session(&self, session: Option<i64>) -> Result<()> {
+        match session {
+            Some(id) => self.conn.execute(
+                "INSERT INTO open_session (singleton, session_id) VALUES (1, ?1)
+                 ON CONFLICT (singleton) DO UPDATE SET session_id = excluded.session_id",
+                [id],
+            )?,
+            None => self.conn.execute("DELETE FROM open_session", [])?,
+        };
+        Ok(())
+    }
+
+    /// セッションを一覧から隠す（`true`）か、戻す（`false`）。
+    pub fn set_hidden(&self, session: i64, hidden: bool) -> Result<()> {
+        if hidden {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO hidden_sessions (session_id) VALUES (?1)",
+                [session],
+            )?;
+        } else {
+            self.conn.execute(
+                "DELETE FROM hidden_sessions WHERE session_id = ?1",
+                [session],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// 送り手 `source` の番号 `seq` のイベントが、もうセッションに届いているか。
+    pub fn received(&self, session: i64, source: &str, seq: u64) -> Result<bool> {
+        // 保存できない大きさの番号は、届いていない（追記で断る）
+        let Ok(seq) = i64::try_from(seq) else {
+            return Ok(false);
+        };
+        let mut select = self.conn.prepare_cached(
+            "SELECT 1 FROM events WHERE session_id = ?1 AND source = ?2 AND source_seq = ?3",
+        )?;
+        Ok(select.exists(params![session, source, seq])?)
+    }
+
+    /// セッションのイベントの送り手（重複なし）。
+    pub fn sources(&self, session: i64) -> Result<Vec<String>> {
+        let mut select = self
+            .conn
+            .prepare("SELECT DISTINCT source FROM events WHERE session_id = ?1")?;
+        let rows = select.query_map([session], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// 数字だけでない車番と、割り当てた車。
+    fn car_numbers(&self, session: i64) -> Result<CarNumbers> {
+        let mut select = self
+            .conn
+            .prepare("SELECT number, car FROM car_numbers WHERE session_id = ?1")?;
+        let rows = select.query_map([session], |row| {
+            Ok((row.get::<_, String>(0)?, CarId(row.get::<_, u32>(1)?)))
+        })?;
+        Ok(CarNumbers::new(rows.collect::<rusqlite::Result<Vec<_>>>()?))
+    }
+
+    /// 数字だけでない車番に割り当てた車を保存する。
+    pub fn add_car_number(&self, session: i64, number: &str, car: CarId) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO car_numbers (session_id, number, car) VALUES (?1, ?2, ?3)",
+            params![session, number, car.0],
+        )?;
+        Ok(())
+    }
+
+    /// エントリーリストを置き換える。
+    pub fn set_entries(&mut self, session: i64, entries: &[Entry]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM entries WHERE session_id = ?1", [session])?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO entries (session_id, position, car, name, class) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (position, entry) in entries.iter().enumerate() {
+                insert.execute(params![
+                    session,
+                    position as i64,
+                    entry.car.0,
+                    entry.name,
+                    entry.class
                 ])?;
             }
         }
@@ -98,36 +494,61 @@ impl Store {
         Ok(())
     }
 
-    /// すべてのセッションを、イベントのログと一緒に読み込む。作った順。
-    pub fn load(&self) -> Result<Vec<(SessionInfo, Vec<Event>)>> {
-        let mut sessions = Vec::new();
-        let mut select = self
-            .conn
-            .prepare("SELECT id, name, config, gate_names, created_at FROM sessions ORDER BY id")?;
-        let rows = select.query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, name, config, gate_names, created_at) = row?;
-            let info = SessionInfo {
-                id,
-                name,
-                config: serde_json::from_str(&config)?,
-                gate_names: serde_json::from_str(&gate_names)?,
-                created_at,
-            };
-            let events = self.events(id)?;
-            sessions.push((info, events));
-        }
-        Ok(sessions)
+    /// 自動の列入れの状態を保存する。
+    pub fn set_auto_queue(&self, session: i64, auto: &AutoState) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO auto_queue (session_id, enabled, depth, heat, next_index, heat_start)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (session_id) DO UPDATE SET
+                 enabled = excluded.enabled, depth = excluded.depth, heat = excluded.heat,
+                 next_index = excluded.next_index, heat_start = excluded.heat_start",
+            params![
+                session,
+                auto.enabled,
+                auto.depth,
+                auto.heat,
+                auto.next_index as i64,
+                auto.heat_start as i64
+            ],
+        )?;
+        Ok(())
     }
 
+    fn entries(&self, session: i64) -> Result<Vec<Entry>> {
+        let mut select = self.conn.prepare(
+            "SELECT car, name, class FROM entries WHERE session_id = ?1 ORDER BY position",
+        )?;
+        let rows = select.query_map([session], |row| {
+            Ok(Entry {
+                car: CarId(row.get(0)?),
+                name: row.get(1)?,
+                class: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn auto_queue(&self, session: i64) -> Result<AutoState> {
+        let state = self
+            .conn
+            .query_row(
+                "SELECT enabled, depth, heat, next_index, heat_start FROM auto_queue WHERE session_id = ?1",
+                [session],
+                |row| {
+                    Ok(AutoState {
+                        enabled: row.get(0)?,
+                        depth: row.get(1)?,
+                        heat: row.get(2)?,
+                        next_index: row.get::<_, i64>(3)? as usize,
+                        heat_start: row.get::<_, i64>(4)? as usize,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(state.unwrap_or_default())
+    }
+
+    /// セッションのイベントのログ。
     fn events(&self, session: i64) -> Result<Vec<Event>> {
         let mut select = self
             .conn
@@ -138,5 +559,177 @@ impl Store {
             events.push(serde_json::from_str(&row?)?);
         }
         Ok(events)
+    }
+}
+
+/// 書き出したセッションの JSON のイベントのうち、版 7 でなくしたもの（`Close` / `Reopen`）を、データベースと同じく
+/// 同じ時刻の `Resume` に置き換える（前に書き出したファイルも読み込めるように）。
+pub fn retire_closing(export: &mut serde_json::Value) {
+    let Some(events) = export.get_mut("events").and_then(|e| e.as_array_mut()) else {
+        return;
+    };
+    for e in events {
+        let Some(event) = e.get_mut("event") else {
+            continue;
+        };
+        if matches!(
+            event.get("type").and_then(|t| t.as_str()),
+            Some("Close" | "Reopen")
+        ) {
+            let at = event.get("at").cloned().unwrap_or(serde_json::Value::Null);
+            *event = serde_json::json!({ "type": "Resume", "at": at });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn databases_of_other_versions_are_rejected() {
+        // 版を付ける前の形式
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE sessions (id INTEGER PRIMARY KEY)")
+            .unwrap();
+        assert!(matches!(Store::init(conn), Err(Error::DbVersion(0))));
+
+        // 新しい版
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "user_version", VERSION + 1)
+            .unwrap();
+        assert!(matches!(Store::init(conn), Err(Error::DbVersion(v)) if v == VERSION + 1));
+    }
+
+    #[test]
+    fn version_1_databases_are_upgraded() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (id INTEGER PRIMARY KEY, name TEXT NOT NULL, config TEXT NOT NULL,
+                 gate_names TEXT NOT NULL, created_at INTEGER NOT NULL);
+             CREATE TABLE events (session_id INTEGER NOT NULL, seq INTEGER NOT NULL, source TEXT NOT NULL,
+                 source_seq INTEGER NOT NULL, received_at INTEGER NOT NULL, event TEXT NOT NULL,
+                 PRIMARY KEY (session_id, seq), UNIQUE (session_id, source, source_seq));
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        let mut store = Store::init(conn).unwrap();
+        let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
+        let id = store
+            .create_session("test", &config, &BTreeMap::new(), 0)
+            .unwrap();
+        let entries = vec![Entry {
+            car: CarId(7),
+            name: "シビック".into(),
+            class: "N".into(),
+        }];
+        store.set_entries(id, &entries).unwrap();
+        let auto = AutoState {
+            enabled: true,
+            next_index: 1,
+            ..AutoState::default()
+        };
+        store.set_auto_queue(id, &auto).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded[0].entries, entries);
+        assert_eq!(loaded[0].auto, auto);
+    }
+
+    #[test]
+    fn version_3_databases_are_upgraded() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            SCHEMA
+                .split("CREATE TABLE IF NOT EXISTS car_numbers")
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        // 版 3 で足した、計測中のセッションの表（版 5 で消した）
+        conn.execute_batch(
+            "CREATE TABLE active_session (singleton INTEGER PRIMARY KEY, session_id INTEGER NOT NULL);
+             PRAGMA user_version = 3;",
+        )
+        .unwrap();
+        let store = Store::init(conn).unwrap();
+        let tables: Vec<String> = store
+            .conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert!(
+            !tables.contains(&"active_session".to_string()),
+            "{tables:?}"
+        );
+        assert!(
+            tables.contains(&"operator_passcode".to_string()),
+            "{tables:?}"
+        );
+        let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
+        let id = store
+            .create_session("test", &config, &BTreeMap::new(), 0)
+            .unwrap();
+        store
+            .add_car_number(id, "12A", CarId(crate::numbers::LABELED_BASE))
+            .unwrap();
+        assert_eq!(
+            store.load().unwrap()[0].numbers.lookup("12A"),
+            Some(CarId(crate::numbers::LABELED_BASE))
+        );
+    }
+
+    #[test]
+    fn version_6_databases_replace_closing_with_resuming() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            SCHEMA
+                .split("CREATE TABLE IF NOT EXISTS open_session")
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO sessions (id, name, config, gate_names, created_at) VALUES (1, 'old', '{}', '{}', 0);
+               INSERT INTO events VALUES (1, 0, 'op', 0, 0, '{"type":"Suspend","at":5}');
+               INSERT INTO events VALUES (1, 1, 'op', 1, 0, '{"type":"Close","at":7}');
+               INSERT INTO events VALUES (1, 2, 'op', 2, 0, '{"type":"Reopen","at":9}');
+               PRAGMA user_version = 6;"#,
+        )
+        .unwrap();
+        let store = Store::init(conn).unwrap();
+        let events: Vec<Event> = store
+            .conn
+            .prepare("SELECT event FROM events ORDER BY seq")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(|e| serde_json::from_str(&e.unwrap()).unwrap())
+            .collect();
+        assert_eq!(
+            events,
+            [
+                Event::Suspend { at: 5 },
+                Event::Resume { at: 7 },
+                Event::Resume { at: 9 }
+            ]
+        );
+        assert_eq!(store.open_session().unwrap(), None);
+        store.set_open_session(Some(1)).unwrap();
+        assert_eq!(store.open_session().unwrap(), Some(1));
+        store.set_open_session(None).unwrap();
+        assert_eq!(store.open_session().unwrap(), None);
+    }
+
+    #[test]
+    fn new_databases_get_the_current_version() {
+        let store = Store::open_in_memory().unwrap();
+        let version: i64 = store
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, VERSION);
     }
 }

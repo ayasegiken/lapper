@@ -6,13 +6,17 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use lapper_core::*;
-use lapper_server::types::{Appended, SessionInfo, Snapshot};
+use lapper_server::types::{Appended, Heartbeat, SessionInfo, Snapshot};
 use lapper_server::{Hub, Store, api};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+/// テストの運営パスコード。[`send`] が書き込みに付ける。
+const PASSCODE: &str = "test-passcode";
+
 fn app() -> axum::Router {
     let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+    hub.set_passcode(PASSCODE, false).unwrap();
     api::router(Arc::new(hub), None)
 }
 
@@ -22,7 +26,21 @@ async fn send(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Vec<u8>) {
-    let request = Request::builder().method(method).uri(uri);
+    send_as(app, method, uri, body, Some(PASSCODE)).await
+}
+
+/// 運営パスコード `passcode` を付けて送る（`None` なら付けない）。
+async fn send_as(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    passcode: Option<&str>,
+) -> (StatusCode, Vec<u8>) {
+    let mut request = Request::builder().method(method).uri(uri);
+    if let Some(passcode) = passcode {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {passcode}"));
+    }
     let request = match body {
         Some(body) => request
             .header(header::CONTENT_TYPE, "application/json")
@@ -51,15 +69,22 @@ async fn create_session_append_events_and_read_the_result() {
     let session: SessionInfo = serde_json::from_slice(&body).unwrap();
     assert_eq!(session.gate_names[&GateId(1)], "G");
 
-    let events = json!({ "events": [
-        { "type": "Enqueue", "car": 7, "at": 0 },
-        { "type": "Passage", "id": 1, "gate": 0, "time": 10_000_000, "source": "Sensor" },
-        { "type": "Passage", "id": 2, "gate": 1, "time": 72_345_000, "source": "Sensor" },
+    let events = json!({ "source": "test", "events": [
+        { "seq": 0, "event": { "type": "Enqueue", "car": 7, "at": 0 } },
+        { "seq": 1, "event": { "type": "Passage", "id": 1, "gate": 0, "time": 10_000_000, "source": "Sensor" } },
+        { "seq": 2, "event": { "type": "Passage", "id": 2, "gate": 1, "time": 72_345_000, "source": "Sensor" } },
     ]});
     let uri = format!("/api/sessions/{}/events", session.id);
+    let (status, body) = send(&app, "POST", &uri, Some(events.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    let appended: Appended = serde_json::from_slice(&body).unwrap();
+    assert_eq!((appended.accepted, appended.events), (3, 3));
+
+    // 同じ要求を送り直しても、二重には入らない
     let (status, body) = send(&app, "POST", &uri, Some(events)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(serde_json::from_slice::<Appended>(&body).unwrap().events, 3);
+    let appended: Appended = serde_json::from_slice(&body).unwrap();
+    assert_eq!((appended.accepted, appended.events), (0, 3));
 
     let uri = format!("/api/sessions/{}/snapshot", session.id);
     let (status, body) = send(&app, "GET", &uri, None).await;
@@ -88,6 +113,18 @@ async fn errors_have_matching_status_codes() {
     body["name"] = json!(" ");
     let (status, _) = send(&app, "POST", "/api/sessions", Some(body)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (_, body) = send(&app, "POST", "/api/sessions", Some(session_body())).await;
+    let session: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let uri = format!("/api/sessions/{}/events", session.id);
+    // 番号のないイベント
+    let events = json!({ "source": "test", "events": [{ "type": "Enqueue", "car": 7, "at": 0 }] });
+    let (status, _) = send(&app, "POST", &uri, Some(events)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // 送り手が空
+    let events = json!({ "source": "", "events": [] });
+    let (status, _) = send(&app, "POST", &uri, Some(events)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -105,4 +142,357 @@ async fn stream_sends_the_current_snapshot_first() {
     let frame = body.frame().await.unwrap().unwrap().into_data().unwrap();
     let text = String::from_utf8(frame.to_vec()).unwrap();
     assert!(text.starts_with("event: snapshot\ndata: "), "{text}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn stream_sends_heartbeats_with_the_course_clock() {
+    let app = app();
+    let (_, body) = send(&app, "POST", "/api/sessions", Some(session_body())).await;
+    let session: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let uri = format!("/api/sessions/{}/clock", session.id);
+    send(&app, "POST", &uri, Some(json!({ "time": 5_000_000 }))).await;
+
+    let request = Request::get(format!("/api/sessions/{}/stream", session.id))
+        .body(Body::empty())
+        .unwrap();
+    let mut body = app.oneshot(request).await.unwrap().into_body();
+    let mut next = async || {
+        let frame = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        String::from_utf8(frame.to_vec()).unwrap()
+    };
+    assert!(next().await.starts_with("event: snapshot\n"));
+    // tokio の時間を止めているので、待たずに次の合図が届く
+    let text = next().await;
+    let data = text
+        .strip_prefix("event: heartbeat\ndata: ")
+        .unwrap_or_else(|| panic!("{text}"));
+    let heartbeat: Heartbeat = serde_json::from_str(data.trim()).unwrap();
+    // コースの時刻は、知らせた時刻からサーバーの時計（止めていない）で進めたもの
+    let clock = heartbeat.clock.unwrap();
+    assert!((5_000_000..6_000_000).contains(&clock), "{clock}");
+}
+
+#[tokio::test]
+async fn entries_feed_the_queue_in_entry_order() {
+    let app = app();
+    let (_, body) = send(&app, "POST", "/api/sessions", Some(session_body())).await;
+    let session: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let base = format!("/api/sessions/{}", session.id);
+    async fn snapshot_of(app: &axum::Router, base: &str) -> Snapshot {
+        let (_, body) = send(app, "GET", &format!("{base}/snapshot"), None).await;
+        serde_json::from_slice(&body).unwrap()
+    }
+    let auto_uri = format!("{base}/auto-queue");
+    let auto = |change: Value| send(&app, "POST", &auto_uri, Some(change));
+
+    // 車番が重なるリストは断る
+    let twice = json!([{ "number": "1", "name": "", "class": "" }, { "number": "1", "name": "", "class": "" }]);
+    let (status, _) = send(&app, "PUT", &format!("{base}/entries"), Some(twice)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let entries: Vec<Value> = (1..=4)
+        .map(
+            |car| json!({ "number": car.to_string(), "name": format!(" 車 {car} "), "class": "N" }),
+        )
+        .collect();
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &format!("{base}/entries"),
+        Some(json!(entries)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let saved: Vec<lapper_server::types::Entry> = serde_json::from_slice(&body).unwrap();
+    assert_eq!(saved[0].name, "車 1");
+    // 有効にするまでは列に入れない
+    assert!(snapshot_of(&app, &base).await.outcome.queue.is_empty());
+
+    let (status, _) = auto(json!({ "type": "SetDepth", "depth": 2 })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = auto(json!({ "type": "SetEnabled", "enabled": true })).await;
+    assert_eq!(status, StatusCode::OK);
+    let current = snapshot_of(&app, &base).await;
+    assert_eq!(current.outcome.queue, vec![CarId(1), CarId(2)]);
+    assert_eq!(current.auto_queue.next, Some(CarId(3)));
+
+    // 1 台スタートしたら 1 台足す
+    let start = json!({ "source": "box", "events": [
+        { "seq": 0, "event": { "type": "Passage", "id": 1, "gate": 0, "time": 10_000_000, "source": "Sensor" } },
+    ]});
+    send(&app, "POST", &format!("{base}/events"), Some(start)).await;
+    let current = snapshot_of(&app, &base).await;
+    assert_eq!(current.outcome.runs[0].car, Some(CarId(1)));
+    assert_eq!(current.outcome.queue, vec![CarId(2), CarId(3)]);
+
+    // 最後まで入れたら止まり、次の本目は先頭から
+    let (_, body) = auto(json!({ "type": "SetNext", "car": 4 })).await;
+    let state: lapper_server::types::AutoQueue = serde_json::from_slice(&body).unwrap();
+    assert_eq!(state.next, Some(CarId(4)));
+    let dequeue = json!({ "source": "test", "events": [
+        { "seq": 0, "event": { "type": "Dequeue", "car": 3, "at": 0 }, "at_now": true },
+    ]});
+    send(&app, "POST", &format!("{base}/events"), Some(dequeue)).await;
+    let current = snapshot_of(&app, &base).await;
+    assert_eq!(current.outcome.queue, vec![CarId(2), CarId(4)]);
+    assert_eq!(current.auto_queue.next, None);
+
+    let (_, body) = auto(json!({ "type": "NextHeat", "from": 1 })).await;
+    let state: lapper_server::types::AutoQueue = serde_json::from_slice(&body).unwrap();
+    assert_eq!((state.heat, state.next), (2, Some(CarId(1))));
+
+    // 数字だけでない車番は、割り込みでも車を割り当てる
+    let (status, body) = send(
+        &app,
+        "POST",
+        &format!("{base}/car-numbers"),
+        Some(json!({ "number": "12A" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let number: lapper_server::types::CarNumber = serde_json::from_slice(&body).unwrap();
+    assert_eq!(number.number, "12A");
+    let current = snapshot_of(&app, &base).await;
+    assert_eq!(current.numbers, vec![number]);
+}
+
+#[tokio::test]
+async fn sessions_can_be_set_up_without_opening_them() {
+    let app = app();
+    let setup = json!({
+        "name": " 午後の部 ",
+        "mode": "Strict",
+        "intermediates": 1,
+        "same_gate": false,
+        "pylon_penalty": 3_000_000,
+        "min_segment": [],
+        "max_on_course": null,
+        "max_run_time": null,
+    });
+    let (status, body) = send(&app, "POST", "/api/sessions/setup", Some(setup.clone())).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let session: SessionInfo = serde_json::from_slice(&body).unwrap();
+    assert_eq!(session.name, "午後の部");
+    assert_eq!(session.config.mode, Mode::Strict);
+    assert_eq!(session.config.pylon_penalty, 3 * SECOND);
+    assert_eq!(
+        session.config.course.gates(),
+        [GateId(0), GateId(1), GateId(3)]
+    );
+    assert_eq!(session.gate_names[&GateId(1)], "I1");
+
+    // 作っただけでは開かない
+    let (_, body) = send(&app, "GET", "/api/open-session", None).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({ "session": null, "restarted_at": null, "ignored_passages": 0, "boxes": [] })
+    );
+
+    let mut bad = setup;
+    bad["intermediates"] = json!(5);
+    let (status, _) = send(&app, "POST", "/api/sessions/setup", Some(bad)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test(start_paused = true)]
+async fn writes_need_the_operator_passcode() {
+    let app = api::router(
+        Arc::new(Hub::open(Store::open_in_memory().unwrap()).unwrap()),
+        None,
+    );
+    let status_of = async |passcode: Option<&str>| {
+        let (_, body) = send_as(&app, "GET", "/api/operator", None, passcode).await;
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+    assert_eq!(
+        status_of(None).await,
+        json!({ "passcode_set": false, "authorized": false })
+    );
+    // 決めるまでは、何も書き込めない
+    let (status, body) = send_as(&app, "POST", "/api/sessions", Some(session_body()), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(String::from_utf8(body).unwrap().contains("not set"));
+
+    // 最初の 1 回は、パスコードなしで決められる
+    let set = |passcode: &str| json!({ "passcode": passcode });
+    let (status, _) = send_as(
+        &app,
+        "PUT",
+        "/api/operator/passcode",
+        Some(set("first-1")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        status_of(Some("first-1")).await,
+        json!({ "passcode_set": true, "authorized": true })
+    );
+    assert_eq!(
+        status_of(Some("wrong-1")).await,
+        json!({ "passcode_set": true, "authorized": false })
+    );
+
+    // 読むのはパスコードなしでよく、書き込みには要る
+    let (status, _) = send_as(&app, "GET", "/api/sessions", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    for passcode in [None, Some("wrong-1")] {
+        let (status, _) = send_as(
+            &app,
+            "POST",
+            "/api/sessions",
+            Some(session_body()),
+            passcode,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, _) = send_as(
+        &app,
+        "POST",
+        "/api/sessions",
+        Some(session_body()),
+        Some("first-1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // 変えるには今のパスコードが要る
+    let (status, _) = send_as(
+        &app,
+        "PUT",
+        "/api/operator/passcode",
+        Some(set("second-2")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = send_as(
+        &app,
+        "PUT",
+        "/api/operator/passcode",
+        Some(set("abc")),
+        Some("first-1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send_as(
+        &app,
+        "PUT",
+        "/api/operator/passcode",
+        Some(set("second-2")),
+        Some("first-1"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        status_of(Some("first-1")).await,
+        json!({ "passcode_set": true, "authorized": false })
+    );
+}
+
+#[tokio::test]
+async fn sessions_export_as_a_file_and_import_as_new_sessions() {
+    let app = app();
+    let (_, body) = send(&app, "POST", "/api/sessions", Some(session_body())).await;
+    let session: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let events = json!({ "source": "test", "events": [
+        { "seq": 0, "event": { "type": "Enqueue", "car": 7, "at": 0 } },
+        { "seq": 1, "event": { "type": "Passage", "id": 1, "gate": 0, "time": 10_000_000, "source": "Sensor" } },
+        { "seq": 2, "event": { "type": "Passage", "id": 2, "gate": 1, "time": 72_345_000, "source": "Sensor" } },
+    ]});
+    let uri = format!("/api/sessions/{}/events", session.id);
+    send(&app, "POST", &uri, Some(events)).await;
+
+    // 書き出しは誰でも取れて、ファイルとして保存させる
+    let request = Request::get(format!("/api/sessions/{}/export", session.id))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_DISPOSITION],
+        format!(
+            "attachment; filename=\"lapper-session-{}.json\"",
+            session.id
+        )
+    );
+    let export = response.into_body().collect().await.unwrap().to_bytes();
+    let export: Value = serde_json::from_slice(&export).unwrap();
+    assert_eq!(export["format"], "lapper-session");
+    assert_eq!(export["events"].as_array().unwrap().len(), 3);
+
+    // 読み込みには運営パスコードがいる
+    let (status, _) = send_as(
+        &app,
+        "POST",
+        "/api/sessions/import",
+        Some(export.clone()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // ほかの要求の上限（2 MB）より大きくても読み込める
+    let padded = format!("{}{}", " ".repeat(3 * 1024 * 1024), export);
+    let request = Request::post("/api/sessions/import")
+        .header(header::AUTHORIZATION, format!("Bearer {PASSCODE}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(padded))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let imported: SessionInfo = serde_json::from_slice(&body).unwrap();
+    assert_ne!(imported.id, session.id);
+
+    let uri = format!("/api/sessions/{}/snapshot", imported.id);
+    let (_, body) = send(&app, "GET", &uri, None).await;
+    let snapshot: Snapshot = serde_json::from_slice(&body).unwrap();
+    assert_eq!(snapshot.outcome.runs[0].result, RunResult::Time(62_345_000));
+
+    // 別の版は、ほかの欄の形が違っても版が違うと分かる
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/sessions/import",
+        Some(json!({ "format": "lapper-session", "version": 2, "sessions": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        String::from_utf8(body)
+            .unwrap()
+            .contains("unsupported export version 2")
+    );
+
+    // 前に書き出したファイルにある、なくした終了と開き直し（`Close` / `Reopen`）は、同じ時刻の `Resume` として読む
+    let mut old = export.clone();
+    let mut closed = old["events"][0].clone();
+    closed["source_seq"] = json!(3);
+    closed["event"] = json!({ "type": "Close", "at": 80_000_000 });
+    old["events"].as_array_mut().unwrap().push(closed);
+    let (status, body) = send(&app, "POST", "/api/sessions/import", Some(old)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let imported: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let request = Request::get(format!("/api/sessions/{}/export", imported.id))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let again = response.into_body().collect().await.unwrap().to_bytes();
+    let again: Value = serde_json::from_slice(&again).unwrap();
+    assert_eq!(
+        again["events"][3]["event"],
+        json!({ "type": "Resume", "at": 80_000_000 })
+    );
+
+    let mut broken = export;
+    broken["events"] = json!("none");
+    let (status, body) = send(&app, "POST", "/api/sessions/import", Some(broken)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        String::from_utf8(body)
+            .unwrap()
+            .contains("invalid session export")
+    );
 }

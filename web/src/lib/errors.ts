@@ -1,0 +1,77 @@
+// サーバーが断った理由（英語）を、画面に出す日本語にする。知らない理由は、そのまま出す。
+
+const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
+  [
+    /^conflict: cars stopped by the suspension have not been requeued or reported off: (.+)$/,
+    (cars) => `中断で止まった車（${cars}）の再出走の処理が終わっていません`,
+  ],
+  [/^conflict: cars are still on course: (.+)$/, (cars) => `コース上に車がいます（${cars}）`],
+  [/session (\d+) is open; close it first/, (id) => `セッション ${id} を開いています。先に閉じてください`],
+  [/session (\d+) is open; it cannot be hidden/, () => '開いているセッションは隠せません'],
+  [/session (\d+) is not open; it cannot be suspended/, () => '開いていないセッションは中断できません'],
+  [/^not found$/, () => 'セッションが見つかりません'],
+  [/the operator passcode is not set/, () => '運営パスコードがまだ決まっていません'],
+  [/the operator passcode is required/, () => '運営パスコードを入れてください'],
+  [/wrong operator passcode/, () => '運営パスコードが違います'],
+  [/the operator passcode must be ASCII/, () => '運営パスコードは半角の英数字と記号で入れてください（空白は使えません）'],
+  [/the operator passcode must be (\d+) to (\d+) characters/, (min, max) => `運営パスコードは ${min}〜${max} 文字です`],
+  [/the operator passcode was changed by someone else/, () => 'ほかの端末が先に運営パスコードを決めました（変えました）'],
+  [
+    /the penalty of run (\d+) was changed by someone else/,
+    (run) => `ほかの端末が先に、通過記録 No.${run} の走行のペナルティを変えました。今の値を確かめてから、押し直してください`,
+  ],
+  [/entered time must be more than 0/, () => '入れるタイムは 0 秒より長くしてください'],
+  [
+    /the entered time of run (\d+) was changed by someone else/,
+    (run) => `ほかの端末が先に、走行 No.${run} のタイムを入れました（変えた・取り消したを含む）。今の値を確かめてから、入れ直してください`,
+  ],
+  [/session name is empty/, () => 'セッションの名前を入れてください'],
+  [/session name is longer than (\d+) characters/, (max) => `セッションの名前が ${max} 文字を超えています`],
+  [/car number "(.*)" is entered twice/, (number) => `#${number} がエントリーリストに 2 回あります`],
+  [/car number is empty/, () => '車番が空です'],
+  // 名前やクラスが長すぎるときの理由も「car number "…" is longer than」を含むので、車番の長さより先に見る
+  [
+    /name or class of car number "(.*)" is longer than (\d+) characters/,
+    (number, max) => `#${number} のエントリー名かクラスが ${max} 文字を超えています`,
+  ],
+  [
+    /name or class of car (\d+) is longer than (\d+) characters/,
+    (car, max) => `#${car} のエントリー名かクラスが ${max} 文字を超えています`,
+  ],
+  [/car number "(.*)" is longer than (\d+) characters/, (number, max) => `車番「${number}」が ${max} 文字を超えています`],
+  [/car number "(.*)" has a control character/, (number) => `車番「${number}」に使えない文字があります`],
+  [/too many car numbers/, () => 'このセッションで使った車番が多すぎます'],
+  [/car (\d+) is entered twice/, (car) => `#${car} がエントリーリストに 2 回あります`],
+  [/car (\d+) is not an entry/, (car) => `#${car} はエントリーリストにありません`],
+  [/too many entries: (\d+) \(at most (\d+)\)/, (count, max) => `エントリーが多すぎます（${count} 台。${max} 台まで）`],
+  [/depth must be 1 to (\d+)/, (max) => `列に保つ台数は 1〜${max} 台です`],
+  [
+    /manual passage time (\d+) is later than the course clock/,
+    () => 'まだ来ていない時刻の通過は足せません（手計測のタイムを確かめてください）',
+  ],
+  [/not a lapper session export/, () => 'lapper のセッションの書き出しのファイルではありません'],
+  [
+    /unsupported export version (\w+) \(this server reads version (\d+)\)/,
+    (version, supported) =>
+      version === 'none'
+        ? `書き出しの版が分かりません（読み込めるのは版 ${supported}）`
+        : `このサーバーでは読み込めない版の書き出しです（版 ${version}。読み込めるのは版 ${supported}）`,
+  ],
+  [/Failed to (parse|deserialize)|invalid session export/, () => 'ファイルの中身が読めません（壊れているか、セッションの書き出しのファイルではありません）'],
+  [/length limit exceeded/, () => 'ファイルが大きすぎます'],
+]
+
+/** サーバーの断った理由の、画面での説明。 */
+export function describeError(message: string): string {
+  return knownError(message) ?? message.trim()
+}
+
+/** サーバーの断った理由が日本語にできるものなら、その説明（できなければ `null`）。 */
+export function knownError(message: string): string | null {
+  const text = message.trim()
+  for (const [pattern, describe] of MESSAGES) {
+    const match = pattern.exec(text)
+    if (match) return describe(...match.slice(1))
+  }
+  return null
+}

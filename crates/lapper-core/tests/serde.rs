@@ -59,6 +59,75 @@ fn events_are_tagged_with_type() {
 }
 
 #[test]
+fn moving_to_the_end_of_the_queue_has_no_before() {
+    let to_end = Event::MoveInQueue {
+        car: CarId(7),
+        before: None,
+        at: 0,
+    };
+    assert_eq!(
+        serde_json::to_value(&to_end).unwrap(),
+        json!({ "type": "MoveInQueue", "car": 7, "before": null, "at": 0 })
+    );
+    let back: Event =
+        serde_json::from_value(json!({ "type": "MoveInQueue", "car": 7, "before": 3, "at": 0 }))
+            .unwrap();
+    assert_eq!(
+        back,
+        Event::MoveInQueue {
+            car: CarId(7),
+            before: Some(CarId(3)),
+            at: 0
+        }
+    );
+}
+
+#[test]
+fn suspension_events_have_a_time() {
+    assert_eq!(
+        serde_json::to_value(Event::Suspend { at: 5 }).unwrap(),
+        json!({ "type": "Suspend", "at": 5 })
+    );
+    assert_eq!(
+        serde_json::to_value(Event::Resume { at: 6 }).unwrap(),
+        json!({ "type": "Resume", "at": 6 })
+    );
+}
+
+#[test]
+fn dns_names_the_car_and_heat() {
+    assert_eq!(
+        serde_json::to_value(Event::SetDns {
+            car: CarId(12),
+            heat: 2,
+            dns: true
+        })
+        .unwrap(),
+        json!({ "type": "SetDns", "car": 12, "heat": 2, "dns": true })
+    );
+}
+
+#[test]
+fn entered_time_is_null_when_cancelled() {
+    assert_eq!(
+        serde_json::to_value(Event::SetTime {
+            run: RunId(PassageId(3)),
+            time: Some(61_234_000)
+        })
+        .unwrap(),
+        json!({ "type": "SetTime", "run": 3, "time": 61_234_000 })
+    );
+    assert_eq!(
+        serde_json::to_value(Event::SetTime {
+            run: RunId(PassageId(3)),
+            time: None
+        })
+        .unwrap(),
+        json!({ "type": "SetTime", "run": 3, "time": null })
+    );
+}
+
+#[test]
 fn config_round_trips_through_json() {
     let mut config = Config::new(Course::new(vec![S, G]).unwrap());
     config.gates.insert(
@@ -69,9 +138,20 @@ fn config_round_trips_through_json() {
         },
     );
     config.max_on_course = Some(4);
+    config.mode = Mode::Strict;
     let text = serde_json::to_string(&config).unwrap();
+    assert!(text.contains(r#""mode":"Strict""#), "{text}");
     let back: Config = serde_json::from_str(&text).unwrap();
     assert_eq!(back, config);
+}
+
+#[test]
+fn config_without_mode_is_auto() {
+    // モードを足す前に保存された設定
+    let mut value = serde_json::to_value(Config::new(Course::new(vec![S, G]).unwrap())).unwrap();
+    value.as_object_mut().unwrap().remove("mode");
+    let config: Config = serde_json::from_value(value).unwrap();
+    assert_eq!(config.mode, Mode::Auto);
 }
 
 #[test]

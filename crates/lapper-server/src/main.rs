@@ -2,8 +2,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use lapper_server::types::NewSession;
-use lapper_server::{Hub, Store, api, feed};
+use lapper_core::{Config, Micros, Mode, SECOND};
+use lapper_protocol::inputs::MAX_INTERMEDIATES;
+use lapper_server::types::{NewSession, SessionSetup};
+use lapper_server::{Hub, Store, api, feed, link, setup};
 use lapper_sim::{Faults, PRESETS, Scenario, generate};
 
 const USAGE: &str = "\
@@ -13,9 +15,31 @@ options:
   --db PATH          SQLite database file (default: lapper.db)
   --listen ADDR      address to listen on (default: 0.0.0.0:3000)
   --web DIR          built web pages to serve (default: web/dist)
+  --reset-passcode   forget the operator passcode; the next operator
+                     screen opened sets a new one
+  --box ADDR         accept timing boxes over TCP (e.g. 0.0.0.0:4000);
+                     their passages go to the session where timing was
+                     started on the operator screen (dropped until then)
+
+new session (inputs: 0 start, 1-2 intermediates, 3 finish):
+  --new-session NAME     create an empty session named NAME
+  --intermediates N      intermediate timing points, 0-2 (default: 2;
+                         with --simulate: the preset's)
+  --same-gate            start and finish on the same gate (input 0)
+  --strict               competition mode: record passages in order
+                         without inference (also with --simulate)
+  --min-segment S[,S..]  minimum segment times in seconds: one for all
+                         segments or one per segment (default: none)
+  --max-on-course N      cars allowed on course at once (default: no limit)
+  --max-run-time S       runs longer than S seconds time out (default: none)
+  --pylon-penalty S      seconds added per pylon touch (default: 5;
+                         also with --simulate)
+
+Sessions can also be created on the operator screen. Creating a session
+does not start timing; start it on the operator screen.
 
 simulation (creates a new session and feeds it in real time):
-  --simulate NAME    gymkhana | shared | dirt
+  --simulate NAME    busy | single | long
   --faults NAME      none | light | heavy (default: light)
   --seed N           random seed (default: 1)
   --speed X          playback speed (default: 1)
@@ -25,6 +49,16 @@ struct Args {
     db: PathBuf,
     listen: String,
     web: PathBuf,
+    box_addr: Option<String>,
+    reset_passcode: bool,
+    new_session: Option<String>,
+    intermediates: Option<usize>,
+    same_gate: bool,
+    strict: bool,
+    min_segment: Option<Vec<Micros>>,
+    max_on_course: Option<usize>,
+    max_run_time: Option<Micros>,
+    pylon_penalty: Option<Micros>,
     simulate: Option<String>,
     faults: String,
     seed: u64,
@@ -36,6 +70,16 @@ fn parse_args() -> Result<Args, String> {
         db: "lapper.db".into(),
         listen: "0.0.0.0:3000".into(),
         web: "web/dist".into(),
+        box_addr: None,
+        reset_passcode: false,
+        new_session: None,
+        intermediates: None,
+        same_gate: false,
+        strict: false,
+        min_segment: None,
+        max_on_course: None,
+        max_run_time: None,
+        pylon_penalty: None,
         simulate: None,
         faults: "light".into(),
         seed: 1,
@@ -48,6 +92,29 @@ fn parse_args() -> Result<Args, String> {
             "--db" => args.db = value()?.into(),
             "--listen" => args.listen = value()?,
             "--web" => args.web = value()?.into(),
+            "--box" => args.box_addr = Some(value()?),
+            "--reset-passcode" => args.reset_passcode = true,
+            "--new-session" => args.new_session = Some(value()?),
+            "--intermediates" => {
+                let value = value()?;
+                let n = number(&value)?;
+                if n > MAX_INTERMEDIATES {
+                    return Err(format!(
+                        "--intermediates must be 0-{MAX_INTERMEDIATES}: {value}"
+                    ));
+                }
+                args.intermediates = Some(n);
+            }
+            "--same-gate" => args.same_gate = true,
+            "--strict" => args.strict = true,
+            "--min-segment" => {
+                let value = value()?;
+                let times = value.split(',').map(duration).collect::<Result<_, _>>()?;
+                args.min_segment = Some(times);
+            }
+            "--max-on-course" => args.max_on_course = Some(number(&value()?)?),
+            "--max-run-time" => args.max_run_time = Some(duration(&value()?)?),
+            "--pylon-penalty" => args.pylon_penalty = Some(duration(&value()?)?),
             "--simulate" => args.simulate = Some(value()?),
             "--faults" => args.faults = value()?,
             "--seed" => args.seed = number(&value()?)?,
@@ -59,11 +126,43 @@ fn parse_args() -> Result<Args, String> {
     if args.speed <= 0.0 {
         return Err("--speed must be positive".into());
     }
+    if args.new_session.is_some() && args.simulate.is_some() {
+        return Err("use either --new-session or --simulate".into());
+    }
+    let creates_session = args.new_session.is_some() || args.simulate.is_some();
+    if args.strict && !creates_session {
+        return Err("--strict needs --new-session or --simulate".into());
+    }
+    if args.intermediates.is_some() && !creates_session {
+        return Err("--intermediates needs --new-session or --simulate".into());
+    }
+    if args.pylon_penalty.is_some() && !creates_session {
+        return Err("--pylon-penalty needs --new-session or --simulate".into());
+    }
+    let session_settings = args.same_gate
+        || args.min_segment.is_some()
+        || args.max_on_course.is_some()
+        || args.max_run_time.is_some();
+    if session_settings && args.new_session.is_none() {
+        return Err(
+            "--same-gate, --min-segment, --max-on-course and --max-run-time need --new-session"
+                .into(),
+        );
+    }
     Ok(args)
 }
 
 fn number<T: std::str::FromStr>(s: &str) -> Result<T, String> {
     s.parse().map_err(|_| format!("not a number: {s}"))
+}
+
+/// 秒（小数も可）をマイクロ秒にする。
+fn duration(s: &str) -> Result<Micros, String> {
+    let seconds: f64 = number(s.trim())?;
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err(format!("not a duration in seconds: {s}"));
+    }
+    Ok((seconds * SECOND as f64).round() as Micros)
 }
 
 #[tokio::main]
@@ -89,22 +188,50 @@ async fn main() -> ExitCode {
 
 async fn run(args: Args) -> Result<(), String> {
     let store = Store::open(&args.db).map_err(|e| e.to_string())?;
+    if args.reset_passcode && store.clear_passcode().map_err(|e| e.to_string())? {
+        println!("forgot the operator passcode");
+    }
     let hub = Arc::new(Hub::open(store).map_err(|e| e.to_string())?);
+    if !hub.passcode_set() {
+        println!(
+            "the operator passcode is not set: the first operator screen opened (#operate) sets it; \
+             until then, nothing can be changed"
+        );
+    }
+
+    if let Some(name) = &args.new_session {
+        let session = hub
+            .create_session(NewSession {
+                name: name.clone(),
+                config: new_session_config(&args)?,
+                gate_names: None,
+            })
+            .map_err(|e| e.to_string())?;
+        println!("created session {}: {}", session.id, session.name);
+    }
+
+    if let Some(addr) = &args.box_addr {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|e| format!("cannot listen on {addr}: {e}"))?;
+        println!("accepting timing boxes on {addr}");
+        tokio::spawn(link::serve(hub.clone(), listener));
+    }
 
     if let Some(preset) = &args.simulate {
         let faults = Faults::by_name(&args.faults).ok_or(format!(
             "unknown faults: {} (none | light | heavy)",
             args.faults
         ))?;
-        let scenario = Scenario::preset(preset, faults).ok_or(format!(
-            "unknown preset: {preset} ({})",
-            PRESETS.join(" | ")
-        ))?;
+        let scenario = scenario(&args, preset, faults)?;
         let sim = generate(&scenario, args.seed);
         let session = hub
             .create_session(NewSession {
-                name: format!("simulation {preset} / {} / seed {}", args.faults, args.seed),
-                config: sim.config.clone(),
+                name: session_name(
+                    &format!("simulation {preset} / {} / seed {}", args.faults, args.seed),
+                    &args,
+                ),
+                config: config(sim.config.clone(), &args)?,
                 gate_names: None,
             })
             .map_err(|e| e.to_string())?;
@@ -114,6 +241,12 @@ async fn run(args: Args) -> Result<(), String> {
             session.id,
             args.speed
         );
+        // 見る人向けの画面は開いているセッションだけを出すので、どれも開いていなければ開く
+        if hub.open_session().is_none() {
+            hub.set_open_session(Some(session.id))
+                .map_err(|e| e.to_string())?;
+            println!("opened session {}", session.id);
+        }
         let hub = hub.clone();
         let speed = args.speed;
         tokio::spawn(async move {
@@ -137,4 +270,70 @@ async fn run(args: Args) -> Result<(), String> {
         .map_err(|e| format!("cannot listen on {}: {e}", args.listen))?;
     println!("listening on http://{}", args.listen);
     axum::serve(listener, app).await.map_err(|e| e.to_string())
+}
+
+/// `--new-session` で作るセッションの設定。画面から作るときと同じく、[`setup::config`] で作る。
+fn new_session_config(args: &Args) -> Result<Config, String> {
+    let setup = SessionSetup {
+        name: args.new_session.clone().unwrap_or_default(),
+        mode: if args.strict {
+            Mode::Strict
+        } else {
+            Mode::Auto
+        },
+        intermediates: args.intermediates.unwrap_or(MAX_INTERMEDIATES),
+        same_gate: args.same_gate,
+        pylon_penalty: args.pylon_penalty.unwrap_or(5 * SECOND),
+        min_segment: args.min_segment.clone().unwrap_or_default(),
+        max_on_course: args.max_on_course,
+        max_run_time: args.max_run_time,
+    };
+    setup::config(&setup).map_err(|e| match e {
+        lapper_server::Error::BadRequest(message) => message,
+        e => e.to_string(),
+    })
+}
+
+/// シミュレーションの想定。`--intermediates` があれば中間の数を変える。
+fn scenario(args: &Args, preset: &str, faults: Faults) -> Result<Scenario, String> {
+    let scenario = Scenario::preset(preset, faults).ok_or(format!(
+        "unknown preset: {preset} ({})",
+        PRESETS.join(" | ")
+    ))?;
+    Ok(match args.intermediates {
+        Some(n) => scenario.with_intermediates(n),
+        None => scenario,
+    })
+}
+
+/// セッションの名前。中間の数を変えたときや、大会モードなら、それと分かるようにする。
+fn session_name(name: &str, args: &Args) -> String {
+    let mut name = name.to_string();
+    match args.intermediates {
+        Some(1) => name.push_str(" / 1 intermediate"),
+        Some(n) => name.push_str(&format!(" / {n} intermediates")),
+        None => {}
+    }
+    if args.strict {
+        name.push_str(" (strict)");
+    }
+    name
+}
+
+/// シミュレーションのセッションの設定。`--strict` なら大会モード（推定をせずそのまま記録する）にし、
+/// `--pylon-penalty` があればパイロンタッチの加算タイムを変える。
+fn config(mut config: Config, args: &Args) -> Result<Config, String> {
+    if args.strict {
+        config.mode = Mode::Strict;
+    }
+    if let Some(penalty) = args.pylon_penalty {
+        if !(0..=setup::MAX_PYLON_PENALTY).contains(&penalty) {
+            return Err(format!(
+                "--pylon-penalty must be 0 to {} seconds",
+                setup::MAX_PYLON_PENALTY / SECOND
+            ));
+        }
+        config.pylon_penalty = penalty;
+    }
+    Ok(config)
 }

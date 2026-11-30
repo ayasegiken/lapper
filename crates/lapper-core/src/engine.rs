@@ -3,25 +3,28 @@
 //! 毎回ログ全体から計算し直す。手順:
 //!
 //! 1. 通過記録を集め、遅延を補正し、無効にされたものと二重反応を除く。
-//! 2. 走行への訂正（車の指定、コースアウトの報告、ペナルティ）を、走行の ID ごとにまとめる。
-//! 3. 残った通過記録と出走待ちの列の操作を時刻順に処理し、通過を走行に割り当てる。
-//!    割り当てと矛盾する通過が来たら、直前の割り当てを付け替える。
+//! 2. 走行への訂正（車の指定、コースアウトの報告、ペナルティ、入れたタイム）を、走行の ID ごとにまとめる。
+//! 3. 残った通過記録と、出走待ちの列の操作・中断・再開を時刻順に処理し、通過を走行に割り当てる。
+//!    割り当てと矛盾する通過が来たら、直前の割り当てを付け替える。中断中の通過は割り当てない。
 //! 4. 区間タイムなどを確かめて、確認を促す目印を付ける。
 
 use std::collections::BTreeMap;
 
 use crate::config::Config;
-use crate::event::{CarChoice, Event, PassageSource, Penalty};
+use crate::event::{CarChoice, Event, Passage, PassageSource, Penalty};
 use crate::outcome::{
-    CarSource, Disposition, OffCause, Outcome, PassageReport, Run, RunFlag, RunResult, RunStatus,
-    Slot, Warning,
+    CarSource, Disposition, Dns, OffCause, Outcome, PassageReport, Run, RunFlag, RunResult,
+    RunStatus, Slot, Warning,
 };
 use crate::types::{CarId, GateId, Micros, PassageId, RunId};
 
 /// ログから割り当てを計算する。
 ///
 /// `now` を渡すと、その時刻までに最大走行時間を超えた走行や、報告済みの走行を外した状態にする。
+/// 割り当て方は `config.mode`（[`Mode`](crate::Mode)）による。
 pub fn compute(config: &Config, log: &[Event], now: Option<Micros>) -> Outcome {
+    // Strict なら推定に使う項目を外した設定で計算する（以降の処理はモードを気にしない）
+    let config = &*config.effective();
     let mut warnings = Vec::new();
     let input = Input::collect(config, log, &mut warnings);
     let dispositions = debounce(config, &input);
@@ -31,13 +34,19 @@ pub fn compute(config: &Config, log: &[Event], now: Option<Micros>) -> Outcome {
     for item in timeline(&input, &dispositions) {
         state.settle(item.time);
         match item.kind {
-            ItemKind::Enqueue(car) => state.queue.push(car),
+            ItemKind::Enqueue(car) => state.enqueue(car),
             ItemKind::Dequeue(car) => match state.queue.iter().position(|&c| c == car) {
                 Some(i) => {
                     state.queue.remove(i);
                 }
                 None => warnings.push(Warning::NotQueued(car)),
             },
+            ItemKind::Move { car, before } => state.move_in_queue(car, before, &mut warnings),
+            ItemKind::Suspend => state.suspend(item.time),
+            ItemKind::Resume => state.suspended_since = None,
+            ItemKind::Passage(k) if state.suspended_since.is_some() => {
+                state.held.push((k, Disposition::Suspended))
+            }
             ItemKind::Passage(k) => {
                 let p = &input.passages[k];
                 state.pass(p.id, p.gate, p.time, &mut warnings);
@@ -54,6 +63,14 @@ pub fn compute(config: &Config, log: &[Event], now: Option<Micros>) -> Outcome {
 
 // ---------------------------------------------------------------------------
 // 1. 入力を集める
+
+/// 通過記録の時刻から引く遅延。センサーの反応の遅れなので、手動の通過には使わない。
+fn delay(config: &Config, passage: &Passage) -> Micros {
+    match passage.source {
+        PassageSource::Sensor => config.gate(passage.gate).delay,
+        PassageSource::Manual => 0,
+    }
+}
 
 struct PassageIn {
     id: PassageId,
@@ -79,8 +96,11 @@ struct Input {
     cars: Latest<CarChoice>,
     reports: Latest<Option<Report>>,
     penalties: Latest<Penalty>,
-    /// (時刻, ログでの位置, 操作)
+    times: Latest<Option<Micros>>,
+    /// 出走待ちの列の操作と、中断・再開。(時刻, ログでの位置, 操作)
     queue_ops: Vec<(Micros, usize, ItemKind)>,
+    /// 車の本目ごとの DNS（ログで後のものが優先）。
+    dns: BTreeMap<Dns, bool>,
 }
 
 impl Input {
@@ -92,7 +112,9 @@ impl Input {
             cars: BTreeMap::new(),
             reports: BTreeMap::new(),
             penalties: BTreeMap::new(),
+            times: BTreeMap::new(),
             queue_ops: Vec::new(),
+            dns: BTreeMap::new(),
         };
         for (i, event) in log.iter().enumerate() {
             match *event {
@@ -106,7 +128,7 @@ impl Input {
                         id: p.id,
                         gate: p.gate,
                         raw: p.time,
-                        time: p.time - config.gate(p.gate).delay,
+                        time: p.time - delay(config, &p),
                         source: p.source,
                     });
                 }
@@ -115,6 +137,11 @@ impl Input {
                 }
                 Event::Enqueue { car, at } => input.queue_ops.push((at, i, ItemKind::Enqueue(car))),
                 Event::Dequeue { car, at } => input.queue_ops.push((at, i, ItemKind::Dequeue(car))),
+                Event::MoveInQueue { car, before, at } => {
+                    input
+                        .queue_ops
+                        .push((at, i, ItemKind::Move { car, before }))
+                }
                 Event::SetCar { run, car } => {
                     input.cars.insert(run.0, (i, car));
                 }
@@ -131,6 +158,14 @@ impl Input {
                 }
                 Event::SetPenalty { run, penalty } => {
                     input.penalties.insert(run.0, (i, penalty));
+                }
+                Event::SetTime { run, time } => {
+                    input.times.insert(run.0, (i, time));
+                }
+                Event::Suspend { at } => input.queue_ops.push((at, i, ItemKind::Suspend)),
+                Event::Resume { at } => input.queue_ops.push((at, i, ItemKind::Resume)),
+                Event::SetDns { car, heat, dns } => {
+                    input.dns.insert(Dns { car, heat }, dns);
                 }
             }
         }
@@ -175,6 +210,7 @@ struct Corrections {
     cars: BTreeMap<PassageId, CarChoice>,
     reports: BTreeMap<PassageId, Report>,
     penalties: BTreeMap<PassageId, Penalty>,
+    times: BTreeMap<PassageId, Micros>,
 }
 
 impl Corrections {
@@ -212,10 +248,15 @@ impl Corrections {
             .filter_map(|(id, r)| Some((id, r?)))
             .collect();
         let penalties = merge(&input.penalties, &resolve, warnings);
+        let times = merge(&input.times, &resolve, warnings)
+            .into_iter()
+            .filter_map(|(id, t)| Some((id, t?)))
+            .collect();
         Corrections {
             cars,
             reports,
             penalties,
+            times,
         }
     }
 
@@ -227,6 +268,7 @@ impl Corrections {
             .keys()
             .chain(self.reports.keys())
             .chain(self.penalties.keys())
+            .chain(self.times.keys())
             .copied()
             .filter(|id| !is_run(id))
             .collect();
@@ -243,6 +285,12 @@ impl Corrections {
 enum ItemKind {
     Enqueue(CarId),
     Dequeue(CarId),
+    Move {
+        car: CarId,
+        before: Option<CarId>,
+    },
+    Suspend,
+    Resume,
     /// `Input::passages` の添字。
     Passage(usize),
 }
@@ -252,7 +300,8 @@ struct Item {
     kind: ItemKind,
 }
 
-/// 出走待ちの列の操作と、残った通過記録を時刻順に並べる。同じ時刻なら列の操作が先。
+/// 出走待ちの列の操作（中断・再開を含む）と、残った通過記録を時刻順に並べる。同じ時刻なら列の操作が先
+/// （中断と同じ時刻の通過は、中断中として扱う）。
 fn timeline(input: &Input, dispositions: &[Disposition]) -> Vec<Item> {
     let mut keyed: Vec<((Micros, u8, u64), Item)> = Vec::new();
     for &(time, i, kind) in &input.queue_ops {
@@ -283,6 +332,7 @@ struct RunState {
     status: RunStatus,
     report: Option<Report>,
     flags: Vec<RunFlag>,
+    stopped_at: Option<Micros>,
 }
 
 impl RunState {
@@ -318,6 +368,10 @@ struct State<'a> {
     queue: Vec<CarId>,
     /// 区間ごとの、これまでに観測した区間タイム（押し出す車を選ぶ基準）。
     observed: Vec<Vec<Micros>>,
+    /// 中断中なら、中断した時刻。
+    suspended_since: Option<Micros>,
+    /// 中断中だったので割り当てなかった通過（`Input::passages` の添字）と、その扱い。
+    held: Vec<(usize, Disposition)>,
 }
 
 impl<'a> State<'a> {
@@ -328,7 +382,83 @@ impl<'a> State<'a> {
             runs: Vec::new(),
             queue: Vec::new(),
             observed: vec![Vec::new(); config.course.segments()],
+            suspended_since: None,
+            held: Vec::new(),
         }
+    }
+
+    /// 列の最後に車を入れる。中断で止まった走行の車なら、再出走の処理が終わったことにする（いちばん古い走行から）。
+    fn enqueue(&mut self, car: CarId) {
+        self.queue.push(car);
+        let waiting = self.runs.iter_mut().find_map(|r| match r.status {
+            RunStatus::Off {
+                cause: OffCause::Suspended { requeued: false },
+                at,
+            } if r.car == Some(car) => Some((r, at)),
+            _ => None,
+        });
+        if let Some((run, at)) = waiting {
+            run.take_off(OffCause::Suspended { requeued: true }, at);
+        }
+    }
+
+    /// 時刻 `t` で中断する。コース上の走行は再出走として外す。コースアウトの報告がある走行は、報告どおり外す
+    /// （再出走にしない）。
+    ///
+    /// 中断の後に報告した走行は、報告のポジションを通過した時点ですでに外れているが、報告がなければコース上にいたので、
+    /// 中断で止まった走行として印を付ける（`stopped_at`）。
+    fn suspend(&mut self, t: Micros) {
+        if self.suspended_since.is_some() {
+            return;
+        }
+        self.suspended_since = Some(t);
+        for run in &mut self.runs {
+            let reported_later = matches!(
+                run.status,
+                RunStatus::Off {
+                    cause: OffCause::Reported,
+                    ..
+                }
+            ) && run.report.is_some_and(|r| r.at >= t);
+            // 前の中断で止まった走行は、その中断のまま
+            if reported_later && run.stopped_at.is_none() {
+                run.stopped_at = Some(t);
+            }
+            if run.status != RunStatus::Running {
+                continue;
+            }
+            run.stopped_at = Some(t);
+            let cause = match run.report {
+                Some(_) => OffCause::Reported,
+                None => OffCause::Suspended { requeued: false },
+            };
+            run.take_off(cause, t);
+        }
+    }
+
+    /// 列の中で `car` を `before` の前（`None` なら列の最後）に移す。
+    /// どちらかが列にいなければ、列はそのままにする。
+    fn move_in_queue(&mut self, car: CarId, before: Option<CarId>, warnings: &mut Vec<Warning>) {
+        let Some(from) = self.queue.iter().position(|&c| c == car) else {
+            warnings.push(Warning::NotQueued(car));
+            return;
+        };
+        if before == Some(car) {
+            return;
+        }
+        self.queue.remove(from);
+        let to = match before {
+            None => self.queue.len(),
+            Some(b) => match self.queue.iter().position(|&c| c == b) {
+                Some(to) => to,
+                None => {
+                    self.queue.insert(from, car);
+                    warnings.push(Warning::NotQueued(b));
+                    return;
+                }
+            },
+        };
+        self.queue.insert(to, car);
     }
 
     /// 時刻 `t` より前に、最大走行時間か最大区間タイムを超えた走行と、報告された走行を外す。
@@ -511,6 +641,7 @@ impl<'a> State<'a> {
             status: RunStatus::Running,
             report,
             flags: Vec::new(),
+            stopped_at: None,
         };
         if report.is_some_and(|r| r.last_position == 0) {
             run.take_off(OffCause::Reported, time);
@@ -568,8 +699,19 @@ fn finish(
         corrections,
         runs,
         queue,
+        suspended_since,
+        held,
         ..
     } = state;
+    for (k, disposition) in held {
+        dispositions[k] = disposition;
+    }
+    let dns = input
+        .dns
+        .iter()
+        .filter(|&(_, &dns)| dns)
+        .map(|(&d, _)| d)
+        .collect();
 
     let mut runs: Vec<Run> = runs
         .into_iter()
@@ -587,8 +729,10 @@ fn finish(
                 passes: r.passes,
                 status: r.status,
                 penalty,
+                entered_time: corrections.times.get(&r.id.0).copied(),
                 result: RunResult::Running,
                 flags: r.flags,
+                stopped_at: r.stopped_at,
             };
             run.result = result(config, &run);
             run
@@ -674,19 +818,33 @@ fn finish(
         runs,
         passages,
         queue,
+        suspended_since,
+        dns,
         warnings,
     }
 }
 
 fn result(config: &Config, run: &Run) -> RunResult {
-    match run.status {
-        RunStatus::Running => RunResult::Running,
-        RunStatus::Off { .. } => RunResult::Dnf,
-        RunStatus::Finished if run.penalty.dnf => RunResult::Dnf,
-        RunStatus::Finished if run.penalty.miss_course => RunResult::MissCourse,
-        RunStatus::Finished => {
-            let total = run.total().expect("finished run has a finish time");
-            RunResult::Time(total + run.penalty.pylons as Micros * config.pylon_penalty)
-        }
+    let pylons = run.penalty.pylons as Micros * config.pylon_penalty;
+    // 入れたタイムがあれば、ゴールの通過がなくても（走行の状態によらず）タイムにする。再出走だけは変えない
+    let total = match (run.status, run.entered_time) {
+        (
+            RunStatus::Off {
+                cause: OffCause::Suspended { .. },
+                ..
+            },
+            _,
+        ) => return RunResult::Rerun,
+        (_, Some(time)) => time,
+        (RunStatus::Running, None) => return RunResult::Running,
+        (RunStatus::Off { .. }, None) => return RunResult::Dnf,
+        (RunStatus::Finished, None) => run.total().expect("finished run has a finish time"),
+    };
+    if run.penalty.dnf {
+        RunResult::Dnf
+    } else if run.penalty.miss_course {
+        RunResult::MissCourse
+    } else {
+        RunResult::Time(total + pylons)
     }
 }

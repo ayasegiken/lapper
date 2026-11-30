@@ -15,8 +15,18 @@ export type Run = { id: RunId, car: CarId | null, car_source: CarSource, start_t
 /**
  * ポジションごとの通過。長さはコースのポジションの数。
  */
-passes: Array<Slot>, status: RunStatus, penalty: Penalty, result: RunResult, 
+passes: Array<Slot>, status: RunStatus, penalty: Penalty, 
+/**
+ * 運営が入れたタイム（[`Event::SetTime`](crate::Event::SetTime)。スタートからゴールまで、ペナルティの前）。
+ * あれば、結果のタイムは通過記録ではなくこれから計算する。
+ */
+entered_time: number | null, result: RunResult, 
 /**
  * 確認を促す目印。
  */
-flags: Array<RunFlag>, };
+flags: Array<RunFlag>, 
+/**
+ * 中断した時点でコース上にいた走行なら、その中断の時刻。再出走にした走行（[`OffCause::Suspended`]）のほか、
+ * 中断の後のコースアウトの報告で再出走にしなかった走行も含む。
+ */
+stopped_at: number | null, };
