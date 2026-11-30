@@ -1054,3 +1054,118 @@ fn dns_is_listed_by_car_and_heat_and_can_be_cancelled() {
     assert_eq!(run_of(&outcome, start).result, RunResult::Time(s(30.0)));
     assert_eq!(outcome.standings().len(), 1);
 }
+
+#[test]
+fn entered_time_replaces_the_result_but_not_the_assignment() {
+    let mut config = Config::new(Course::new(vec![S, G]).unwrap());
+    config.max_run_time = Some(s(180.0));
+    let mut log = Log::default();
+    for car in [1, 2, 3, 4] {
+        log.queue(car, 0.0);
+    }
+    // 1: ゴールの記録があるが、ストップウォッチの値を採る
+    let r1 = log.pass(S, 0.0);
+    let g1 = log.pass(G, 60.0);
+    // 2: ゴールが反応しなかった（時間切れ）
+    let r2 = log.pass(S, 100.0);
+    // 3: ペナルティ（パイロンタッチは 1 回 5 秒）はタイムに足す
+    let r3 = log.pass(S, 400.0);
+    log.pass(G, 459.0);
+    // 4: 走行中でも、入れればタイムになる
+    let r4 = log.pass(S, 500.0);
+    let set = |run: PassageId, seconds: Option<f64>| Event::SetTime {
+        run: RunId(run),
+        time: seconds.map(s),
+    };
+    log.push(set(r1, Some(59.5)));
+    log.push(set(r2, Some(62.0)));
+    log.push(set(r3, Some(58.0)));
+    log.push(set(r4, Some(70.0)));
+    log.push(Event::SetPenalty {
+        run: RunId(r3),
+        penalty: Penalty {
+            pylons: 1,
+            ..Penalty::default()
+        },
+    });
+
+    let outcome = compute(&config, &log.events, Some(s(510.0)));
+    let run1 = run_of(&outcome, r1);
+    assert_eq!(run1.result, RunResult::Time(s(59.5)));
+    assert_eq!(run1.entered_time, Some(s(59.5)));
+    // 通過記録はそのまま
+    assert_eq!(
+        run1.passes[1],
+        Slot::Passed {
+            passage: g1,
+            time: s(60.0)
+        }
+    );
+    assert_eq!(run1.total(), Some(s(60.0)));
+    let run2 = run_of(&outcome, r2);
+    assert!(matches!(
+        run2.status,
+        RunStatus::Off {
+            cause: OffCause::TimedOut,
+            ..
+        }
+    ));
+    assert_eq!(run2.result, RunResult::Time(s(62.0)));
+    assert_eq!(run_of(&outcome, r3).result, RunResult::Time(s(63.0)));
+    let run4 = run_of(&outcome, r4);
+    assert_eq!(run4.status, RunStatus::Running);
+    assert_eq!(run4.result, RunResult::Time(s(70.0)));
+    assert_eq!(outcome.standings()[0].best, Some((RunId(r1), s(59.5))));
+
+    // 取り消すと、通過記録からの結果に戻る
+    log.push(set(r1, None));
+    log.push(set(r2, None));
+    let outcome = compute(&config, &log.events, Some(s(510.0)));
+    let run1 = run_of(&outcome, r1);
+    assert_eq!(run1.result, RunResult::Time(s(60.0)));
+    assert_eq!(run1.entered_time, None);
+    assert_eq!(run_of(&outcome, r2).result, RunResult::Dnf);
+}
+
+#[test]
+fn entered_time_gives_way_to_miss_course_dnf_and_rerun() {
+    let config = Config::new(Course::new(vec![S, G]).unwrap());
+    let mut log = Log::default();
+    let miss = log.pass(S, 0.0);
+    log.pass(G, 60.0);
+    let dnf = log.pass(S, 100.0);
+    log.pass(G, 160.0);
+    let rerun = log.pass(S, 200.0);
+    log.push(Event::Suspend { at: s(210.0) });
+    for (run, penalty) in [
+        (
+            miss,
+            Penalty {
+                miss_course: true,
+                ..Penalty::default()
+            },
+        ),
+        (
+            dnf,
+            Penalty {
+                dnf: true,
+                ..Penalty::default()
+            },
+        ),
+    ] {
+        log.push(Event::SetPenalty {
+            run: RunId(run),
+            penalty,
+        });
+    }
+    for run in [miss, dnf, rerun] {
+        log.push(Event::SetTime {
+            run: RunId(run),
+            time: Some(s(55.0)),
+        });
+    }
+    let outcome = compute(&config, &log.events, None);
+    assert_eq!(run_of(&outcome, miss).result, RunResult::MissCourse);
+    assert_eq!(run_of(&outcome, dnf).result, RunResult::Dnf);
+    assert_eq!(run_of(&outcome, rerun).result, RunResult::Rerun);
+}

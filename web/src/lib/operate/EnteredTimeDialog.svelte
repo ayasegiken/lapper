@@ -1,0 +1,244 @@
+<!--
+  タイムを入れる（ストップウォッチなどの別の計測の値を、走行のタイムとして採る）。
+  - スタートからゴールまでのタイム（ペナルティの前）を入れる。結果は、このタイムにパイロンタッチのペナルティを足したもの。
+  - 結果のタイムだけを置き換える。通過の割り当ても、走行の状態も、ほかの車の結果も変えない（ゴールが反応せず後の車がずれたときは、
+    手計測でゴールを足すほうが合う）。ゴールの通過がない走行（コースアウト、時間切れ、走行中）でも、入れればタイムになる。
+  - 入れたタイムは「取り消す」で外せる（通過記録からの結果に戻る）。
+  - ほかの走行のタイム（入れたタイムを含む）の中央値の 5 倍を超えるか 5 分の 1 未満なら、打ち間違いかもしれないと出し、
+    「入れる」を押したときに確かめる（比べる走行がなければ出さない）。
+  - 再出走の走行には入れられない（走り直した走行に入れる）。
+-->
+<script lang="ts">
+  import type { Run } from '../bindings/Run'
+  import type { SessionInfo } from '../bindings/SessionInfo'
+  import type { Snapshot } from '../bindings/Snapshot'
+  import { formatClock, formatTime, parseDuration } from '../format'
+  import { outbox } from '../outbox.svelte'
+  import { carName, median, rawTime, recordedTime, unusualTime } from '../run'
+
+  let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
+
+  let dialog: HTMLDialogElement
+  // 再出走の走行では出さない
+  let input = $state<HTMLInputElement>()
+  let target = $state<number | null>(null)
+  let text = $state('')
+
+  let positions = $derived(session.config.course.length)
+  // 開いている間に結果が変わっても、最新の走行を見る
+  let run = $derived(target === null ? undefined : snapshot.outcome.runs.find((r) => r.id === target))
+  let rerun = $derived(run?.result.type === 'Rerun')
+  let recorded = $derived(run ? recordedTime(run, positions) : null)
+  let duration = $derived(parseDuration(text))
+  let problem = $derived.by(() => {
+    if (text.trim() === '') return null
+    if (duration === null) return '「63.04」か「1:03.04」の形で入れてください'
+    if (duration <= 0) return '0 より長いタイムを入れてください'
+    return null
+  })
+  /** ほかの走行の、スタートからゴールまでのタイム（入れたタイムを含む）の中央値（比べる走行がなければ `null`）。 */
+  let typical = $derived(
+    median(
+      snapshot.outcome.runs.flatMap((r) => {
+        const time = r.id === target ? null : rawTime(r, positions)
+        return time === null ? [] : [time]
+      }),
+    ),
+  )
+  let unusual = $derived(
+    problem !== null || duration === null || duration <= 0 || typical === null
+      ? null
+      : unusualTime(duration, typical, 'ほかの走行のゴールまでのタイム'),
+  )
+  /** ペナルティのために、入れても結果がタイムにならないときの説明。 */
+  let overridden = $derived.by(() => {
+    if (!run) return null
+    if (run.penalty.dnf) return 'DNF のペナルティがあるので、結果は DNF のままです。'
+    if (run.penalty.miss_course) return 'ミスコースのペナルティがあるので、結果はミスコースのままです。'
+    return null
+  })
+
+  /** 走行のタイムを入れる。 */
+  export function forRun(r: Run) {
+    target = r.id
+    text = r.entered_time === null ? '' : formatTime(r.entered_time)
+    dialog.showModal()
+    input?.focus()
+    input?.select()
+  }
+
+  function submit(event: SubmitEvent) {
+    event.preventDefault()
+    if (!run || rerun || duration === null || duration <= 0) return
+    if (unusual && !confirm(`${unusual}。\n\n${formatTime(duration)} 秒を入れますか？`)) return
+    outbox.send(session.id, [{ event: { type: 'SetTime', run: run.id, time: duration } }])
+    dialog.close()
+  }
+
+  function cancelEntered() {
+    if (!run || run.entered_time === null) return
+    const back = recorded === null ? '通過記録の結果（ゴールの記録がないので DNF など）' : `通過記録のタイム（${formatTime(recorded)}）`
+    if (!confirm(`入れたタイム（${formatTime(run.entered_time)}）を取り消して、${back}に戻しますか？`)) return
+    outbox.send(session.id, [{ event: { type: 'SetTime', run: run.id, time: null } }])
+    dialog.close()
+  }
+</script>
+
+<dialog bind:this={dialog} onclose={() => (target = null)} aria-labelledby="entered-time-title">
+  <div class="top">
+    <h2 id="entered-time-title">タイムを入れる</h2>
+    <button type="button" onclick={() => dialog.close()}>閉じる</button>
+  </div>
+
+  {#if target !== null && !run}
+    <p class="error">走行が見つかりません（無効にされたなど）。</p>
+  {/if}
+
+  <form onsubmit={submit}>
+    {#if run}
+      <p class="what">
+        <strong>{carName(run)}</strong>（走行 No.{run.id}、スタート {formatClock(run.start_time)}）のタイムを、
+        ストップウォッチなどで計ったタイムにします。
+      </p>
+      <dl class="now">
+        <dt>通過記録のタイム</dt>
+        <dd>{recorded === null ? 'なし（ゴールの記録がない）' : formatTime(recorded)}</dd>
+        {#if run.entered_time !== null}
+          <dt>入れたタイム</dt>
+          <dd>{formatTime(run.entered_time)}</dd>
+        {/if}
+      </dl>
+    {/if}
+
+    {#if rerun}
+      <p class="error">再出走の走行には入れられません。走り直した走行に入れてください。</p>
+    {:else}
+      <label class="duration">
+        <span>スタートからゴールまでのタイム（ペナルティの前）</span>
+        <input
+          bind:this={input}
+          type="text"
+          inputmode="decimal"
+          autocomplete="off"
+          placeholder="63.04"
+          bind:value={text}
+          required
+        />
+        <span class="unit">秒</span>
+      </label>
+
+      <p class="result" class:error={problem} role={problem ? 'alert' : undefined}>
+        {#if problem}
+          {problem}
+        {:else if duration !== null}
+          結果は {formatTime(duration)} 秒にパイロンタッチのペナルティを足したものになります。
+          {#if overridden}{overridden}{/if}
+          {#if unusual}<strong class="error">{unusual}。</strong>{/if}
+        {:else}
+          &nbsp;
+        {/if}
+      </p>
+    {/if}
+
+    <div class="actions">
+      {#if run && run.entered_time !== null}
+        <button type="button" class="cancel" onclick={cancelEntered}>入れたタイムを取り消す</button>
+      {/if}
+      <button type="button" onclick={() => dialog.close()}>やめる</button>
+      <button class="primary" disabled={!run || rerun || duration === null || problem !== null}>入れる</button>
+    </div>
+  </form>
+  <p class="muted">
+    結果のタイムだけを置き換えます。通過記録、通過の割り当て、ほかの車の結果は変えません。ゴールが反応せず、後の車のタイムまでずれたときは、
+    「手計測」でゴールを足してください。リザルトには「手入力」と出ます。
+  </p>
+</dialog>
+
+<style>
+  dialog {
+    width: min(32rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    color: var(--text);
+    background: var(--background);
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.4);
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+  }
+  h2 {
+    margin: 0;
+    font-size: 1.25rem;
+  }
+  .what {
+    margin: 0 0 0.5rem;
+  }
+  .now {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.25rem 0.75rem;
+    margin: 0 0 0.75rem;
+    font-size: 0.875rem;
+  }
+  .now dt {
+    color: var(--muted);
+  }
+  .now dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .duration {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .duration span:first-child {
+    flex-basis: 100%;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+  .duration input {
+    flex: 1;
+    min-width: 0;
+    min-height: 2.75rem;
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .result {
+    margin: 0.75rem 0 0.25rem;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .error {
+    color: var(--warn);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+  }
+  .actions button {
+    min-height: 2.75rem;
+  }
+  .actions .cancel {
+    margin-right: auto;
+  }
+  .primary {
+    font-weight: bold;
+  }
+  .muted {
+    margin: 0.75rem 0 0;
+    font-size: 0.8125rem;
+    color: var(--muted);
+  }
+</style>

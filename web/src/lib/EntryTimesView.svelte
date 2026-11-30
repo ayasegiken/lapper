@@ -2,7 +2,7 @@
   見る人向けの画面の「タイム表」。エントリーリストに、本目ごとの結果の列を足した形。
   - 行はエントリーリストの順。エントリーリストにない車で走ったものは、その後ろに最初に走った順で。車なしの走行は出さない。
   - 本目ごとに、結果とペナルティ（P×回数、MC、DNF）の 2 列。結果の欄は、結果（ペナルティ込みのタイム、MC、DNF、再出走、走行中、DNS）。その下に小さく、ペナルティなしのタイムと
-    パイロンタッチの回数（ペナルティがあるとき）や、コースアウトなどの状態。
+    パイロンタッチの回数（ペナルティがあるとき）や、コースアウトなどの状態。運営がタイムを入れた走行は「手入力」。
   - 時刻（スタートの時刻）や区間タイムは出さない（運営の画面のタイム表にある）。
 -->
 <script lang="ts">
@@ -29,10 +29,15 @@
   let showClass = $derived(snapshot.entries.some((e) => e.class !== ''))
   let positions = $derived(session.config.course.length)
 
-  /** 結果の下に小さく出す説明（ペナルティなしのタイムとパイロンタッチの回数、止まった理由）。 */
+  /** 結果の下に小さく出す説明（ペナルティなしのタイムとパイロンタッチの回数、止まった理由、手入力）。 */
   function detail(run: Run): string {
     const raw = rawTime(run, positions)
     const pylons = run.penalty.pylons > 0 ? `P×${run.penalty.pylons}` : ''
+    // 入れたタイムは、ゴールの記録がなくてもタイムになるので、止まった理由は出さない
+    if (run.entered_time !== null) {
+      const penalty = run.result.type === 'Time' && run.result.time === raw ? [] : [formatTime(raw!), pylons]
+      return [...penalty, '手入力'].filter((s) => s !== '').join(' ')
+    }
     if (run.status.type === 'Off') {
       switch (run.status.cause.type) {
         case 'Reported':
@@ -52,7 +57,7 @@
 
 <p class="help">
   エントリーリストの順。結果はペナルティ込み（パイロンタッチ 1 回 {session.config.pylon_penalty / 1_000_000}
-  秒）で、ペナルティがあれば下にペナルティなしのタイムと回数を出します。
+  秒）で、ペナルティがあれば下にペナルティなしのタイムと回数を出します。「手入力」は、運営がストップウォッチなどのタイムを入れた走行です。
 </p>
 
 {#if cars.length === 0}

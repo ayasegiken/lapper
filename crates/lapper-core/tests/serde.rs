@@ -108,6 +108,26 @@ fn dns_names_the_car_and_heat() {
 }
 
 #[test]
+fn entered_time_is_null_when_cancelled() {
+    assert_eq!(
+        serde_json::to_value(Event::SetTime {
+            run: RunId(PassageId(3)),
+            time: Some(61_234_000)
+        })
+        .unwrap(),
+        json!({ "type": "SetTime", "run": 3, "time": 61_234_000 })
+    );
+    assert_eq!(
+        serde_json::to_value(Event::SetTime {
+            run: RunId(PassageId(3)),
+            time: None
+        })
+        .unwrap(),
+        json!({ "type": "SetTime", "run": 3, "time": null })
+    );
+}
+
+#[test]
 fn config_round_trips_through_json() {
     let mut config = Config::new(Course::new(vec![S, G]).unwrap());
     config.gates.insert(

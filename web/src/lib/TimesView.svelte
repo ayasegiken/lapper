@@ -1,4 +1,7 @@
-<!-- タイム表。走行ごとに、区間タイム、タイム、ペナルティ、結果、状態を表示する（新しい順）。 -->
+<!--
+  タイム表。走行ごとに、区間タイム、タイム、ペナルティ、結果、状態を表示する（新しい順）。
+  タイムを入れた走行は、タイムに「手入力」と出し、状態の欄に通過記録のタイムを出す。
+-->
 <script lang="ts">
   import type { Run } from './bindings/Run'
   import type { SessionInfo } from './bindings/SessionInfo'
@@ -7,9 +10,10 @@
   import { carLabel } from './car.svelte'
   import { formatClock, formatTime } from './format'
   import { describePenalty } from './penalty.svelte'
+  import EnteredTimeDialog from './operate/EnteredTimeDialog.svelte'
   import HandTimeDialog from './operate/HandTimeDialog.svelte'
   import PenaltyEditor from './PenaltyEditor.svelte'
-  import { flagText, rawTime, resultText, segmentTime, shownFlags, statusText, withHeats } from './run'
+  import { flagText, rawTime, recordedTime, resultText, segmentTime, shownFlags, statusText, withHeats } from './run'
 
   let {
     session,
@@ -24,6 +28,7 @@
   /** 走行と、その車の何本目か（新しい順）。 */
   let rows = $derived(withHeats(snapshot.outcome.runs, snapshot.outcome.dns).toReversed())
   let handTime = $state<HandTimeDialog>()
+  let enteredTime = $state<EnteredTimeDialog>()
 
   function gateName(gate: number): string {
     return session.gate_names[gate] ?? `ゲート ${gate}`
@@ -68,7 +73,8 @@
       <tbody>
         {#each rows as { run, heat } (run.id)}
           {@const entry = entryOf(snapshot, run.car)}
-          <tr class={run.status.type}>
+          {@const total = rawTime(run, positions)}
+          <tr class={run.status.type} class:entered={run.entered_time !== null}>
             <td class="num">{run.id}</td>
             <td class="car">{run.car == null ? '—' : carLabel(run.car)}</td>
             <td>{entry?.class ?? ''}</td>
@@ -79,7 +85,10 @@
               {@const time = segmentTime(run, i)}
               <td class="num">{time == null ? '' : formatTime(time)}</td>
             {/each}
-            <td class="num">{rawTime(run, positions) == null ? '' : formatTime(rawTime(run, positions)!)}</td>
+            <td class="num">
+              {total == null ? '' : formatTime(total)}
+              {#if run.entered_time !== null}<small class="entered-mark">手入力</small>{/if}
+            </td>
             <td>
               {#if operating}
                 <PenaltyEditor session={session.id} {run} />
@@ -93,6 +102,10 @@
               {#each shownFlags(run) as flag, i (i)}
                 <small>{flagText(flag, positions)}</small>
               {/each}
+              {#if run.entered_time !== null}
+                {@const recorded = recordedTime(run, positions)}
+                <small>通過記録のタイム: {recorded === null ? 'なし' : formatTime(recorded)}</small>
+              {/if}
             </td>
             {#if operating}
               <td>
@@ -100,6 +113,11 @@
                   type="button"
                   title="光電管が反応しなかった通過を、ストップウォッチのタイムで足す"
                   onclick={() => handTime?.forRun(run)}>手計測</button
+                >
+                <button
+                  type="button"
+                  title="ストップウォッチなどで計ったタイムを、この走行のタイムにする"
+                  onclick={() => enteredTime?.forRun(run)}>タイムを入れる</button
                 >
               </td>
             {/if}
@@ -110,7 +128,10 @@
   </div>
 {/if}
 
-{#if operating}<HandTimeDialog bind:this={handTime} {session} {snapshot} />{/if}
+{#if operating}
+  <HandTimeDialog bind:this={handTime} {session} {snapshot} />
+  <EnteredTimeDialog bind:this={enteredTime} {session} {snapshot} />
+{/if}
 
 <style>
   .help {
@@ -155,6 +176,10 @@
   }
   tr.Off {
     color: var(--muted);
+  }
+  /* タイムを入れた走行は、ゴールの記録がなくても結果があるので薄くしない */
+  tr.Off.entered {
+    color: var(--text);
   }
   td.review {
     background: var(--warn-surface);

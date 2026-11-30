@@ -62,10 +62,40 @@ export function segmentTime(run: Run, segment: number): number | null {
   return from?.type === 'Passed' && to?.type === 'Passed' ? to.time - from.time : null
 }
 
-/** ペナルティなしのタイム（ゴールしていなければ `null`）。`positions` はコースのポジションの数。 */
+/**
+ * ペナルティなしのタイム。運営が入れたタイム（`entered_time`）があればそれ、なければ通過記録のスタートからゴールまで
+ * （ゴールしていなければ `null`）。`positions` はコースのポジションの数。
+ */
 export function rawTime(run: Run, positions: number): number | null {
+  return run.entered_time ?? recordedTime(run, positions)
+}
+
+/** 通過記録の、スタートからゴールまでのタイム（ゴールしていなければ `null`。入れたタイムは見ない）。 */
+export function recordedTime(run: Run, positions: number): number | null {
   const finish = run.passes[positions - 1]
   return run.status.type === 'Finished' && finish?.type === 'Passed' ? finish.time - run.start_time : null
+}
+
+/** 入れたタイム（手計測、手入力）を、打ち間違いかもしれないとみなす、ほかの走行のタイム（中央値）との比。 */
+export const UNUSUAL = 5
+
+/** 中央値（空なら `null`）。 */
+export function median(values: number[]): number | null {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+/**
+ * 入れたタイム `duration` が、ほかの走行のタイムの中央値 `typical` の {@link UNUSUAL} 倍を超えるか、その分の 1 より短いときの知らせ
+ * （`what` は「ほかの走行のゴールまでのタイム」など）。そうでなければ `null`。
+ */
+export function unusualTime(duration: number, typical: number, what: string): string | null {
+  const base = `${what}（中央値 ${formatTime(typical)}）`
+  if (duration > typical * UNUSUAL) return `${base}の ${UNUSUAL} 倍を超えています。打ち間違いがないか確かめてください`
+  if (duration < typical / UNUSUAL) return `${base}の ${UNUSUAL} 分の 1 より短いです。打ち間違いがないか確かめてください`
+  return null
 }
 
 /** 区間タイムの速い・遅い以外の目印。 */

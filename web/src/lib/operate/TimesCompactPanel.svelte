@@ -1,6 +1,6 @@
 <!--
   タイム表の縮小版。直近の走行を、車番、本目、タイム、ペナルティ、結果だけで出す（新しい順）。
-  行の「⋮」を押すと、その行の下にペナルティの入力と「手計測」を開く（もう一度押すか Esc で閉じる）。何度か続けて押せるよう、入力しても閉じない。
+  行の「⋮」を押すと、その行の下にペナルティの入力と「手計測」「タイムを入れる」を開く（もう一度押すか Esc で閉じる）。何度か続けて押せるよう、入力しても閉じない。
   走行中の車には DNF を出さない（コース上の車の欄と同じ。外すなら「コースアウト」）。
 -->
 <script lang="ts">
@@ -12,13 +12,15 @@
   import EntryName from '../EntryName.svelte'
   import { describePenalty } from '../penalty.svelte'
   import PenaltyEditor from '../PenaltyEditor.svelte'
-  import { carName, resultText, withHeats } from '../run'
+  import { carName, rawTime, resultText, withHeats } from '../run'
+  import EnteredTimeDialog from './EnteredTimeDialog.svelte'
   import HandTimeDialog from './HandTimeDialog.svelte'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
   let positions = $derived(session.config.course.length)
   let handTime = $state<HandTimeDialog>()
+  let enteredTime = $state<EnteredTimeDialog>()
 
   /** ペナルティの入力を開いている走行。 */
   let open = $state<number | null>(null)
@@ -34,12 +36,6 @@
 
   /** 走行と、その車の何本目か（新しい順）。 */
   let rows = $derived(withHeats(snapshot.outcome.runs, snapshot.outcome.dns).toReversed())
-
-  /** ペナルティなしのタイム（ゴールしていなければ `null`）。 */
-  function total(run: Run): number | null {
-    const finish = run.passes[positions - 1]
-    return run.status.type === 'Finished' && finish?.type === 'Passed' ? finish.time - run.start_time : null
-  }
 
   function note(run: Run): string {
     switch (run.status.type) {
@@ -76,21 +72,24 @@
     </thead>
     <tbody>
       {#each rows as { run, heat } (run.id)}
-        {@const time = total(run)}
-        <tr class={run.status.type}>
+        {@const time = rawTime(run, positions)}
+        <tr class={run.status.type} class:entered={run.entered_time !== null}>
           <td class="car">
             {run.car == null ? '—' : carLabel(run.car)}
             <EntryName {snapshot} car={run.car} />
           </td>
           <td class="num">{heat ?? '—'}</td>
-          <td class="num">{time == null ? note(run) : formatTime(time)}</td>
+          <td class="num">
+            {time == null ? note(run) : formatTime(time)}
+            {#if run.entered_time !== null}<small class="entered-mark">手入力</small>{/if}
+          </td>
           <td>{describePenalty(run.penalty)}</td>
           <td class="num result">{resultText(run)}</td>
           <td class="more">
             <button
               type="button"
               data-penalty-toggle={run.id}
-              aria-label="{carName(run)} のペナルティ・手計測"
+              aria-label="{carName(run)} のペナルティ・手計測・タイムを入れる"
               aria-expanded={open === run.id}
               aria-controls="penalty-{run.id}"
               onkeydown={closeOnEscape}
@@ -103,11 +102,18 @@
             <td colspan="6">
               <div class="menu-row">
                 <PenaltyEditor session={session.id} {run} dnf={run.status.type !== 'Running'} />
-                <button
-                  type="button"
-                  title="光電管が反応しなかった通過を、ストップウォッチのタイムで足す"
-                  onclick={() => handTime?.forRun(run)}>手計測</button
-                >
+                <span class="times">
+                  <button
+                    type="button"
+                    title="光電管が反応しなかった通過を、ストップウォッチのタイムで足す"
+                    onclick={() => handTime?.forRun(run)}>手計測</button
+                  >
+                  <button
+                    type="button"
+                    title="ストップウォッチなどで計ったタイムを、この走行のタイムにする"
+                    onclick={() => enteredTime?.forRun(run)}>タイムを入れる</button
+                  >
+                </span>
               </div>
             </td>
           </tr>
@@ -118,6 +124,7 @@
 {/if}
 
 <HandTimeDialog bind:this={handTime} {session} {snapshot} />
+<EnteredTimeDialog bind:this={enteredTime} {session} {snapshot} />
 
 <style>
   table {
@@ -148,7 +155,17 @@
   tr.Running {
     color: var(--muted);
   }
+  /* タイムを入れた走行は、ゴールの記録がなくても結果があるので薄くしない */
+  tr.Off.entered,
+  tr.Running.entered {
+    color: var(--text);
+  }
   .empty {
+    color: var(--muted);
+  }
+  .entered-mark {
+    display: block;
+    font-size: 0.75rem;
     color: var(--muted);
   }
   .more {
@@ -185,6 +202,13 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+  }
+  .times {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .times button {
+    white-space: nowrap;
   }
   .visually-hidden {
     position: absolute;

@@ -2,6 +2,7 @@
   順位。車ごとのベストタイム（ペナルティ込み）で並べ、順位、トップとの差、本目ごとの結果とペナルティ（1 本目、2 本目…。いちばん多く走った車の本数まで）を出す。
   「クラス別」（クラスごとの表）と「総合」（全車の表）を切り替える（この端末に覚える）。
   タイムのない車（走ったが記録がない、まだ走っていない）は、順位を付けずに後ろへ。
+  運営がタイムを入れた走行は、本目の欄に「手入力」と出す。
 -->
 <script lang="ts">
   import type { Snapshot } from './bindings/Snapshot'
@@ -59,7 +60,7 @@
     </div>
   {/if}
   {#if !compact}
-    <p class="help">ベストタイム（ペナルティ込み）の順。同じタイムは同じ順位。本目ごとの結果もペナルティ込みで、太字がベストです。</p>
+    <p class="help">ベストタイム（ペナルティ込み）の順。同じタイムは同じ順位。本目ごとの結果もペナルティ込みで、太字がベストです。「手入力」は、運営がストップウォッチなどのタイムを入れた走行です。</p>
   {/if}
   {#each groups as group (group.name)}
     <section aria-label={group.name ?? '総合'}>
@@ -107,7 +108,8 @@
                   {@const cell = list[i]}
                   {@const run = heatRun(cell)}
                   <td class="num heat" class:is-best={run !== undefined && run.id === row.best?.run} class:dns={cell === 'DNS'}
-                    >{cell ? heatText(cell) : ''}</td
+                    >{cell ? heatText(cell) : ''}{#if run?.entered_time != null}<small class="entered">手入力</small
+                      >{/if}</td
                   >
                   <td class="pen">{run ? describePenalty(run.penalty) : ''}</td>
                 {/each}
@@ -286,6 +288,12 @@
     color: var(--text);
   }
   tr.none {
+    color: var(--muted);
+  }
+  .entered {
+    display: block;
+    font-size: 0.6875rem;
+    font-weight: normal;
     color: var(--muted);
   }
   .empty {

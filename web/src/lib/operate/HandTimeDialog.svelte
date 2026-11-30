@@ -17,7 +17,7 @@
   import { courseClock } from '../clock.svelte'
   import { formatClock, formatTime, parseDuration, positionName } from '../format'
   import { outbox, type Operation } from '../outbox.svelte'
-  import { carName } from '../run'
+  import { carName, median, unusualTime } from '../run'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
@@ -63,8 +63,6 @@
     return null
   })
 
-  /** 打ち間違いかもしれないとみなす、ほかの走行のタイム（中央値）との比。 */
-  const UNUSUAL = 5
   /** 足すポジション（通過記録から開いたときは、その通過のポジション。分からなければ `null`）。 */
   let measured = $derived.by(() => {
     if (run) return position
@@ -88,18 +86,8 @@
   /** 入れたタイムが、ほかの走行と比べて長すぎる・短すぎるときの知らせ。 */
   let unusual = $derived.by(() => {
     if (problem !== null || duration === null || duration <= 0 || typical === null || measured === null) return null
-    const what = `ほかの走行の${positionName(measured, positions)}までのタイム（中央値 ${formatTime(typical)}）`
-    if (duration > typical * UNUSUAL) return `${what}の ${UNUSUAL} 倍を超えています。打ち間違いがないか確かめてください`
-    if (duration < typical / UNUSUAL) return `${what}の ${UNUSUAL} 分の 1 より短いです。打ち間違いがないか確かめてください`
-    return null
+    return unusualTime(duration, typical, `ほかの走行の${positionName(measured, positions)}までのタイム`)
   })
-
-  function median(values: number[]): number | null {
-    if (values.length === 0) return null
-    const sorted = [...values].sort((a, b) => a - b)
-    const mid = Math.floor(sorted.length / 2)
-    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
-  }
 
   function gateName(gate: number): string {
     return session.gate_names[gate] ?? `ゲート ${gate}`

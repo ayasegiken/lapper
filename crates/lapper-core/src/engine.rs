@@ -3,7 +3,7 @@
 //! 毎回ログ全体から計算し直す。手順:
 //!
 //! 1. 通過記録を集め、遅延を補正し、無効にされたものと二重反応を除く。
-//! 2. 走行への訂正（車の指定、コースアウトの報告、ペナルティ）を、走行の ID ごとにまとめる。
+//! 2. 走行への訂正（車の指定、コースアウトの報告、ペナルティ、入れたタイム）を、走行の ID ごとにまとめる。
 //! 3. 残った通過記録と、出走待ちの列の操作・中断・再開を時刻順に処理し、通過を走行に割り当てる。
 //!    割り当てと矛盾する通過が来たら、直前の割り当てを付け替える。中断中の通過は割り当てない。
 //! 4. 区間タイムなどを確かめて、確認を促す目印を付ける。
@@ -96,6 +96,7 @@ struct Input {
     cars: Latest<CarChoice>,
     reports: Latest<Option<Report>>,
     penalties: Latest<Penalty>,
+    times: Latest<Option<Micros>>,
     /// 出走待ちの列の操作と、中断・再開。(時刻, ログでの位置, 操作)
     queue_ops: Vec<(Micros, usize, ItemKind)>,
     /// 車の本目ごとの DNS（ログで後のものが優先）。
@@ -111,6 +112,7 @@ impl Input {
             cars: BTreeMap::new(),
             reports: BTreeMap::new(),
             penalties: BTreeMap::new(),
+            times: BTreeMap::new(),
             queue_ops: Vec::new(),
             dns: BTreeMap::new(),
         };
@@ -156,6 +158,9 @@ impl Input {
                 }
                 Event::SetPenalty { run, penalty } => {
                     input.penalties.insert(run.0, (i, penalty));
+                }
+                Event::SetTime { run, time } => {
+                    input.times.insert(run.0, (i, time));
                 }
                 Event::Suspend { at } => input.queue_ops.push((at, i, ItemKind::Suspend)),
                 Event::Resume { at } => input.queue_ops.push((at, i, ItemKind::Resume)),
@@ -205,6 +210,7 @@ struct Corrections {
     cars: BTreeMap<PassageId, CarChoice>,
     reports: BTreeMap<PassageId, Report>,
     penalties: BTreeMap<PassageId, Penalty>,
+    times: BTreeMap<PassageId, Micros>,
 }
 
 impl Corrections {
@@ -242,10 +248,15 @@ impl Corrections {
             .filter_map(|(id, r)| Some((id, r?)))
             .collect();
         let penalties = merge(&input.penalties, &resolve, warnings);
+        let times = merge(&input.times, &resolve, warnings)
+            .into_iter()
+            .filter_map(|(id, t)| Some((id, t?)))
+            .collect();
         Corrections {
             cars,
             reports,
             penalties,
+            times,
         }
     }
 
@@ -257,6 +268,7 @@ impl Corrections {
             .keys()
             .chain(self.reports.keys())
             .chain(self.penalties.keys())
+            .chain(self.times.keys())
             .copied()
             .filter(|id| !is_run(id))
             .collect();
@@ -717,6 +729,7 @@ fn finish(
                 passes: r.passes,
                 status: r.status,
                 penalty,
+                entered_time: corrections.times.get(&r.id.0).copied(),
                 result: RunResult::Running,
                 flags: r.flags,
                 stopped_at: r.stopped_at,
@@ -812,18 +825,26 @@ fn finish(
 }
 
 fn result(config: &Config, run: &Run) -> RunResult {
-    match run.status {
-        RunStatus::Running => RunResult::Running,
-        RunStatus::Off {
-            cause: OffCause::Suspended { .. },
-            ..
-        } => RunResult::Rerun,
-        RunStatus::Off { .. } => RunResult::Dnf,
-        RunStatus::Finished if run.penalty.dnf => RunResult::Dnf,
-        RunStatus::Finished if run.penalty.miss_course => RunResult::MissCourse,
-        RunStatus::Finished => {
-            let total = run.total().expect("finished run has a finish time");
-            RunResult::Time(total + run.penalty.pylons as Micros * config.pylon_penalty)
-        }
+    let pylons = run.penalty.pylons as Micros * config.pylon_penalty;
+    // 入れたタイムがあれば、ゴールの通過がなくても（走行の状態によらず）タイムにする。再出走だけは変えない
+    let total = match (run.status, run.entered_time) {
+        (
+            RunStatus::Off {
+                cause: OffCause::Suspended { .. },
+                ..
+            },
+            _,
+        ) => return RunResult::Rerun,
+        (_, Some(time)) => time,
+        (RunStatus::Running, None) => return RunResult::Running,
+        (RunStatus::Off { .. }, None) => return RunResult::Dnf,
+        (RunStatus::Finished, None) => run.total().expect("finished run has a finish time"),
+    };
+    if run.penalty.dnf {
+        RunResult::Dnf
+    } else if run.penalty.miss_course {
+        RunResult::MissCourse
+    } else {
+        RunResult::Time(total + pylons)
     }
 }

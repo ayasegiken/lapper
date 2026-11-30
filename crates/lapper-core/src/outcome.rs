@@ -42,6 +42,9 @@ pub struct Run {
     pub passes: Vec<Slot>,
     pub status: RunStatus,
     pub penalty: Penalty,
+    /// 運営が入れたタイム（[`Event::SetTime`](crate::Event::SetTime)。スタートからゴールまで、ペナルティの前）。
+    /// あれば、結果のタイムは通過記録ではなくこれから計算する。
+    pub entered_time: Option<Micros>,
     pub result: RunResult,
     /// 確認を促す目印。
     pub flags: Vec<RunFlag>,

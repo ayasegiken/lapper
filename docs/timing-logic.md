@@ -34,6 +34,7 @@
 | `ReportOff` | コースアウト / リタイアの報告。最後に通過したポジションと報告の時刻 |
 | `CancelReport` | 報告を取り消す |
 | `SetPenalty` | パイロンタッチの回数、ミスコース、DNF を設定する（置き換え） |
+| `SetTime` | 走行のタイム（スタートからゴールまで、ペナルティの前）を、運営が入れた値にする（ストップウォッチなどの別の計測の値を採る）/ 取り消す（`time: null`）。置き換え。結果のタイムだけを変え、割り当て、走行の状態、ほかの走行は変えない |
 | `Suspend` / `Resume` | 計測を中断する / 再開する。`at` の時刻で効く。中断中の `Suspend`、中断していないときの `Resume` は何もしない |
 | `SetDns` | 車の何本目（`heat`、1 から）を DNS（出走しなかった）にする / 取り消す。割り当てと順位は変えず、`Outcome::dns` に並べるだけ（本目を数えるのは画面） |
 
@@ -94,6 +95,10 @@
 - `RunStatus`: `Running` / `Finished` / `Off`（`Reported`、推定の `PushedOut`・`TimedOut`、中断による `Suspended`）。
 - `RunResult`: `Time`（ペナルティ込み）/ `MissCourse` / `Dnf` / `Rerun`（中断で止まった）/ `Running`。
   タイム = ゴール − スタート + パイロンタッチの回数 × `pylon_penalty`。
+- `Run::entered_time`: 運営が入れたタイム（`SetTime`）。あれば、タイム = 入れたタイム + パイロンタッチの回数 × `pylon_penalty`
+  （ゴール − スタートは使わない）。ゴールの通過がない走行（`Off`、`Running`）でも `Time` になる。
+  ミスコースと DNF のペナルティ（`MissCourse` / `Dnf`）と、再出走（`Rerun`）は、入れたタイムより優先する。
+  `Run::total()` と `passes` は通過記録のまま（入れたタイムは見ない）。
 - `PassageReport`: 通過記録ごとの扱い（`Assigned` / `Debounced` / `Void` / `Orphan` / `Suspended`）。
 - `Run::stopped_at`: 中断した時点でコース上にいた走行なら、その中断の時刻。再出走にした走行のほか、中断の後にコースアウトを
   報告した走行（報告のポジションを通過した時点で外れるので、状態だけでは中断で止まったと分からない）も含む。

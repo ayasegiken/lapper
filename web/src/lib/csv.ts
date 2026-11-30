@@ -8,7 +8,7 @@ import type { SessionInfo } from './bindings/SessionInfo'
 import type { Snapshot } from './bindings/Snapshot'
 import { entryOf } from './entries'
 import { formatClock, formatTime } from './format'
-import { flagText, rawTime, resultText, segmentTime, shownFlags, statusText, withHeats } from './run'
+import { flagText, rawTime, recordedTime, resultText, segmentTime, shownFlags, statusText, withHeats } from './run'
 import { classes, classOf, NO_CLASS, standingRows } from './standings'
 
 /** 表（行の配列）を CSV の文字列にする（BOM 付き、CRLF）。 */
@@ -75,9 +75,12 @@ export function runsCsv(session: SessionInfo, snapshot: Snapshot): string {
 }
 
 function notes(run: Run, positions: number): string {
-  return shownFlags(run)
-    .map((flag) => flagText(flag, positions))
-    .join('、')
+  const notes = shownFlags(run).map((flag) => flagText(flag, positions))
+  if (run.entered_time !== null) {
+    const recorded = recordedTime(run, positions)
+    notes.push(`タイムは手入力（通過記録では ${recorded === null ? 'なし' : formatTime(recorded)}）`)
+  }
+  return notes.join('、')
 }
 
 /**

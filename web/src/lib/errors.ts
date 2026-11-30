@@ -20,6 +20,7 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
     /the penalty of run (\d+) was changed by someone else/,
     (run) => `ほかの端末が先に、通過記録 No.${run} の走行のペナルティを変えました。今の値を確かめてから、押し直してください`,
   ],
+  [/entered time must be more than 0/, () => '入れるタイムは 0 秒より長くしてください'],
   [/session name is empty/, () => 'セッションの名前を入れてください'],
   [/session name is longer than (\d+) characters/, (max) => `セッションの名前が ${max} 文字を超えています`],
   [/car number "(.*)" is entered twice/, (number) => `#${number} がエントリーリストに 2 回あります`],

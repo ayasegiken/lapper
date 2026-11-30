@@ -453,6 +453,12 @@ impl Hub {
         {
             return Err(Error::BadRequest("heat starts at 1".into()));
         }
+        if events
+            .iter()
+            .any(|e| matches!(e.event, Event::SetTime { time: Some(t), .. } if t <= 0))
+        {
+            return Err(Error::BadRequest("entered time must be more than 0".into()));
+        }
         check_penalties(&state.log, &events)?;
         check_resume(&session.info, &state.log, &events, &state.numbers)?;
         // 中断は開いているセッションだけ（開いていなければ、止める計測がない）
@@ -1483,6 +1489,34 @@ mod tests {
             hub.append(id, numbered(1, vec![zero])),
             Err(Error::BadRequest(_))
         ));
+    }
+
+    #[test]
+    fn entered_times_replace_the_result_and_must_be_positive() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        let set = |time| Event::SetTime {
+            run: RunId(PassageId(1)),
+            time,
+        };
+        hub.append(
+            id,
+            numbered(0, vec![pass(1, S, SECOND), set(Some(61 * SECOND))]),
+        )
+        .unwrap();
+        let run = &hub.snapshot(id).unwrap().outcome.runs[0];
+        assert_eq!(run.entered_time, Some(61 * SECOND));
+        assert_eq!(run.result, lapper_core::RunResult::Time(61 * SECOND));
+        for bad in [0, -SECOND] {
+            assert!(matches!(
+                hub.append(id, numbered(2, vec![set(Some(bad))])),
+                Err(Error::BadRequest(m)) if m.contains("more than 0")
+            ));
+        }
+        // 取り消し
+        hub.append(id, numbered(2, vec![set(None)])).unwrap();
+        let run = &hub.snapshot(id).unwrap().outcome.runs[0];
+        assert_eq!(run.entered_time, None);
     }
 
     #[test]
