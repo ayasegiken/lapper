@@ -34,7 +34,11 @@ function time(micros: number | null): string {
   return micros == null ? '' : formatTime(micros)
 }
 
-/** タイム表の CSV。1 行が 1 走行で、スタートした順（画面の表とは逆の、古い順）。 */
+/**
+ * タイム表の CSV。1 行が 1 走行で、スタートした順（画面の表とは逆の、古い順）。
+ * その後ろに、DNS（出走しなかった）にした本目を 1 行ずつ（エントリーリストの順、同じ車は本目の順。リストにない車はその後ろ）。
+ * DNS の行は、車番、クラス、エントリー名、本目と、結果の「DNS」だけ（走行がないので No. やタイムは空）。
+ */
 export function runsCsv(session: SessionInfo, snapshot: Snapshot): string {
   const course = session.config.course
   const positions = course.length
@@ -71,7 +75,14 @@ export function runsCsv(session: SessionInfo, snapshot: Snapshot): string {
       notes(run, positions),
     ]
   })
-  return toCsv([header, ...rows])
+  const order = new Map(snapshot.entries.map((e, i) => [e.car, i]))
+  const rank = (car: number) => order.get(car) ?? snapshot.entries.length
+  const dns = [...snapshot.outcome.dns].sort((a, b) => rank(a.car) - rank(b.car) || a.car - b.car || a.heat - b.heat)
+  const dnsRows = dns.map(({ car, heat }) => {
+    const entry = entryOf(snapshot, car)
+    return ['', numberOf(snapshot, car), entry?.class ?? '', entry?.name ?? '', heat, '', ...segments.map(() => ''), '', '', 'DNS', '', '']
+  })
+  return toCsv([header, ...rows, ...dnsRows])
 }
 
 function notes(run: Run, positions: number): string {
