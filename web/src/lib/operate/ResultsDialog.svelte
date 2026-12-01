@@ -15,6 +15,8 @@
 
   let dialog: HTMLDialogElement
 
+  /** DNS にした本目は、タイム表の CSV の後ろに 1 行ずつ出る。 */
+  let dnsNote = $derived(snapshot.outcome.dns.length > 0 ? `。後ろに DNS にした本目 ${snapshot.outcome.dns.length} 本` : '')
   let cars = $derived(new Set([...snapshot.standings.map((s) => s.car), ...snapshot.entries.map((e) => e.car)]).size)
 
   $effect(() => {
@@ -49,7 +51,7 @@
     </p>
     <div class="row">
       <button type="button" disabled={snapshot.outcome.runs.length === 0} onclick={saveRuns}>タイム表の CSV</button>
-      <span class="muted">1 行が 1 走行（スタートした順）。走行 {snapshot.outcome.runs.length} 本</span>
+      <span class="muted">1 行が 1 走行（スタートした順）。走行 {snapshot.outcome.runs.length} 本{dnsNote}</span>
     </div>
     <div class="row">
       <button type="button" disabled={cars === 0} onclick={saveStandings}>順位の CSV</button>
