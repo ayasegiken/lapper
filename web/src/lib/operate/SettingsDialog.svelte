@@ -1,12 +1,13 @@
 <!--
-  運営の画面の設定。2 つのタブに分ける。
-  - 走行セッション: 「セッション」（開く・閉じる）、見る人向けの画面へのお知らせ、エントリーリスト、
+  運営の画面の設定。3 つのタブに分ける。
+  - 走行セッション: 「セッション」（開く・閉じる）、エントリーリスト、
     最小区間タイム（練習会モードのセッションを開いているときだけ）、運営パスコード。
     - セッションを開いている: その名前と状態（計測中・中断中）、書き出す、閉じる。ほかのセッションの操作はしない
       （開いたままでは、ほかのセッションを開けないため）。
     - どれも開いていない: 開くセッションを選んで開く・書き出す、新しいセッションを作る、読み込む、古いセッションを隠す。
     開いているセッションはサーバーが 1 つ持ち（保存する）、計測ボックスの入力とすべての端末の画面がそれに付いていく。
     セッションは明示的に開いたときだけ開く（作っただけでは開かない）。
+  - お知らせ: 見る人向けの画面へのお知らせ（1 つまで。出すと前のものを上書きする）。
   - 画面設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
 <script lang="ts">
@@ -48,7 +49,7 @@
   } = $props()
 
   let dialog: HTMLDialogElement
-  let tab = $state<'session' | 'screen'>('session')
+  let tab = $state<'session' | 'notice' | 'screen'>('session')
 
   /** どれも開いていないときに、開く・書き出すために選んでいるセッション。 */
   let chosenId = $state<number | null>(null)
@@ -179,6 +180,14 @@
     <button
       type="button"
       role="tab"
+      aria-selected={tab === 'notice'}
+      aria-controls="settings-notice"
+      class:active={tab === 'notice'}
+      onclick={() => (tab = 'notice')}>お知らせ{shown ? '（出しています）' : ''}</button
+    >
+    <button
+      type="button"
+      role="tab"
       aria-selected={tab === 'screen'}
       aria-controls="settings-screen"
       class:active={tab === 'screen'}
@@ -241,40 +250,6 @@
         {/if}
       </section>
 
-      <section>
-        <h3>見る人向けの画面へのお知らせ</h3>
-        <p class="muted">
-          見る人向けの画面の上に出す文（「大会は終了しました」など）。出せるのは 1 つまでで、新しく出すと今のものを上書きします。
-          セッションによらず、消すまで出したままです（セッションを閉じても、サーバーを起動し直しても）。
-        </p>
-        {#if shown}
-          <div class="shown">
-            <span class="muted">今出しているお知らせ（{shownSince(shown)} から）</span>
-            <p class="shown-text">{shown.text}</p>
-            <button type="button" class="danger" disabled={noticeBusy} onclick={clearNotice}>お知らせを消す</button>
-          </div>
-        {:else}
-          <p class="current">今はお知らせを出していません。</p>
-        {/if}
-        <form
-          class="notice-form"
-          onsubmit={(e) => {
-            e.preventDefault()
-            if (noticeLength > 0 && noticeLength <= NOTICE_MAX) void sendNotice(noticeText)
-          }}
-        >
-          <textarea bind:value={noticeText} rows="2" placeholder="大会は終了しました。ご参加ありがとうございました。" aria-label="お知らせの文"
-          ></textarea>
-          <div class="row">
-            <span class="muted" class:over={noticeLength > NOTICE_MAX}>{noticeLength} / {NOTICE_MAX} 文字</span>
-            <button class="primary" disabled={noticeBusy || noticeLength === 0 || noticeLength > NOTICE_MAX}
-              >{shown ? '上書きして出す' : '出す'}</button
-            >
-          </div>
-        </form>
-        {#if noticeError}<p class="note" role="alert">{noticeError}</p>{/if}
-      </section>
-
       {#if session && snapshot}
         <section>
           <h3>エントリーリスト</h3>
@@ -309,6 +284,42 @@
             </button>
           {/if}
         </div>
+      </section>
+    </div>
+  {:else if tab === 'notice'}
+    <div id="settings-notice" role="tabpanel">
+      <section>
+        <h3>見る人向けの画面へのお知らせ</h3>
+        <p class="muted">
+          見る人向けの画面の上に出す文（「大会は終了しました」など）。出せるのは 1 つまでで、新しく出すと今のものを上書きします。
+          セッションによらず、消すまで出したままです（セッションを閉じても、サーバーを起動し直しても）。
+        </p>
+        {#if shown}
+          <div class="shown">
+            <span class="muted">今出しているお知らせ（{shownSince(shown)} から）</span>
+            <p class="shown-text">{shown.text}</p>
+            <button type="button" class="danger" disabled={noticeBusy} onclick={clearNotice}>お知らせを消す</button>
+          </div>
+        {:else}
+          <p class="current">今はお知らせを出していません。</p>
+        {/if}
+        <form
+          class="notice-form"
+          onsubmit={(e) => {
+            e.preventDefault()
+            if (noticeLength > 0 && noticeLength <= NOTICE_MAX) void sendNotice(noticeText)
+          }}
+        >
+          <textarea bind:value={noticeText} rows="2" placeholder="大会は終了しました。ご参加ありがとうございました。" aria-label="お知らせの文"
+          ></textarea>
+          <div class="row">
+            <span class="muted" class:over={noticeLength > NOTICE_MAX}>{noticeLength} / {NOTICE_MAX} 文字</span>
+            <button class="primary" disabled={noticeBusy || noticeLength === 0 || noticeLength > NOTICE_MAX}
+              >{shown ? '上書きして出す' : '出す'}</button
+            >
+          </div>
+        </form>
+        {#if noticeError}<p class="note" role="alert">{noticeError}</p>{/if}
       </section>
     </div>
   {:else}
