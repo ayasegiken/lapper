@@ -28,6 +28,14 @@ pub struct SetHidden {
     pub hidden: bool,
 }
 
+/// 最小区間タイムを変える要求（練習会モードのセッションだけ）。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetMinSegment {
+    /// 区間ごとの最小タイム。決まりは [`SessionSetup::min_segment`] と同じ（空ならなし、1 つなら全区間、区間の数だけあれば区間ごと）。
+    pub min_segment: Vec<Micros>,
+}
+
 /// セッションを作る要求。
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]

@@ -317,6 +317,41 @@ async fn sessions_can_be_set_up_without_opening_them() {
         json!({ "session": null, "restarted_at": null, "ignored_passages": 0, "boxes": [], "notice": null })
     );
 
+    // 最小区間タイムは練習会モードのセッションだけ、後から変えられる
+    let path = format!("/api/sessions/{}/min-segment", session.id);
+    let (status, _) = send(
+        &app,
+        "PUT",
+        &path,
+        Some(json!({ "min_segment": [1_000_000] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let mut practice = setup.clone();
+    practice["mode"] = json!("Auto");
+    let (_, body) = send(&app, "POST", "/api/sessions/setup", Some(practice)).await;
+    let practice: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let path = format!("/api/sessions/{}/min-segment", practice.id);
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &path,
+        Some(json!({ "min_segment": [4_000_000, 0] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let changed: SessionInfo = serde_json::from_slice(&body).unwrap();
+    assert_eq!(changed.config.min_segment, [4 * SECOND, 0]);
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &path,
+        Some(json!({ "min_segment": [1, 2, 3] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&body).contains("need 1 or 2 values"));
+
     let mut bad = setup;
     bad["intermediates"] = json!(5);
     let (status, _) = send(&app, "POST", "/api/sessions/setup", Some(bad)).await;

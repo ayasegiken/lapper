@@ -49,26 +49,7 @@ pub fn config(setup: &SessionSetup) -> Result<Config> {
     let segments = config.course.segments();
     config.mode = setup.mode;
     config.pylon_penalty = round_to_millis(setup.pylon_penalty);
-    if setup
-        .min_segment
-        .iter()
-        .any(|t| !(0..=MAX_MIN_SEGMENT).contains(t))
-    {
-        return bad(format!(
-            "minimum segment times must be 0 to {} seconds",
-            MAX_MIN_SEGMENT / SECOND
-        ));
-    }
-    config.min_segment = match setup.min_segment.len() {
-        0 => vec![0; segments],
-        1 => vec![setup.min_segment[0]; segments],
-        n if n == segments => setup.min_segment.clone(),
-        n => {
-            return bad(format!(
-                "minimum segment times need 1 or {segments} values for this course, got {n}"
-            ));
-        }
-    };
+    config.min_segment = min_segment(&setup.min_segment, segments)?;
     if let Some(n) = setup.max_on_course
         && !(1..=MAX_ON_COURSE).contains(&n)
     {
@@ -86,6 +67,24 @@ pub fn config(setup: &SessionSetup) -> Result<Config> {
     }
     config.max_run_time = setup.max_run_time;
     Ok(config)
+}
+
+/// 最小区間タイムを確かめて、区間の数にそろえる。空ならなし（すべて 0）、1 つなら全区間に同じ値、区間の数だけあれば区間ごと。
+pub fn min_segment(times: &[Micros], segments: usize) -> Result<Vec<Micros>> {
+    if times.iter().any(|t| !(0..=MAX_MIN_SEGMENT).contains(t)) {
+        return Err(Error::BadRequest(format!(
+            "minimum segment times must be 0 to {} seconds",
+            MAX_MIN_SEGMENT / SECOND
+        )));
+    }
+    match times.len() {
+        0 => Ok(vec![0; segments]),
+        1 => Ok(vec![times[0]; segments]),
+        n if n == segments => Ok(times.to_vec()),
+        n => Err(Error::BadRequest(format!(
+            "minimum segment times need 1 or {segments} values for this course, got {n}"
+        ))),
+    }
 }
 
 /// ミリ秒に丸める（画面の小数の秒から作った値の、浮動小数点の端数を落とす）。

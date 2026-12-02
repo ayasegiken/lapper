@@ -7,7 +7,7 @@
   import { setUpSession } from '../api'
   import type { Mode } from '../bindings/Mode'
   import type { SessionInfo } from '../bindings/SessionInfo'
-  import { positionName } from '../format'
+  import { positionName, readSeconds } from '../format'
 
   let {
     open = $bindable(),
@@ -77,14 +77,6 @@
 
   function seconds(micros: number): string {
     return String(micros / SECOND)
-  }
-
-  /** 秒の入力を読む。空なら `null`、読めないか範囲の外なら `undefined`。 */
-  function readSeconds(text: string, min: number, max: number): number | null | undefined {
-    if (text.trim() === '') return null
-    const value = Number(text.normalize('NFKC').trim())
-    if (!Number.isFinite(value) || value < min || value > max) return undefined
-    return Math.round(value * 1000) * 1000
   }
 
   let pylonValue = $derived(readSeconds(pylon, 0, 60))
@@ -205,7 +197,9 @@
       {#if mode === 'Strict'}
         <p class="muted">大会モードでは使いません。</p>
       {:else}
-        <p class="muted">空欄なら制限なし。</p>
+        <p class="muted">
+          空欄なら制限なし。最小区間タイムの目安は、その区間のいちばん速い区間タイムの 7 割です（作った後も、設定で変えられます）。
+        </p>
         <div class="segments">
           {#each segmentNames as label, i (i)}
             <label class="field inline">

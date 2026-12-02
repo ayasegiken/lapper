@@ -1,6 +1,7 @@
 <!--
   運営の画面の設定。2 つのタブに分ける。
-  - 走行セッション: 「セッション」（開く・閉じる）、見る人向けの画面へのお知らせ、エントリーリスト、運営パスコード。
+  - 走行セッション: 「セッション」（開く・閉じる）、見る人向けの画面へのお知らせ、エントリーリスト、
+    最小区間タイム（練習会モードのセッションを開いているときだけ）、運営パスコード。
     - セッションを開いている: その名前と状態（計測中・中断中）、書き出す、閉じる。ほかのセッションの操作はしない
       （開いたままでは、ほかのセッションを開けないため）。
     - どれも開いていない: 開くセッションを選んで開く・書き出す、新しいセッションを作る、読み込む、古いセッションを隠す。
@@ -15,6 +16,7 @@
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import AutoQueueSettings from './AutoQueueSettings.svelte'
+  import MinSegmentSettings from './MinSegmentSettings.svelte'
   import { closeBlocker, closeSession, openSession } from './opening'
   import SessionList from './SessionList.svelte'
   import { importSessionFile, saveSessionFile } from './sessionFile'
@@ -282,6 +284,12 @@
           </div>
           <AutoQueueSettings {session} {snapshot} />
         </section>
+        {#if session.config.mode === 'Auto'}
+          <section>
+            <h3>最小区間タイム（練習会モード）</h3>
+            <MinSegmentSettings {session} onChanged={onSessionsChanged} />
+          </section>
+        {/if}
       {/if}
       <section>
         <h3>運営パスコード</h3>

@@ -448,6 +448,15 @@ impl Store {
         Ok(())
     }
 
+    /// セッションの計測ロジックの設定を置き換える（最小区間タイムを変えたとき）。
+    pub fn set_config(&self, session: i64, config: &Config) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET config = ?2 WHERE id = ?1",
+            params![session, serde_json::to_string(config)?],
+        )?;
+        Ok(())
+    }
+
     /// セッションを一覧から隠す（`true`）か、戻す（`false`）。
     pub fn set_hidden(&self, session: i64, hidden: bool) -> Result<()> {
         if hidden {

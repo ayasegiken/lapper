@@ -12,6 +12,7 @@
 //! | POST | `/api/sessions/setup` | セッションを作る（[`SessionSetup`]。コースは標準の入力端子の割り当て） |
 //! | GET | `/api/sessions/{id}` | セッションの情報 |
 //! | PUT | `/api/sessions/{id}/hidden` | セッションを一覧から隠す・戻す（[`SetHidden`]）。開いているセッションは隠せない（409） |
+//! | PUT | `/api/sessions/{id}/min-segment` | 最小区間タイムを変える（[`SetMinSegment`] → [`SessionInfo`]）。練習会モードのセッションだけ。これまでの走行も計算し直す |
 //! | GET | `/api/sessions/{id}/export` | セッションの書き出し（[`SessionExport`]）。ファイルとして保存させる |
 //! | POST | `/api/sessions/import` | 書き出したセッションを、新しいセッションとして読み込む（[`SessionExport`] → [`SessionInfo`]） |
 //! | GET | `/api/open-session` | 開いているセッション（[`OpenSession`]） |
@@ -47,7 +48,8 @@ use crate::hub::Hub;
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry, Heartbeat,
     NewCarNumber, NewSession, Notice, OpenSession, OperatorStatus, SessionExport, SessionInfo,
-    SessionSetup, SetEntries, SetHidden, SetNotice, SetOpenSession, SetPasscode, Snapshot,
+    SessionSetup, SetEntries, SetHidden, SetMinSegment, SetNotice, SetOpenSession, SetPasscode,
+    Snapshot,
 };
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
@@ -65,6 +67,7 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
         .route("/sessions/setup", post(set_up_session))
         .route("/sessions/{id}", get(get_session))
         .route("/sessions/{id}/hidden", put(set_hidden))
+        .route("/sessions/{id}/min-segment", put(set_min_segment))
         .route("/sessions/{id}/export", get(export_session))
         .route(
             "/sessions/import",
@@ -180,6 +183,14 @@ async fn set_hidden(
     Json(body): Json<SetHidden>,
 ) -> Result<Json<SessionInfo>> {
     Ok(Json(hub.set_hidden(id, body.hidden)?))
+}
+
+async fn set_min_segment(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<SetMinSegment>,
+) -> Result<Json<SessionInfo>> {
+    Ok(Json(hub.set_min_segment(id, &body.min_segment)?))
 }
 
 async fn export_session(

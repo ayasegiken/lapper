@@ -19,6 +19,14 @@ export function parseDuration(text: string): number | null {
   return (Number(minutes ?? 0) * 60 + Number(seconds)) * 1_000_000 + Number(fraction.padEnd(6, '0'))
 }
 
+/** 設定の秒の入力（小数可、全角の数字でもよい）を、ミリ秒に丸めたマイクロ秒にする。空なら `null`、読めないか範囲の外なら `undefined`。 */
+export function readSeconds(text: string, min: number, max: number): number | null | undefined {
+  if (text.trim() === '') return null
+  const value = Number(text.normalize('NFKC').trim())
+  if (!Number.isFinite(value) || value < min || value > max) return undefined
+  return Math.round(value * 1000) * 1000
+}
+
 /** コースの時計の時刻を `時:分:秒.ミリ秒`（1 時間未満は `分:秒.ミリ秒`）にする。 */
 export function formatClock(micros: number): string {
   const ms = Math.floor(micros / 1000)

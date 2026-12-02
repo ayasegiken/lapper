@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use lapper_core::{
-    CarId, Event, MILLISECOND, Micros, PassageId, PassageSource, RunStatus, SECOND, compute,
+    CarId, Config, Event, MILLISECOND, Micros, Mode, PassageId, PassageSource, RunStatus, SECOND,
+    compute,
 };
 use tokio::sync::watch;
 
@@ -20,6 +21,7 @@ use crate::autoqueue::{self, AutoState, Picked};
 use crate::error::{Error, Result};
 use crate::numbers::{self, CarNumbers};
 use crate::passcode::Passcode;
+use crate::setup;
 use crate::store::{Loaded, Store};
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, AutoSkipped, BoxStatus, CarNumber, Entry,
@@ -70,8 +72,10 @@ struct BoxLink {
 const FAILED_PASSCODE_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Session {
-    /// 作ったときの情報。`hidden` は、作ったときか読み込んだときのもの（今の値は [`Session::hidden`]）。
-    info: SessionInfo,
+    id: i64,
+    /// セッションの情報。後から変わるのは最小区間タイムだけで、変えるのは `state` を押さえている間だけ
+    /// （押さえる順は `state` が先）。`hidden` は、作ったときか読み込んだときのもの（今の値は [`Session::hidden`]）。
+    info: RwLock<SessionInfo>,
     /// 一覧から隠したか。
     hidden: AtomicBool,
     state: Mutex<State>,
@@ -233,6 +237,24 @@ impl Hub {
         Ok(session.info())
     }
 
+    /// 最小区間タイムを変える（練習会モードのセッションだけ。値の決まりはセッションを作るときと同じ）。
+    /// これまでの走行も、新しい値で計算し直す。
+    pub fn set_min_segment(&self, id: i64, times: &[Micros]) -> Result<SessionInfo> {
+        let session = self.get(id)?;
+        let state = session.state.lock().unwrap();
+        let mut config = session.config();
+        if config.mode != Mode::Auto {
+            return Err(Error::BadRequest(
+                "minimum segment times are only for the practice mode".into(),
+            ));
+        }
+        config.min_segment = setup::min_segment(times, config.course.segments())?;
+        self.store.lock().unwrap().set_config(id, &config)?;
+        session.info.write().unwrap().config = config;
+        session.publish(&state);
+        Ok(session.info())
+    }
+
     /// セッションを書き出す（イベントのログ、エントリーリストなど、セッションを作り直せるもの全部）。
     pub fn export_session(&self, id: i64) -> Result<SessionExport> {
         let session = self.get(id)?;
@@ -323,7 +345,7 @@ impl Hub {
             if id.is_some() {
                 return Err(Error::Conflict(format!(
                     "session {} is open; close it first",
-                    session.info.id
+                    session.id
                 )));
             }
             Self::check_closable(session, state)?;
@@ -340,7 +362,7 @@ impl Hub {
     /// セッションを閉じられるか（コース上に車がいない、再出走の処理が終わっている）。
     fn check_closable(session: &Session, state: &State) -> Result<()> {
         let now = state.clock.map(|clock| clock.running());
-        let outcome = compute(&session.info.config, &state.log, now);
+        let outcome = compute(&session.config(), &state.log, now);
         let label = |run: &lapper_core::Run| match run.car {
             Some(car) => format!("#{}", state.numbers.label(car)),
             None => format!("run {}", run.id.0.0),
@@ -501,7 +523,12 @@ impl Hub {
         }
         check_penalties(&state.log, &events)?;
         check_entered_times(&state.log, &events)?;
-        check_resume(&session.info, &state.log, &events, &state.numbers)?;
+        check_resume(
+            &session.info.read().unwrap(),
+            &state.log,
+            &events,
+            &state.numbers,
+        )?;
         // 中断は開いているセッションだけ（開いていなければ、止める計測がない）
         if events
             .iter()
@@ -632,7 +659,7 @@ impl Hub {
             return Ok(());
         }
         let now = state.clock.map(|clock| clock.running());
-        let queue = compute(&session.info.config, &state.log, now).queue;
+        let queue = compute(&session.config(), &state.log, now).queue;
         let mut auto = state.auto.clone();
         let Picked {
             cars,
@@ -673,9 +700,8 @@ impl Hub {
         // 先にイベントを保存する。状態の保存の前に止まっても、この本目で入れた車は次の補充で飛ばすので二重に入らない
         let accepted = {
             let mut store = self.store.lock().unwrap();
-            let accepted =
-                store.append(session.info.id, first, AUTO_SOURCE, events, unix_millis())?;
-            store.set_auto_queue(session.info.id, &auto)?;
+            let accepted = store.append(session.id, first, AUTO_SOURCE, events, unix_millis())?;
+            store.set_auto_queue(session.id, &auto)?;
             accepted
         };
         state.log.extend(accepted);
@@ -851,8 +877,9 @@ impl Session {
         };
         let snapshot = Arc::new(calculate(&info, &state));
         Session {
+            id: info.id,
             hidden: AtomicBool::new(info.hidden),
-            info,
+            info: RwLock::new(info),
             state: Mutex::new(state),
             snapshot: watch::Sender::new(snapshot),
         }
@@ -862,13 +889,18 @@ impl Session {
     fn info(&self) -> SessionInfo {
         SessionInfo {
             hidden: self.hidden.load(Ordering::Relaxed),
-            ..self.info.clone()
+            ..self.info.read().unwrap().clone()
         }
+    }
+
+    /// 今の計測ロジックの設定。
+    fn config(&self) -> Config {
+        self.info.read().unwrap().config.clone()
     }
 
     /// 結果を計算し直し、前と変わっていれば配る。
     fn publish(&self, state: &State) {
-        let next = calculate(&self.info, state);
+        let next = calculate(&self.info.read().unwrap(), state);
         self.snapshot.send_if_modified(|current| {
             if **current == next {
                 return false;
@@ -1725,6 +1757,49 @@ mod tests {
         // 中断はそのまま
         let snapshot = hub.snapshot(id).unwrap();
         assert_eq!(snapshot.outcome.suspended_since, Some(20 * SECOND));
+    }
+
+    #[test]
+    fn min_segment_times_can_be_changed_and_recompute_the_runs() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.append(
+            id,
+            numbered(0, vec![pass(1, S, 10 * SECOND), pass(2, G, 15 * SECOND)]),
+        )
+        .unwrap();
+        let result = |hub: &Hub| hub.snapshot(id).unwrap().outcome.runs[0].result;
+        assert_eq!(result(&hub), RunResult::Time(5 * SECOND));
+
+        // 5 秒の区間は 30 秒より短いので、ゴールの通過をこの走行に割り当てなくなる
+        let info = hub.set_min_segment(id, &[30 * SECOND]).unwrap();
+        assert_eq!(info.config.min_segment, [30 * SECOND]);
+        assert_ne!(result(&hub), RunResult::Time(5 * SECOND));
+        let saved = hub.store.lock().unwrap().load_session(id).unwrap();
+        assert_eq!(saved.info.config.min_segment, [30 * SECOND]);
+
+        // 決まりに合わない値は断り、今の値はそのまま
+        for bad in [vec![-1], vec![601 * SECOND], vec![SECOND, SECOND]] {
+            assert!(matches!(
+                hub.set_min_segment(id, &bad),
+                Err(Error::BadRequest(_))
+            ));
+        }
+        assert_eq!(hub.session(id).unwrap().config.min_segment, [30 * SECOND]);
+
+        // 空にすると制限なしに戻る
+        hub.set_min_segment(id, &[]).unwrap();
+        assert_eq!(hub.session(id).unwrap().config.min_segment, [0]);
+        assert_eq!(result(&hub), RunResult::Time(5 * SECOND));
+
+        // 大会モードでは使わないので変えられない
+        let mut strict = new_session();
+        strict.config.mode = Mode::Strict;
+        let strict = hub.create_session(strict).unwrap().id;
+        assert!(matches!(
+            hub.set_min_segment(strict, &[SECOND]),
+            Err(Error::BadRequest(_))
+        ));
     }
 
     #[test]

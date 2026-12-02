@@ -46,6 +46,11 @@ export async function setHidden(session: number, hidden: boolean): Promise<Sessi
   return request('PUT', `/api/sessions/${session}/hidden`, { hidden })
 }
 
+/** 最小区間タイムを変える（練習会モードのセッションだけ。これまでの走行も計算し直す）。 */
+export async function setMinSegment(session: number, minSegment: number[]): Promise<SessionInfo> {
+  return request('PUT', `/api/sessions/${session}/min-segment`, { min_segment: minSegment })
+}
+
 /** セッションの書き出し（イベントのログ、エントリーリストなど、セッションを作り直せるもの全部）を JSON のファイルの中身として取る。 */
 export async function fetchExport(session: number): Promise<Blob> {
   const response = await fetch(`/api/sessions/${session}/export`)

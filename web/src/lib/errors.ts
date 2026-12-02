@@ -31,6 +31,12 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
     /the entry list was changed by someone else/,
     () => 'ほかの端末が先にエントリーリストを保存しました。今のリストを確かめてから、保存し直してください',
   ],
+  [/minimum segment times must be 0 to (\d+) seconds/, (max) => `最小区間タイムは 0〜${max} 秒で入れてください`],
+  [
+    /minimum segment times need 1 or (\d+) values for this course, got (\d+)/,
+    (n) => `最小区間タイムの数がコースの区間の数（${n}）と合いません`,
+  ],
+  [/minimum segment times are only for the practice mode/, () => '最小区間タイムは練習会モードのセッションでだけ使います'],
   [/session name is empty/, () => 'セッションの名前を入れてください'],
   [/session name is longer than (\d+) characters/, (max) => `セッションの名前が ${max} 文字を超えています`],
   [/car number "(.*)" is entered twice/, (number) => `#${number} がエントリーリストに 2 回あります`],
