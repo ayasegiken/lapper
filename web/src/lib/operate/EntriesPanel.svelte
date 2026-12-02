@@ -264,7 +264,7 @@
             >
           {/each}
           {#if queued.has(entry.car)}
-            <span class="badge queued">列</span>
+            <span class="badge queued">出走待ち</span>
           {:else if dns.get(entry.car)?.has(auto.heat)}
             <!-- DNS の印で分かる -->
           {:else if done}
@@ -496,7 +496,7 @@
   .label {
     white-space: nowrap;
   }
-  /* 狭い列では、走行の数と「並び済み」「飛ばした」の印（棒の位置と行の色で分かる）を省いて、名前と、列・DNS の印と操作のボタンを残す */
+  /* 狭い列では、走行の数と「並び済み」「飛ばした」の印（棒の位置と行の色で分かる）を省いて、名前と、出走待ち・DNS の印と操作のボタンを残す */
   @container (max-width: 26rem) {
     .runs,
     .badge.passed {
