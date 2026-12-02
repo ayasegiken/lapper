@@ -6,10 +6,10 @@
     - どれも開いていない: 開くセッションを選んで開く・書き出す、新しいセッションを作る、読み込む、古いセッションを隠す。
     開いているセッションはサーバーが 1 つ持ち（保存する）、計測ボックスの入力とすべての端末の画面がそれに付いていく。
     セッションは明示的に開いたときだけ開く（作っただけでは開かない）。
-  - 練習会の設定: 最小区間タイム。練習会モードのセッションを開いているときだけタブを出す。
   - お知らせ: 見る人向けの画面へのお知らせ（1 つまで。出すと前のものを上書きする）。
+  - 練習会の設定: 最小区間タイム。練習会モードのセッションを開いているときだけタブを出す。
   - セキュリティ: 運営パスコード（覚えている端末では表示できる。変える、この端末で忘れる）。
-  - 画面設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
+  - 画面の設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
 <script lang="ts">
   import { setNotice } from '../api'
@@ -187,6 +187,14 @@
       class:active={tab === 'session'}
       onclick={() => (tab = 'session')}>走行セッション</button
     >
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === 'notice'}
+      aria-controls="settings-notice"
+      class:active={tab === 'notice'}
+      onclick={() => (tab = 'notice')}>お知らせ{shown ? '（出しています）' : ''}</button
+    >
     {#if practice}
       <button
         type="button"
@@ -197,14 +205,6 @@
         onclick={() => (tab = 'practice')}>練習会の設定</button
       >
     {/if}
-    <button
-      type="button"
-      role="tab"
-      aria-selected={tab === 'notice'}
-      aria-controls="settings-notice"
-      class:active={tab === 'notice'}
-      onclick={() => (tab = 'notice')}>お知らせ{shown ? '（出しています）' : ''}</button
-    >
     <button
       type="button"
       role="tab"
@@ -219,7 +219,7 @@
       aria-selected={tab === 'screen'}
       aria-controls="settings-screen"
       class:active={tab === 'screen'}
-      onclick={() => (tab = 'screen')}>画面設定</button
+      onclick={() => (tab = 'screen')}>画面の設定</button
     >
   </div>
 
