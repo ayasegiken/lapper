@@ -51,7 +51,7 @@ pub struct Run {
     /// 確認を促す目印。
     pub flags: Vec<RunFlag>,
     /// 中断した時点でコース上にいた走行なら、その中断の時刻。再出走にした走行（[`OffCause::Suspended`]）のほか、
-    /// 中断の後のコースアウトの報告で再出走にしなかった走行も含む。
+    /// 中断の後のリタイアの報告で再出走にしなかった走行も含む。
     pub stopped_at: Option<Micros>,
 }
 
@@ -129,7 +129,7 @@ pub enum RunStatus {
 )]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum OffCause {
-    /// コースアウト / リタイアの報告による。
+    /// リタイアの報告による。
     Reported,
     /// コースが満杯のときに次の車がスタートしたので押し出した（推定）。
     PushedOut { by: RunId },
@@ -138,7 +138,7 @@ pub enum OffCause {
     /// 中断した時点でコース上にいたので、再出走にした。結果は [`RunResult::Rerun`]。
     ///
     /// `requeued` は、中断の後にその車を出走待ちの列に入れたか（再出走の処理が終わったか）。
-    /// 再出走にしないときは、コースアウトを報告する（`Reported` になり、結果は DNF）。
+    /// 再出走にしないときは、リタイアを報告する（`Reported` になり、結果は DNF）。
     Suspended { requeued: bool },
 }
 
@@ -227,7 +227,7 @@ impl Run {
         self.status.is_estimated() || !self.flags.is_empty()
     }
 
-    /// 中断で止まった走行のうち、再出走の処理（列に戻すか、コースアウトの報告で再出走にしない）が終わっていないものか。
+    /// 中断で止まった走行のうち、再出走の処理（列に戻すか、リタイアの報告で再出走にしない）が終わっていないものか。
     /// 車のない走行は、走り直す車がいないので処理は要らない。
     pub fn awaits_rerun(&self) -> bool {
         self.car.is_some()
@@ -296,7 +296,7 @@ pub enum Warning {
     UnknownPassage(PassageId),
     /// 訂正が指している走行がない（そのスタートの通過が無効にされた、走行にならなかった、など）。
     NoSuchRun(RunId),
-    /// コースアウトの報告のポジションがゴール以降。報告を無視した。
+    /// リタイアの報告のポジションがゴール以降。報告を無視した。
     InvalidReport(RunId),
     /// 出走待ちの列にいない車を外そうとした、または列の中で移そうとした（移す先の車が列にいなかった場合も）。
     NotQueued(CarId),

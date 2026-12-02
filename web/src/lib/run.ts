@@ -33,7 +33,7 @@ export function resultText(run: Run): string {
   }
 }
 
-/** 走行の状態（走行中、ゴール、コースアウトなど。推定ならそう書く）。 */
+/** 走行の状態（走行中、ゴール、リタイアなど。推定ならそう書く）。 */
 export function statusText(run: Run): string {
   const s = run.status
   switch (s.type) {
@@ -46,9 +46,9 @@ export function statusText(run: Run): string {
     case 'Off':
       switch (s.cause.type) {
         case 'Reported':
-          return 'コースアウト'
+          return 'リタイア'
         case 'PushedOut':
-          return 'コースアウト（推定: 次の車がスタート）'
+          return 'リタイア（推定: 次の車がスタート）'
         case 'TimedOut':
           return '時間切れ（推定）'
         case 'Suspended':

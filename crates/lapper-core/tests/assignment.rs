@@ -441,14 +441,14 @@ fn missed_intermediate_is_skipped_and_flagged() {
 
 #[test]
 fn late_course_out_report_reassigns_passages() {
-    // A がコースアウトしたが報告が遅れ、後続 B の通過が A に割り当てられていた。
+    // A がリタイアしたが報告が遅れ、後続 B の通過が A に割り当てられていた。
     let mut log = Log::default();
     log.queue(1, 0.0);
     log.queue(2, 0.0);
     let a = log.pass(S, 10.0);
     log.pass(I1, 30.0);
     let b = log.pass(S, 35.0);
-    // A は I1 の後でコースアウト
+    // A は I1 の後でリタイア
     log.pass(I1, 55.0);
     log.pass(I2, 75.0);
     log.pass(G, 95.0);
@@ -518,7 +518,7 @@ fn full_course_pushes_out_the_run_most_behind() {
     log.pass(I1, 20.0);
     log.pass(I2, 40.0);
     log.pass(G, 60.0);
-    // A は I1 の後でコースアウト（報告なし）
+    // A は I1 の後でリタイア（報告なし）
     let a = log.pass(S, 100.0);
     log.pass(I1, 120.0);
     let b = log.pass(S, 125.0);
@@ -656,7 +656,7 @@ fn result_does_not_depend_on_arrival_order_of_passages() {
 
 #[test]
 fn run_exceeding_max_segment_time_is_timed_out() {
-    // スタートとゴールが同じ光電管。A はコースアウトしたが報告がなく、B のスタートが A のゴールに見えてしまう。
+    // スタートとゴールが同じ光電管。A はリタイアしたが報告がなく、B のスタートが A のゴールに見えてしまう。
     let sg = GateId(0);
     let mut config = Config::new(Course::new(vec![sg, sg]).unwrap());
     config.min_segment = vec![s(40.0)];
@@ -791,7 +791,7 @@ fn strict_mode_relies_on_course_out_reports() {
     log.pass(I1, 20.0);
     let b = log.pass(S, 25.0);
     log.pass(I1, 35.0);
-    // #7 は中間 1 の後でコースアウトした。報告がないと、#8 の中間 2 とゴールを受け取ってしまう
+    // #7 は中間 1 の後でリタイアした。報告がないと、#8 の中間 2 とゴールを受け取ってしまう
     log.pass(I2, 45.0);
     log.pass(G, 55.0);
     let outcome = compute(&config, &log.events, None);
@@ -872,7 +872,7 @@ fn requeueing_or_reporting_finishes_the_rerun() {
     let a = log.pass(S, 10.0);
     let b = log.pass(S, 20.0);
     log.push(Event::Suspend { at: s(30.0) });
-    // 1 は列に戻して再出走、2 は再出走にしない（コースアウトしていた）
+    // 1 は列に戻して再出走、2 は再出走にしない（リタイアしていた）
     log.queue(3, 35.0);
     log.queue(1, 40.0);
     log.push(Event::MoveInQueue {

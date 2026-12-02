@@ -1,6 +1,6 @@
 <!--
   中断中に運営の画面の上に出す帯。中断した時点でコース上にいた車ごとに、再出走の処理をする。
-  「列に戻す」は列の先頭（先に戻した再出走の車の後ろ）に入れ、「再出走なし」はコースアウトの報告として DNF にする
+  「列に戻す」は列の先頭（先に戻した再出走の車の後ろ）に入れ、「再出走なし」はリタイアの報告として DNF にする
   （「取り消す」で報告を取り消すと、処理の前に戻る）。
   処理が終わっていない車があるうちは、再開できない（下の帯の「再開する」）。
 -->
@@ -30,7 +30,7 @@
     return run.status.type === 'Off' && run.status.cause.type === 'Suspended' && run.status.cause.requeued
   }
 
-  /** 再出走にしなかった（コースアウトを報告した）。 */
+  /** 再出走にしなかった（リタイアを報告した）。 */
   function noRerun(run: Run): boolean {
     return run.status.type === 'Off' && run.status.cause.type === 'Reported'
   }
@@ -49,7 +49,7 @@
   }
 
   function skipRerun(run: Run) {
-    if (!confirm(`${carName(run)} を再出走にせず、コースアウト（DNF）にしますか？`)) return
+    if (!confirm(`${carName(run)} を再出走にせず、リタイア（DNF）にしますか？`)) return
     sent = new Set([...sent, run.id])
     outbox.send(session.id, [
       { event: { type: 'ReportOff', run: run.id, last_position: lastPosition(run), at: 0 }, atNow: true },

@@ -8,8 +8,8 @@ A lap timing system for time trial motorsports such as dirt trial and gymkhana (
 
 | クレート | 内容 |
 |---|---|
-| [`lapper-core`](crates/lapper-core) | 計測ロジック: コース定義、通過の割り当て、中間計時、未割当の走行、ペナルティ、コースアウトの処理 |
-| [`lapper-sim`](crates/lapper-sim) | シミュレーター: 障害（反応の抜け、二重反応、誤反応、コースアウト、列の取り違え）を入れたセッションを作り、計測ロジックの結果を正解と照らし合わせる |
+| [`lapper-core`](crates/lapper-core) | 計測ロジック: コース定義、通過の割り当て、中間計時、未割当の走行、ペナルティ、リタイアの処理 |
+| [`lapper-sim`](crates/lapper-sim) | シミュレーター: 障害（反応の抜け、二重反応、誤反応、リタイア、列の取り違え）を入れたセッションを作り、計測ロジックの結果を正解と照らし合わせる |
 | [`lapper-server`](crates/lapper-server) | Web サーバー: イベントのログを SQLite に保存し、計算結果をブラウザーに SSE で配る。計測ボックスからの入力を TCP で受ける |
 | [`lapper-protocol`](crates/lapper-protocol) | 計測ボックスとサーバーのやり取りの形式 |
 | [`lapper-vbox`](crates/lapper-vbox) | 仮想の計測ボックス: キーボードの数字キーを光電管の入力に見立てて、本物と同じ形式でサーバーに送る |
@@ -81,7 +81,7 @@ cargo run --release -p lapper-vbox -- --server 127.0.0.1:4000
 計測ボックスがなくても、運営の画面（http://localhost:3000/#operate）の下の帯のボタンで、通過を記録できます。
 
 計時担当が張り付く大会では、`--strict` を付けて**大会モード**のセッションを作ると、推定をせずに通過を届いた順にそのまま割り当てます
-（誤反応は無効に、コースアウトは運営の画面の「コース上の車」で報告して直します。詳しくは [docs/timing-logic.md](docs/timing-logic.md) の「割り当て方」）。
+（誤反応は無効に、リタイアは運営の画面の「コース上の車」で報告して直します。詳しくは [docs/timing-logic.md](docs/timing-logic.md) の「割り当て方」）。
 
 ```bash
 cargo run --release -p lapper-server -- --box 127.0.0.1:4000 --new-session 大会 --strict

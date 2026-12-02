@@ -30,9 +30,9 @@ pub struct TruthRun {
     pub times: Vec<Option<Micros>>,
     /// ポジションごとの通過記録の ID。光電管が反応しなかった場合は `None`。
     pub passages: Vec<Option<PassageId>>,
-    /// コースアウトした場合、最後に通過したポジション。
+    /// リタイアした場合、最後に通過したポジション。
     pub off_after: Option<usize>,
-    /// コースアウトが報告されたか。
+    /// リタイアが報告されたか。
     pub reported: bool,
     /// 出走待ちの列に入らずにスタートしたか、列の順と入れ替わってスタートしたか。
     pub out_of_queue: bool,
@@ -53,7 +53,7 @@ impl TruthRun {
         Some((*self.times.last()?)? - self.times[0]?)
     }
 
-    /// コース上からいなくなった時刻（ゴールした時刻か、コースアウトした時刻）。
+    /// コース上からいなくなった時刻（ゴールした時刻か、リタイアした時刻）。
     fn end(&self, left_at: Micros) -> Micros {
         if self.finished() {
             self.times.last().copied().flatten().unwrap_or(left_at)
@@ -144,7 +144,7 @@ pub fn generate(scenario: &Scenario, seed: u64) -> Simulation {
             .chance(faults.course_out)
             .then(|| rng.below(positions - 1));
         let off_fraction = rng.uniform(0.2, 0.8);
-        // スターターがコースアウトに気付くまでの時間
+        // スターターがリタイアに気付くまでの時間
         let notice = seconds(rng.uniform(5.0, 20.0));
 
         let mut start = earliest;

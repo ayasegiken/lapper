@@ -1,5 +1,5 @@
 <!--
-  コース上の車。走行中の車ごとに、進むタイム（0.1 秒単位）、通過したポジションのタイム、ペナルティ、コースアウトの報告。
+  コース上の車。走行中の車ごとに、進むタイム（0.1 秒単位）、通過したポジションのタイム、ペナルティ、リタイア（DNF）の報告。
   DNF はここでは出さない（押しても車はコースに残り、後続の車の通過を受け取ってしまう）。失格はゴールの後に「最近ゴールした車」で付ける。
   先にスタートした車（先にゴールするはずの車）を上に出す。
 -->
@@ -45,7 +45,7 @@
         </div>
         <div class="actions">
           <PenaltyEditor session={session.id} {run} dnf={false} />
-          <button type="button" class="off" onclick={() => reportOff(session, run)}>コースアウト</button>
+          <button type="button" class="off" onclick={() => reportOff(session, run)}>リタイア（DNF）</button>
         </div>
       </li>
     {/each}

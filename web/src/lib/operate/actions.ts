@@ -33,11 +33,11 @@ export function enqueueChecked(session: SessionInfo, queue: number[], car: numbe
   return true
 }
 
-/** 走行中の車を、最後に通過したポジションの後でコースアウト / リタイアしたと報告する（確認あり）。報告したら `true`。 */
+/** 走行中の車を、最後に通過したポジションの後でリタイアしたと報告する（確認あり。結果は DNF）。報告したら `true`。 */
 export function reportOff(session: SessionInfo, run: Run): boolean {
   const last = lastPosition(run)
   const where = positionName(last, session.config.course.length)
-  if (!confirm(`${carName(run)} を、${where}の後でコースアウト / リタイアしたと報告しますか？`)) return false
+  if (!confirm(`${carName(run)} を、${where}の後でリタイアしたと報告しますか？\n\nコースから外し、結果は DNF になります。`)) return false
   outbox.send(session.id, [{ event: { type: 'ReportOff', run: run.id, last_position: last, at: 0 }, atNow: true }])
   return true
 }

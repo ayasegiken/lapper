@@ -11,7 +11,7 @@ use crate::generate::{Simulation, TruthRun};
 pub enum Verdict {
     /// 完走して、タイムと車が正しい。
     Correct,
-    /// コースアウトして、未完走になっている。
+    /// リタイアして、未完走になっている。
     CorrectDnf,
     /// タイム（または未完走）は正しいが、車が違う。
     WrongCar,
@@ -19,7 +19,7 @@ pub enum Verdict {
     WrongTime,
     /// 完走したが、未完走や走行中になっている。
     NoTime,
-    /// コースアウトしたのに、完走になっている。
+    /// リタイアしたのに、完走になっている。
     FalseFinish,
     /// 走行として認識されていない（スタートの反応の抜けなど）。
     Lost,
@@ -54,7 +54,7 @@ pub struct Tally {
     pub no_time: usize,
     pub false_finish: usize,
     pub lost: usize,
-    /// タイムの誤り（違うタイム、完走したのにタイムなし、コースアウトしたのに完走）のうち、確認を促す目印がなかったもの。
+    /// タイムの誤り（違うタイム、完走したのにタイムなし、リタイアしたのに完走）のうち、確認を促す目印がなかったもの。
     pub silent_time: usize,
     /// 車の誤りのうち、確認を促す目印がなかったもの。
     pub silent_car: usize,

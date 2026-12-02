@@ -50,9 +50,9 @@
       case 'NotQueued':
         return `${carLabel(w.target)} は出走待ちの列にいないので、列は変えていません（すでにスタートした、外した、など）。`
       case 'NoSuchRun':
-        return `通過記録 No.${w.target} は走行になっていないので、その走行への訂正（車番、ペナルティ、コースアウト）は効いていません。`
+        return `通過記録 No.${w.target} は走行になっていないので、その走行への訂正（車番、ペナルティ、リタイア）は効いていません。`
       case 'InvalidReport':
-        return `通過記録 No.${w.target} の走行のコースアウトの報告は、ポジションがゴール以降なので使っていません。`
+        return `通過記録 No.${w.target} の走行のリタイアの報告は、ポジションがゴール以降なので使っていません。`
       case 'UnknownPassage':
         return `通過記録 No.${w.target} はないので、無効にする・取り消す操作は効いていません。`
       case 'DuplicatePassage':

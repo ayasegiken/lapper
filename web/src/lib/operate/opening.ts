@@ -15,7 +15,7 @@ import { awaitingRerun, carName } from '../run'
 export function closeBlocker(snapshot: Snapshot): string | null {
   const running = snapshot.outcome.runs.filter((r) => r.status.type === 'Running')
   if (running.length > 0) {
-    return `コース上に車がいます（${running.map(carName).join('、')}）。ゴールするか、「コースアウト」で外してから閉じてください。`
+    return `コース上に車がいます（${running.map(carName).join('、')}）。ゴールするか、「リタイア（DNF）」で外してから閉じてください。`
   }
   const waiting = awaitingRerun(snapshot)
   if (waiting.length > 0) {

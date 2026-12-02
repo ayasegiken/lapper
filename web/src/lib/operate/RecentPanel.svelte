@@ -1,4 +1,4 @@
-<!-- 最近ゴールした車（ゴールの後にペナルティを入れる用）と、コースアウトを報告済みの車（報告の取り消し用）。 -->
+<!-- 最近ゴールした車（ゴールの後にペナルティを入れる用）と、リタイアを報告済みの車（報告の取り消し用）。 -->
 <script lang="ts">
   import type { Run } from '../bindings/Run'
   import type { SessionInfo } from '../bindings/SessionInfo'
@@ -49,7 +49,7 @@
 {/if}
 
 {#if reported.length > 0}
-  <h3>コースアウトを報告済み</h3>
+  <h3>リタイアを報告済み</h3>
   <ul>
     {#each reported as run (run.id)}
       <li>

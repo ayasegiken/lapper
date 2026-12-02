@@ -39,9 +39,9 @@ pub struct Faults {
     pub chatter: f64,
     /// 1 時間あたりの、車と関係ない誤反応の回数。
     pub noise_per_hour: f64,
-    /// 走行 1 回ごとの、コースアウトする確率。
+    /// 走行 1 回ごとの、リタイアする確率。
     pub course_out: f64,
-    /// コースアウトを報告する確率。
+    /// リタイアを報告する確率。
     pub report: f64,
     /// 出走待ちの列に入らずにスタートする確率。
     pub unqueued: f64,

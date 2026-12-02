@@ -155,7 +155,7 @@
         <legend>モード</legend>
         <label class="choice">
           <input type="radio" bind:group={mode} value="Auto" />
-          練習会モード（反応の抜けや誤反応、コースアウトを自動で推定する）
+          練習会モード（反応の抜けや誤反応、リタイアを自動で推定する）
         </label>
         <label class="choice">
           <input type="radio" bind:group={mode} value="Strict" />

@@ -216,7 +216,7 @@
       {#if session.config.mode === 'Strict'}
         <span class="mode strict" title="推定をせず、通過を届いた順にそのまま割り当てるモード">大会モード</span>
       {:else}
-        <span class="mode" title="反応の抜けや誤反応、コースアウトを自動で推定するモード">練習会モード</span>
+        <span class="mode" title="反応の抜けや誤反応、リタイアを自動で推定するモード">練習会モード</span>
       {/if}
       <span class="connection" class:ok={connection === 'open'}>
         ● {connection === 'open' ? '接続中' : connection === 'connecting' ? '接続しています' : '再接続しています'}
