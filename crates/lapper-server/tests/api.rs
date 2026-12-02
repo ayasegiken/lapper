@@ -610,3 +610,110 @@ async fn sessions_export_as_a_file_and_import_as_new_sessions() {
             .contains("invalid session export")
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn participants_register_without_the_passcode() {
+    let app = app();
+    let setup = json!({
+        "name": "練習会",
+        "mode": "Auto",
+        "intermediates": 0,
+        "same_gate": false,
+        "pylon_penalty": 5_000_000,
+        "min_segment": [],
+        "max_on_course": null,
+        "max_run_time": null,
+        "practice": {
+            "self_register": true,
+            "numbering": "Auto",
+            "first_number": 81,
+            "classes": ["N1"],
+            "full_auto": false,
+        },
+    });
+    let (status, body) = send(&app, "POST", "/api/sessions/setup", Some(setup)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let session: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let id = session.id;
+    let base = format!("/api/sessions/{id}");
+    let registration = json!({ "name": "シビック", "class": "N1" });
+
+    // 開くまでは受け付けない
+    let path = format!("{base}/registrations");
+    let (status, _) = send_as(&app, "POST", &path, Some(registration.clone()), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = send(
+        &app,
+        "PUT",
+        "/api/open-session",
+        Some(json!({ "session": id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = send_as(&app, "POST", &path, Some(registration), None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let registered: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(registered["number"], "81");
+    let token = registered["token"].as_str().unwrap();
+    let car = registered["car"].as_u64().unwrap();
+
+    // 直すのは合言葉で（パスコードは要らない）
+    let edit = format!("{base}/registrations/{car}");
+    let (status, body) = send_as(
+        &app,
+        "PUT",
+        &edit,
+        Some(json!({ "token": token, "name": "EK9", "class": "N1" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["name"],
+        "EK9"
+    );
+    let (status, _) = send_as(
+        &app,
+        "PUT",
+        &edit,
+        Some(json!({ "token": "0".repeat(32), "name": "x", "class": "N1" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 練習会の設定を変えるのは運営だけ
+    let practice = format!("{base}/practice");
+    let settings = json!({
+        "self_register": false,
+        "numbering": "Participant",
+        "first_number": null,
+        "classes": [],
+        "full_auto": true,
+    });
+    let (status, _) = send_as(&app, "PUT", &practice, Some(settings.clone()), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = send(&app, "PUT", &practice, Some(settings)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["next_auto_number"],
+        "a1"
+    );
+    let (_, body) = send(&app, "GET", &format!("{base}/snapshot"), None).await;
+    let snapshot: Snapshot = serde_json::from_slice(&body).unwrap();
+    let practice = snapshot.practice.unwrap();
+    assert!(!practice.settings.self_register);
+    assert!(practice.settings.full_auto);
+
+    // ほかのパスはこれまでどおり守る
+    let (status, _) = send_as(
+        &app,
+        "PUT",
+        &format!("{base}/entries"),
+        Some(json!({ "entries": [] })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

@@ -2,6 +2,7 @@
 //!
 //! 書き込み（GET 以外）には、運営パスコードを `Authorization: Bearer <パスコード>` で付ける（[`crate::passcode`]）。
 //! パスコードを決めるまでは、決める要求のほかはすべて 401 で断る。
+//! 参加者の自己登録（`/registrations`）だけは、パスコードなしで受け付ける（[`crate::practice`]）。
 //!
 //! | メソッド | パス | 内容 |
 //! |---|---|---|
@@ -14,6 +15,9 @@
 //! | DELETE | `/api/sessions/{id}` | セッションを消す（記録、エントリーリスト、列、車番もまとめて。元に戻せない）。開いているセッションは消せない（409） |
 //! | PUT | `/api/sessions/{id}/hidden` | セッションを一覧から隠す・戻す（[`SetHidden`]）。開いているセッションは隠せない（409） |
 //! | PUT | `/api/sessions/{id}/min-segment` | 最小区間タイムを変える（[`SetMinSegment`] → [`SessionInfo`]）。練習会モードのセッションだけ。これまでの走行も計算し直す |
+//! | PUT | `/api/sessions/{id}/practice` | 練習会の設定（自己登録とフルオート）を変える（[`PracticeSettings`] → [`Practice`]）。練習会モードのセッションだけ |
+//! | POST | `/api/sessions/{id}/registrations` | 参加者が自分で登録する（[`NewRegistration`] → [`Registered`]）。パスコードは要らない。自己登録を受け付けている、開いているセッションだけ（ほかは 409）。車番が重なれば 409 |
+//! | PUT | `/api/sessions/{id}/registrations/{car}` | 登録した端末から、エントリー名とクラスを直す（[`EditRegistration`] → [`Entry`]）。パスコードの代わりに、登録で受け取った合言葉を付ける（違えば 401） |
 //! | GET | `/api/sessions/{id}/export` | セッションの書き出し（[`SessionExport`]）。ファイルとして保存させる |
 //! | POST | `/api/sessions/import` | 書き出したセッションを、新しいセッションとして読み込む（[`SessionExport`] → [`SessionInfo`]） |
 //! | GET | `/api/open-session` | 開いているセッション（[`OpenSession`]） |
@@ -48,6 +52,7 @@ use tower_http::set_header::SetResponseHeader;
 
 use crate::error::{Error, Result};
 use crate::hub::Hub;
+use crate::practice::{EditRegistration, NewRegistration, Practice, PracticeSettings, Registered};
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry, Heartbeat,
     NewCarNumber, NewSession, Notice, OpenSession, OperatorStatus, SessionExport, SessionInfo,
@@ -71,6 +76,9 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
         .route("/sessions/{id}", get(get_session).delete(delete_session))
         .route("/sessions/{id}/hidden", put(set_hidden))
         .route("/sessions/{id}/min-segment", put(set_min_segment))
+        .route("/sessions/{id}/practice", put(set_practice))
+        .route("/sessions/{id}/registrations", post(register))
+        .route("/sessions/{id}/registrations/{car}", put(edit_registration))
         .route("/sessions/{id}/export", get(export_session))
         .route(
             "/sessions/import",
@@ -116,15 +124,32 @@ fn passcode_of(headers: &HeaderMap) -> Option<&str> {
 }
 
 /// 書き込み（GET 以外）を、運営パスコードで守る。パスコードを決める要求は、ハンドラーの中で確かめる。
+/// 参加者の自己登録は守らない（登録を受け付けているかと、直すときの合言葉は、ハンドラーの中で確かめる）。
 async fn require_operator(State(hub): State<Arc<Hub>>, request: Request, next: Next) -> Response {
     let reads = request.method() == Method::GET || request.method() == Method::HEAD;
-    if reads || request.uri().path().ends_with("/operator/passcode") {
+    if reads
+        || request.uri().path().ends_with("/operator/passcode")
+        || is_registration(request.uri().path())
+    {
         return next.run(request).await;
     }
     match hub.authorize(passcode_of(request.headers())).await {
         Ok(()) => next.run(request).await,
         Err(e) => e.into_response(),
     }
+}
+
+/// 参加者の自己登録のパス（`/sessions/{id}/registrations` と、その下の 1 つ）か。
+fn is_registration(path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let parts = match parts.first() {
+        Some(&"api") => &parts[1..],
+        _ => &parts[..],
+    };
+    matches!(
+        parts,
+        ["sessions", _, "registrations"] | ["sessions", _, "registrations", _]
+    )
 }
 
 async fn operator_status(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Json<OperatorStatus> {
@@ -170,6 +195,7 @@ async fn set_up_session(
         name: setup.name.trim().to_string(),
         config,
         gate_names: None,
+        practice: setup.practice,
     };
     Ok((StatusCode::CREATED, Json(hub.create_session(new)?)))
 }
@@ -203,6 +229,34 @@ async fn set_min_segment(
     Json(body): Json<SetMinSegment>,
 ) -> Result<Json<SessionInfo>> {
     Ok(Json(hub.set_min_segment(id, &body.min_segment)?))
+}
+
+async fn set_practice(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<PracticeSettings>,
+) -> Result<Json<Practice>> {
+    Ok(Json(hub.set_practice(id, body)?))
+}
+
+async fn register(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<NewRegistration>,
+) -> Result<(StatusCode, Json<Registered>)> {
+    Ok((StatusCode::CREATED, Json(hub.register(id, body)?)))
+}
+
+async fn edit_registration(
+    State(hub): State<Arc<Hub>>,
+    UrlPath((id, car)): UrlPath<(i64, u32)>,
+    Json(body): Json<EditRegistration>,
+) -> Result<Json<Entry>> {
+    Ok(Json(hub.edit_registration(
+        id,
+        lapper_core::CarId(car),
+        body,
+    )?))
 }
 
 async fn export_session(

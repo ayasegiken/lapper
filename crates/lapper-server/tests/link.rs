@@ -67,6 +67,7 @@ fn session(hub: &Hub) -> i64 {
         name: "box".into(),
         config: Config::new(course),
         gate_names: None,
+        practice: None,
     })
     .unwrap()
     .id

@@ -1,6 +1,7 @@
 <!--
   リザルトの「共有」の、会場での共有（QR コードの画像）。運営が保存して印刷し、本部の前などに貼る。
   - 見る人向けの画面の URL の QR と、会場の Wi-Fi に入るための QR（入れるときだけ）を 1 枚の画像にする（[`drawPoster`]）。
+    練習会で参加者の自己登録を受け付けている間は、参加登録のページ（`#register`）の URL にする（登録した後、そのままタイムと順位も見られる）。
   - URL はこの画面を開いている住所から作る。`localhost` などで開いていると、ほかの端末からは開けないので知らせる（直して使える）。
   - 上に出す文と Wi-Fi の名前・パスワードは、この端末に覚える（セッションによらず、同じ画像を使い回せるように）。
 -->
@@ -8,7 +9,7 @@
   import { saveBlob } from '../csv'
   import { drawPoster, isLocalOnly, type WifiSecurity } from '../qr'
 
-  let { active }: { active: boolean } = $props()
+  let { active, registering }: { active: boolean; registering: boolean } = $props()
 
   const KEY = 'lapper.poster'
 
@@ -29,7 +30,14 @@
   }
 
   const saved = load()
-  let url = $state(`${location.origin}/`)
+  /** 運営が直した URL（直していなければ `null`）。参加登録のページかどうかは、受け付けているかで付け替える。 */
+  let customUrl = $state<string | null>(null)
+  let url = $derived(withPage(customUrl ?? `${location.origin}/`, registering))
+
+  function withPage(text: string, register: boolean): string {
+    const base = text.split('#')[0]
+    return register ? `${base}#register` : base
+  }
   let title = $state(saved.title ?? '')
   let withWifi = $state(saved.withWifi ?? false)
   let ssid = $state(saved.ssid ?? '')
@@ -38,7 +46,9 @@
 
   let localOnly = $derived(isLocalOnly(url))
   let wifi = $derived(withWifi && ssid.trim() !== '' ? { ssid: ssid.trim(), password, security } : null)
-  let canvas = $derived(active && url.trim() !== '' ? drawPoster({ title: title.trim(), url: url.trim(), wifi }) : null)
+  let canvas = $derived(
+    active && url.trim() !== '' ? drawPoster({ title: title.trim(), url: url.trim(), wifi, register: registering }) : null,
+  )
   let preview = $derived(canvas?.toDataURL('image/png') ?? null)
 
   // 入れたものを、この端末に覚える
@@ -61,12 +71,14 @@
 <section>
   <h3>会場で見てもらう（QR コード）</h3>
   <p class="muted">
-    見る人向けの画面（出走待ち、タイム表、順位）を開く QR コードの画像を作ります。保存して印刷し、本部の前などに貼ってください。会場の Wi-Fi につながった端末で開けます。Wi-Fi に入るための QR も入れられます。
+    {registering
+      ? '参加登録のページ（登録した後、そのままタイム表と順位も見られます）を開く QR コードの画像を作ります。参加者の自己登録を受け付けている間は、こちらになります。'
+      : '見る人向けの画面（出走待ち、タイム表、順位）を開く QR コードの画像を作ります。'}保存して印刷し、本部の前などに貼ってください。会場の Wi-Fi につながった端末で開けます。Wi-Fi に入るための QR も入れられます。
   </p>
 
   <label class="text">
-    <span>見る人向けの画面の URL</span>
-    <input type="url" autocomplete="off" bind:value={url} />
+    <span>{registering ? '参加登録のページの URL' : '見る人向けの画面の URL'}</span>
+    <input type="url" autocomplete="off" value={url} oninput={(e) => (customUrl = e.currentTarget.value)} />
   </label>
   {#if localOnly}
     <p class="note" role="status">
@@ -74,8 +86,8 @@
     </p>
   {/if}
   <label class="text">
-    <span>上に出す文（大会名など。なければ「タイムはこちら」）</span>
-    <input type="text" autocomplete="off" placeholder="タイムはこちら" bind:value={title} />
+    <span>上に出す文（大会名など。なければ「{registering ? '参加登録はこちら' : 'タイムはこちら'}」）</span>
+    <input type="text" autocomplete="off" placeholder={registering ? '参加登録はこちら' : 'タイムはこちら'} bind:value={title} />
   </label>
 
   <label class="check">

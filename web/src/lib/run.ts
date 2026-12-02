@@ -258,7 +258,10 @@ export function awaitingRerun(snapshot: Snapshot): Run[] {
 export function expectedAt(snapshot: Snapshot, position: number, positions: number): string {
   if (position === 0) {
     const next = snapshot.outcome.queue[0]
-    return next == null ? '列が空（車なしで記録）' : `${carLabel(next)} の通過待機中`
+    if (next != null) return `${carLabel(next)} の通過待機中`
+    // フルオートなら、列が空でも仮の車番で記録する（車なしの走行にはならない）
+    const auto = snapshot.practice?.next_auto_number
+    return auto == null ? '列が空（車なしで記録）' : `列が空（次のスタートは ${auto} として記録）`
   }
   // 走行はスタートの時刻順なので、最初に見つかったものがいちばん先にスタートした車
   const run = snapshot.outcome.runs.find(

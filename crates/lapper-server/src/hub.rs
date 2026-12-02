@@ -5,15 +5,17 @@
 //!
 //! 自動の列入れ（[`crate::autoqueue`]）が有効なら、イベントの追記やエントリーリストの書き換えの後に、
 //! 列が足りなければ送り手 [`AUTO_SOURCE`] の `Enqueue` を追記する。
+//! 練習会のフルオート（[`crate::practice`]）が有効なら、イベントの追記の後に、列が空のままスタートした走行に
+//! 仮の車を割り当てる `SetCar` を、同じ送り手で追記する。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use lapper_core::{
-    CarId, Config, Event, MILLISECOND, Micros, Mode, PassageId, PassageSource, RunStatus, SECOND,
-    compute,
+    CarChoice, CarId, CarSource, Config, Event, MILLISECOND, Micros, Mode, PassageId,
+    PassageSource, RunId, RunStatus, SECOND, compute,
 };
 use tokio::sync::watch;
 
@@ -21,6 +23,10 @@ use crate::autoqueue::{self, AutoState, Picked};
 use crate::error::{Error, Result};
 use crate::numbers::{self, CarNumbers};
 use crate::passcode::Passcode;
+use crate::practice::{
+    self, EditRegistration, NewRegistration, Numbering, Practice, PracticeSettings, PracticeState,
+    Registered,
+};
 use crate::setup;
 use crate::store::{Loaded, Store};
 use crate::types::{
@@ -78,7 +84,7 @@ const FAILED_PASSCODE_DELAY: std::time::Duration = std::time::Duration::from_sec
 
 struct Session {
     id: i64,
-    /// セッションの情報。後から変わるのは最小区間タイムだけで、変えるのは `state` を押さえている間だけ
+    /// セッションの情報。後から変わるのは最小区間タイムだけで（練習会の設定は `state` に持つ）、変えるのは `state` を押さえている間だけ
     /// （押さえる順は `state` が先）。`hidden` は、作ったときか読み込んだときのもの（今の値は [`Session::hidden`]）。
     info: RwLock<SessionInfo>,
     /// 一覧から隠したか。
@@ -98,6 +104,8 @@ struct State {
     numbers: CarNumbers,
     /// 自動の列入れが、列にいる車を最後に飛ばしたこと。
     auto_skipped: Option<AutoSkipped>,
+    /// 練習会の自己登録とフルオート（練習会モードのセッションだけで使う）。
+    practice: PracticeState,
     /// 計測ボックスの時刻に足す時間（送り手「ボックスの ID / 起動の ID」ごと。[`Hub::box_time`]）。保存しない。
     box_offsets: BTreeMap<String, Micros>,
     /// これまでの ID は、ほかの送り手が使う予定（[`Hub::reserve_passage_ids`]）。保存しない。
@@ -196,12 +204,20 @@ impl Hub {
             .gate_names
             .unwrap_or_else(|| default_gate_names(&new.config.course));
         let created_at = unix_millis();
-        let id = self.store.lock().unwrap().create_session(
-            &new.name,
-            &new.config,
-            &gate_names,
-            created_at,
-        )?;
+        // 練習会の設定は練習会モードだけ（大会モードでは無視する）
+        let practice = match new.practice {
+            Some(settings) if new.config.mode == Mode::Auto => PracticeState {
+                settings: settings.checked()?,
+                full_auto_since: 0,
+            },
+            _ => PracticeState::default(),
+        };
+        let id = {
+            let store = self.store.lock().unwrap();
+            let id = store.create_session(&new.name, &new.config, &gate_names, created_at)?;
+            store.set_practice(id, &practice)?;
+            id
+        };
         let info = SessionInfo {
             id,
             name: new.name,
@@ -216,6 +232,7 @@ impl Hub {
             entries: Vec::new(),
             auto: AutoState::default(),
             numbers: CarNumbers::default(),
+            practice,
         }));
         self.sessions.write().unwrap().insert(id, session);
         Ok(info)
@@ -282,6 +299,119 @@ impl Hub {
         session.info.write().unwrap().config = config;
         session.publish(&state);
         Ok(session.info())
+    }
+
+    /// 練習会の設定（自己登録とフルオート）を変える（練習会モードのセッションだけ）。
+    /// 変えた後の登録とスタートにだけ効く（フルオートを入れる前の車なしの走行は、そのまま）。
+    pub fn set_practice(&self, id: i64, settings: PracticeSettings) -> Result<Practice> {
+        let settings = settings.checked()?;
+        let session = self.get(id)?;
+        let mut state = session.state.lock().unwrap();
+        if session.config().mode != Mode::Auto {
+            return Err(Error::BadRequest(
+                "practice settings are only for the practice mode".into(),
+            ));
+        }
+        let mut practice = state.practice.clone();
+        practice.change(settings, state.log.len());
+        self.store.lock().unwrap().set_practice(id, &practice)?;
+        state.practice = practice;
+        session.publish(&state);
+        Ok(state.practice.view(&state.numbers))
+    }
+
+    /// 参加者が自分の端末から登録する（練習会モードで、自己登録を受け付けている、開いているセッションだけ）。
+    /// エントリーリストの最後に足す。
+    pub fn register(&self, id: i64, registration: NewRegistration) -> Result<Registered> {
+        let session = self.get(id)?;
+        let mut state = session.state.lock().unwrap();
+        let settings = state.practice.settings.clone();
+        if session.config().mode != Mode::Auto
+            || !settings.self_register
+            || self.open_session() != Some(id)
+        {
+            return Err(Error::Conflict(format!(
+                "session {id} does not take registrations now"
+            )));
+        }
+        let name = check_registration_name(&registration.name)?;
+        let class = settings.class(&registration.class)?;
+        let number = match settings.numbering {
+            Numbering::Participant => {
+                let number = registration
+                    .number
+                    .as_deref()
+                    .ok_or_else(|| Error::BadRequest("car number is missing".into()))?;
+                let number = practice::check_participant_number(number)?;
+                if let Some(car) = state.numbers.lookup(&number)
+                    && state.entries.iter().any(|e| e.car == car)
+                {
+                    return Err(Error::Conflict(format!(
+                        "car number \"{number}\" is already entered"
+                    )));
+                }
+                number
+            }
+            Numbering::Auto => {
+                let snapshot = session.snapshot.borrow().clone();
+                let outcome = &snapshot.outcome;
+                let used: BTreeSet<CarId> = state
+                    .entries
+                    .iter()
+                    .map(|e| e.car)
+                    .chain(
+                        outcome
+                            .runs
+                            .iter()
+                            .chain(&outcome.deleted)
+                            .filter_map(|r| r.car),
+                    )
+                    .chain(outcome.queue.iter().copied())
+                    .collect();
+                practice::next_number(settings.first_number, &used)?
+            }
+        };
+        let (car, _) = self.resolve(id, &mut state, &number)?;
+        let mut entries = state.entries.clone();
+        entries.push(Entry { car, name, class });
+        let token = practice::new_token()?;
+        self.save_entries(&session, &mut state, entries)?;
+        self.store
+            .lock()
+            .unwrap()
+            .add_registration(id, car, &practice::token_hash(&token))?;
+        println!("session {id}: car {number} registered by a participant");
+        Ok(Registered { car, number, token })
+    }
+
+    /// 自己登録した端末から、エントリー名とクラスを直す（合言葉が合えば、パスコードは要らない）。
+    pub fn edit_registration(&self, id: i64, car: CarId, edit: EditRegistration) -> Result<Entry> {
+        let session = self.get(id)?;
+        let mut state = session.state.lock().unwrap();
+        let registered = self
+            .store
+            .lock()
+            .unwrap()
+            .registered_car(id, &practice::token_hash(&edit.token))?;
+        if registered != Some(car) {
+            return Err(Error::Unauthorized(
+                "this device did not register the car".into(),
+            ));
+        }
+        let name = check_registration_name(&edit.name)?;
+        let class = state.practice.settings.class(&edit.class)?;
+        let mut entries = state.entries.clone();
+        let entry = entries.iter_mut().find(|e| e.car == car).ok_or_else(|| {
+            Error::Conflict("the registered car is no longer in the entry list".into())
+        })?;
+        entry.name = name;
+        // 選べるクラスがなくなっていたら、運営が付けたクラスのままにする
+        if !state.practice.settings.classes.is_empty() {
+            entry.class = class;
+        }
+        let entry = entry.clone();
+        self.save_entries(&session, &mut state, entries)?;
+        Ok(entry)
     }
 
     /// セッションを書き出す（イベントのログ、エントリーリストなど、セッションを作り直せるもの全部）。
@@ -628,6 +758,7 @@ impl Hub {
         state.log.extend(accepted);
         if count > 0 {
             self.fill_queue(&session, &mut state)?;
+            self.assign_auto_cars(&session, &mut state)?;
         }
         if count > 0 || stamped {
             session.publish(&state);
@@ -696,18 +827,28 @@ impl Hub {
                 class: input.class,
             });
         }
+        self.save_entries(&session, &mut state, entries)
+    }
+
+    /// エントリーリストを置き換えて保存し、自動の列入れの次の車を動かして、列を補充する。
+    fn save_entries(
+        &self,
+        session: &Session,
+        state: &mut State,
+        entries: Vec<Entry>,
+    ) -> Result<Vec<Entry>> {
         let entries = autoqueue::normalize(entries)?;
         let mut auto = state.auto.clone();
         auto.remap(&state.entries, &entries);
         {
             let mut store = self.store.lock().unwrap();
-            store.set_entries(id, &entries)?;
-            store.set_auto_queue(id, &auto)?;
+            store.set_entries(session.id, &entries)?;
+            store.set_auto_queue(session.id, &auto)?;
         }
         state.entries = entries.clone();
         state.auto = auto;
-        self.fill_queue(&session, &mut state)?;
-        session.publish(&state);
+        self.fill_queue(session, state)?;
+        session.publish(state);
         Ok(entries)
     }
 
@@ -777,6 +918,77 @@ impl Hub {
         };
         state.log.extend(accepted);
         state.auto = auto;
+        Ok(())
+    }
+
+    /// フルオートなら、列が空のままスタートした走行（フルオートを入れた後に届いたスタートで、車をまだ誰も指定していないもの）に、
+    /// 仮の車（`a1`, `a2`, …）を割り当てる。割り当ては `SetCar` として送り手 [`AUTO_SOURCE`] で追記する。
+    fn assign_auto_cars(&self, session: &Session, state: &mut State) -> Result<()> {
+        let config = session.config();
+        if config.mode != Mode::Auto || !state.practice.settings.full_auto {
+            return Ok(());
+        }
+        let since = state.practice.full_auto_since.min(state.log.len());
+        let new_starts: BTreeSet<PassageId> = state.log[since..]
+            .iter()
+            .filter_map(|event| match event {
+                Event::Passage(passage) => Some(passage.id),
+                _ => None,
+            })
+            .collect();
+        if new_starts.is_empty() {
+            return Ok(());
+        }
+        // 運営が一度でも車を指定した（車なし、自動に戻す、を含む）走行には触れない
+        let chosen: BTreeSet<RunId> = state
+            .log
+            .iter()
+            .filter_map(|event| match event {
+                Event::SetCar { run, .. } => Some(*run),
+                _ => None,
+            })
+            .collect();
+        let now = state.clock.map(|clock| clock.running());
+        let runs: Vec<RunId> = compute(&config, &state.log, now)
+            .runs
+            .iter()
+            .filter(|run| {
+                run.car_source == CarSource::Unassigned
+                    && new_starts.contains(&run.id.0)
+                    && !chosen.contains(&run.id)
+            })
+            .map(|run| run.id)
+            .collect();
+        if runs.is_empty() {
+            return Ok(());
+        }
+        let first = state.log.len();
+        let mut events = Vec::with_capacity(runs.len());
+        for (i, run) in runs.into_iter().enumerate() {
+            let number = practice::next_auto_number(&state.numbers);
+            let (car, _) = self.resolve(session.id, state, &number)?;
+            events.push(NumberedEvent {
+                // 送り手の中での番号はログでの位置にする（自動の列入れと同じ）
+                seq: (first + i) as u64,
+                event: Event::SetCar {
+                    run,
+                    car: CarChoice::Car(car),
+                },
+                at_now: false,
+                new_id: false,
+                age_ms: 0,
+                penalty_before: None,
+                time_before: None,
+            });
+        }
+        let accepted = self.store.lock().unwrap().append(
+            session.id,
+            first,
+            AUTO_SOURCE,
+            events,
+            unix_millis(),
+        )?;
+        state.log.extend(accepted);
         Ok(())
     }
 
@@ -935,6 +1147,7 @@ impl Session {
             entries,
             auto,
             numbers,
+            practice,
         } = loaded;
         let state = State {
             log,
@@ -943,6 +1156,7 @@ impl Session {
             auto,
             numbers,
             auto_skipped: None,
+            practice,
             box_offsets: BTreeMap::new(),
             reserved_passage_id: 0,
         };
@@ -1170,7 +1384,23 @@ fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
         auto_queue: state.auto.view(&state.entries, &state.log),
         auto_skipped: state.auto_skipped.clone(),
         numbers: state.numbers.list(),
+        practice: (info.config.mode == Mode::Auto).then(|| state.practice.view(&state.numbers)),
     }
+}
+
+/// 自己登録のエントリー名を確かめる（空でなく、長すぎない）。前後の空白を除いたものを返す。
+fn check_registration_name(name: &str) -> Result<String> {
+    use crate::types::MAX_ENTRY_TEXT;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::BadRequest("entry name is empty".into()));
+    }
+    if name.chars().count() > MAX_ENTRY_TEXT {
+        return Err(Error::BadRequest(format!(
+            "entry name is longer than {MAX_ENTRY_TEXT} characters"
+        )));
+    }
+    Ok(name.to_string())
 }
 
 /// エントリーリストの車番を確かめる（重なり、長さ）。名前とクラスの前後の空白を除く。
@@ -1286,6 +1516,14 @@ fn check_export(export: &SessionExport) -> Result<()> {
     if auto.heat == 0 || auto.next_index > entries.len() || auto.heat_start > export.events.len() {
         return Err(Error::BadRequest("auto queue state is out of range".into()));
     }
+    let practice = &export.practice;
+    if practice.settings.clone().checked()? != practice.settings
+        || practice.full_auto_since > export.events.len()
+    {
+        return Err(Error::BadRequest(
+            "practice settings are out of range".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -1312,6 +1550,7 @@ mod tests {
             name: "test".into(),
             config,
             gate_names: None,
+            practice: None,
         }
     }
 
@@ -2619,6 +2858,328 @@ mod tests {
             hub.set_open_session(None),
             Err(Error::Conflict(_))
         ));
+    }
+
+    fn practice(settings: PracticeSettings) -> NewSession {
+        NewSession {
+            practice: Some(settings),
+            ..new_session()
+        }
+    }
+
+    fn label(hub: &Hub, id: i64, car: Option<CarId>) -> Option<String> {
+        let snapshot = hub.snapshot(id).unwrap();
+        car.map(|car| {
+            snapshot
+                .numbers
+                .iter()
+                .find(|n| n.car == car)
+                .map_or(car.0.to_string(), |n| n.number.clone())
+        })
+    }
+
+    #[test]
+    fn full_auto_gives_starts_without_a_car_numbers_from_a1() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub
+            .create_session(practice(PracticeSettings {
+                full_auto: true,
+                ..Default::default()
+            }))
+            .unwrap()
+            .id;
+        let practice = hub.snapshot(id).unwrap().practice.clone().unwrap();
+        assert_eq!(practice.next_auto_number.as_deref(), Some("a1"));
+        // 列にいる車はその車、空なら a1、a2
+        hub.append(
+            id,
+            numbered(
+                0,
+                vec![
+                    Event::Enqueue {
+                        car: CarId(7),
+                        at: 0,
+                    },
+                    pass(1, S, SECOND),
+                    pass(2, S, 2 * SECOND),
+                    pass(3, S, 3 * SECOND),
+                ],
+            ),
+        )
+        .unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        let cars: Vec<_> = snapshot
+            .outcome
+            .runs
+            .iter()
+            .map(|r| label(&hub, id, r.car))
+            .collect();
+        assert_eq!(
+            cars,
+            [Some("7".into()), Some("a1".into()), Some("a2".into())]
+        );
+        assert_eq!(
+            snapshot
+                .practice
+                .as_ref()
+                .unwrap()
+                .next_auto_number
+                .as_deref(),
+            Some("a3")
+        );
+        // 送り直しても、割り当ては増えない
+        let events = snapshot.events;
+        hub.append(id, numbered(3, vec![pass(3, S, 3 * SECOND)]))
+            .unwrap();
+        assert_eq!(hub.snapshot(id).unwrap().events, events);
+
+        // 運営が車なしにした走行には、もう触れない
+        hub.append(
+            id,
+            numbered(
+                4,
+                vec![
+                    Event::SetCar {
+                        run: RunId(PassageId(2)),
+                        car: CarChoice::NoCar,
+                    },
+                    pass(4, S, 4 * SECOND),
+                ],
+            ),
+        )
+        .unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        let cars: Vec<_> = snapshot
+            .outcome
+            .runs
+            .iter()
+            .map(|r| label(&hub, id, r.car))
+            .collect();
+        assert_eq!(
+            cars,
+            [Some("7".into()), None, Some("a2".into()), Some("a3".into())]
+        );
+
+        // 切ると車なし、入れ直すとそれより後のスタートだけ
+        let off = PracticeSettings::default();
+        hub.set_practice(id, off).unwrap();
+        hub.append(id, numbered(6, vec![pass(5, S, 5 * SECOND)]))
+            .unwrap();
+        let on = hub
+            .set_practice(
+                id,
+                PracticeSettings {
+                    full_auto: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(on.next_auto_number.as_deref(), Some("a4"));
+        hub.append(id, numbered(7, vec![pass(6, S, 6 * SECOND)]))
+            .unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        let last: Vec<_> = snapshot.outcome.runs[4..]
+            .iter()
+            .map(|r| label(&hub, id, r.car))
+            .collect();
+        assert_eq!(last, [None, Some("a4".into())]);
+    }
+
+    #[test]
+    fn full_auto_is_only_for_the_practice_mode() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let mut new = practice(PracticeSettings {
+            full_auto: true,
+            ..Default::default()
+        });
+        new.config.mode = Mode::Strict;
+        let id = hub.create_session(new).unwrap().id;
+        assert_eq!(hub.snapshot(id).unwrap().practice, None);
+        hub.append(id, numbered(0, vec![pass(1, S, SECOND)]))
+            .unwrap();
+        assert_eq!(hub.snapshot(id).unwrap().outcome.runs[0].car, None);
+        assert!(matches!(
+            hub.set_practice(id, PracticeSettings::default()),
+            Err(Error::BadRequest(_))
+        ));
+    }
+
+    fn registration(number: Option<&str>, name: &str, class: &str) -> NewRegistration {
+        NewRegistration {
+            number: number.map(Into::into),
+            name: name.into(),
+            class: class.into(),
+        }
+    }
+
+    #[test]
+    fn participants_register_only_while_registration_is_open() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let settings = PracticeSettings {
+            self_register: true,
+            first_number: Some(81),
+            classes: vec!["N1".into(), "SA".into()],
+            ..Default::default()
+        };
+        let id = hub.create_session(practice(settings.clone())).unwrap().id;
+        // 開いていなければ断る
+        assert!(matches!(
+            hub.register(id, registration(None, "シビック", "N1")),
+            Err(Error::Conflict(_))
+        ));
+        hub.set_open_session(Some(id)).unwrap();
+        hub.set_entries(id, vec![input("81")]).unwrap();
+        let first = hub
+            .register(id, registration(Some("5"), " シビック ", "N1"))
+            .unwrap();
+        assert_eq!(first.number, "82", "the given number is ignored");
+        let second = hub
+            .register(id, registration(None, "インテ", ""))
+            .unwrap_err();
+        assert!(
+            matches!(second, Error::BadRequest(_)),
+            "class not in the list"
+        );
+        assert!(matches!(
+            hub.register(id, registration(None, " ", "SA")),
+            Err(Error::BadRequest(_))
+        ));
+        let entries = hub.snapshot(id).unwrap().entries.clone();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1].car, CarId(82));
+        assert_eq!(entries[1].name, "シビック");
+        assert_eq!(entries[1].class, "N1");
+
+        // 自分で入れる: 重なる車番と、仮の車番の形は断る
+        hub.set_practice(
+            id,
+            PracticeSettings {
+                numbering: Numbering::Participant,
+                ..settings.clone()
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            hub.register(id, registration(Some("82"), "x", "SA")),
+            Err(Error::Conflict(_))
+        ));
+        assert!(matches!(
+            hub.register(id, registration(Some("a1"), "x", "SA")),
+            Err(Error::BadRequest(_))
+        ));
+        assert!(matches!(
+            hub.register(id, registration(None, "x", "SA")),
+            Err(Error::BadRequest(_))
+        ));
+        let third = hub
+            .register(id, registration(Some("12A"), "ロードスター", "SA"))
+            .unwrap();
+        assert_eq!(third.number, "12A");
+
+        // 登録した端末だけが直せる
+        let edit = |token: &str, name: &str| EditRegistration {
+            token: token.into(),
+            name: name.into(),
+            class: "SA".into(),
+        };
+        let entry = hub
+            .edit_registration(id, first.car, edit(&first.token, "シビック EK9"))
+            .unwrap();
+        assert_eq!(entry.name, "シビック EK9");
+        assert_eq!(entry.class, "SA");
+        assert!(matches!(
+            hub.edit_registration(id, first.car, edit(&third.token, "x")),
+            Err(Error::Unauthorized(_))
+        ));
+        assert!(matches!(
+            hub.edit_registration(id, CarId(81), edit(&first.token, "x")),
+            Err(Error::Unauthorized(_))
+        ));
+
+        // 受け付けをやめると断る（直すのはできる）
+        hub.set_practice(id, PracticeSettings::default()).unwrap();
+        assert!(matches!(
+            hub.register(id, registration(None, "x", "")),
+            Err(Error::Conflict(_))
+        ));
+        hub.edit_registration(id, first.car, edit(&first.token, "EK9"))
+            .unwrap();
+        let entries = &hub.snapshot(id).unwrap().entries;
+        assert_eq!(entries[1].name, "EK9");
+        assert_eq!(entries[1].class, "SA", "no class list: the class stays");
+    }
+
+    #[test]
+    fn registered_cars_join_the_auto_queue() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub
+            .create_session(practice(PracticeSettings {
+                self_register: true,
+                ..Default::default()
+            }))
+            .unwrap()
+            .id;
+        hub.set_open_session(Some(id)).unwrap();
+        hub.change_auto_queue(id, AutoQueueChange::SetEnabled { enabled: true })
+            .unwrap();
+        let registered = hub
+            .register(id, registration(None, "シビック", ""))
+            .unwrap();
+        assert_eq!(registered.number, "1");
+        assert_eq!(hub.snapshot(id).unwrap().outcome.queue, [CarId(1)]);
+    }
+
+    #[test]
+    fn practice_settings_survive_a_restart_and_an_export() {
+        let path =
+            std::env::temp_dir().join(format!("lapper-hub-practice-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let settings = PracticeSettings {
+            self_register: true,
+            full_auto: true,
+            classes: vec!["N1".into()],
+            ..Default::default()
+        };
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        let id = hub.create_session(practice(settings.clone())).unwrap().id;
+        hub.set_open_session(Some(id)).unwrap();
+        let registered = hub
+            .register(id, registration(None, "シビック", "N1"))
+            .unwrap();
+        drop(hub);
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        let practice = hub.snapshot(id).unwrap().practice.clone().unwrap();
+        assert_eq!(practice.settings, settings);
+        hub.edit_registration(
+            id,
+            registered.car,
+            EditRegistration {
+                token: registered.token.clone(),
+                name: "EK9".into(),
+                class: "N1".into(),
+            },
+        )
+        .unwrap();
+        let imported = hub.import_session(hub.export_session(id).unwrap()).unwrap();
+        let practice = hub.snapshot(imported.id).unwrap().practice.clone().unwrap();
+        assert_eq!(practice.settings, settings);
+        // 合言葉は書き出さない
+        assert!(matches!(
+            hub.edit_registration(
+                imported.id,
+                registered.car,
+                EditRegistration {
+                    token: registered.token,
+                    name: "x".into(),
+                    class: "N1".into(),
+                },
+            ),
+            Err(Error::Unauthorized(_))
+        ));
+        drop(hub);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
     }
 
     #[test]

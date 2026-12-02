@@ -4,6 +4,7 @@ import type { AutoSkipped } from "./AutoSkipped";
 import type { CarNumber } from "./CarNumber";
 import type { Entry } from "./Entry";
 import type { Outcome } from "./Outcome";
+import type { Practice } from "./Practice";
 import type { Standing } from "./Standing";
 
 /**
@@ -29,4 +30,8 @@ auto_skipped: AutoSkipped | null,
 /**
  * 数字だけでない車番と車の対応（[`crate::numbers`]）。ここにない車の車番は、車の数そのもの。
  */
-numbers: Array<CarNumber>, };
+numbers: Array<CarNumber>, 
+/**
+ * 練習会の自己登録とフルオート（[`crate::practice`]）。大会モードのセッションなら `None`。
+ */
+practice: Practice | null, };

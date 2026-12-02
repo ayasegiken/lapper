@@ -132,7 +132,10 @@
 
 {#if operating}
   {#if queue.length === 0}
-    <p class="empty">出走待ちの車はありません。</p>
+    <p class="empty">
+      出走待ちの車はありません。{#if snapshot.practice?.next_auto_number}フルオートなので、次のスタートは
+        {snapshot.practice.next_auto_number} として記録します。{/if}
+    </p>
   {:else}
     <ol class="rows" class:dragging={drag !== null} bind:this={list}>
       {#each queue as car, i (i)}

@@ -53,10 +53,12 @@ const FONT = '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu 
 export interface Poster {
   /** 上に大きく出す文（大会名など）。 */
   title: string
-  /** 見る人向けの画面の URL。 */
+  /** 見る人向けの画面（か参加登録のページ）の URL。 */
   url: string
   /** 会場の Wi-Fi（出さないなら `null`）。 */
   wifi: Wifi | null
+  /** URL が参加登録のページ（練習会で自己登録を受け付けている間）なら `true`。見出しをそれに合わせる。 */
+  register?: boolean
 }
 
 /** 貼り出す画像を描く。 */
@@ -72,7 +74,7 @@ export function drawPoster(poster: Poster): HTMLCanvasElement {
   ctx.textBaseline = 'top'
 
   let y = 90
-  y = text(ctx, poster.title || 'タイムはこちら', 64, 'bold', y, WIDTH - 160) + 24
+  y = text(ctx, poster.title || (poster.register ? '参加登録はこちら' : 'タイムはこちら'), 64, 'bold', y, WIDTH - 160) + 24
   y = text(ctx, 'スマートフォンのカメラで読み取ってください', 36, 'normal', y, WIDTH - 160) + 50
 
   const steps: { label: string; qr: string; lines: string[] }[] = []
@@ -82,7 +84,7 @@ export function drawPoster(poster: Poster): HTMLCanvasElement {
     steps.push({ label: '① 会場の Wi-Fi につなぐ', qr: wifiText(poster.wifi), lines })
   }
   steps.push({
-    label: poster.wifi ? '② タイムと順位を見る' : 'タイムと順位を見る',
+    label: `${poster.wifi ? '② ' : ''}${poster.register ? '参加登録をする（タイムと順位も見られます）' : 'タイムと順位を見る'}`,
     qr: poster.url,
     lines: [poster.url],
   })

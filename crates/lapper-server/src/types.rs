@@ -45,6 +45,10 @@ pub struct NewSession {
     /// ゲートの表示名。省略するとコースから決める（[`default_gate_names`]）。
     #[serde(default)]
     pub gate_names: Option<BTreeMap<GateId, String>>,
+    /// 練習会の設定（[`crate::practice`]。練習会モードだけ）。省略すると、自己登録もフルオートもなし。
+    #[serde(default)]
+    #[ts(optional)]
+    pub practice: Option<crate::practice::PracticeSettings>,
 }
 
 /// 画面やコマンドで決めるセッションの設定。コースは計測ボックスの標準の入力端子の割り当てで作る（[`crate::setup`]）。
@@ -66,6 +70,10 @@ pub struct SessionSetup {
     pub max_on_course: Option<usize>,
     /// 最大走行時間（練習会モードで使う）。`None` なら制限なし。
     pub max_run_time: Option<Micros>,
+    /// 練習会の設定（[`crate::practice`]。練習会モードだけ）。省略すると、自己登録もフルオートもなし。
+    #[serde(default)]
+    #[ts(optional)]
+    pub practice: Option<crate::practice::PracticeSettings>,
 }
 
 /// イベントを追記する要求。
@@ -283,6 +291,8 @@ pub struct Snapshot {
     pub auto_skipped: Option<AutoSkipped>,
     /// 数字だけでない車番と車の対応（[`crate::numbers`]）。ここにない車の車番は、車の数そのもの。
     pub numbers: Vec<CarNumber>,
+    /// 練習会の自己登録とフルオート（[`crate::practice`]）。大会モードのセッションなら `None`。
+    pub practice: Option<crate::practice::Practice>,
 }
 
 /// 自動の列入れが、この本目ですでに列に入れた車を飛ばしたこと（「ここから」をその車より上に置いたまま補充した）。
@@ -461,6 +471,10 @@ pub struct SessionExport {
     /// 数字だけでない車番と、割り当てた車。
     pub car_numbers: Vec<CarNumber>,
     pub auto_queue: crate::autoqueue::AutoState,
+    /// 練習会の設定と状態（[`crate::practice`]）。前に書き出したファイルにはないので、なければ既定（自己登録もフルオートもなし）。
+    /// 自己登録の合言葉は書き出さない（読み込んだセッションでは、登録した端末から直せない）。
+    #[serde(default)]
+    pub practice: crate::practice::PracticeState,
 }
 
 /// 書き出したイベント。送り手と、送り手が付けた番号、サーバーが受け取った時刻を含む。

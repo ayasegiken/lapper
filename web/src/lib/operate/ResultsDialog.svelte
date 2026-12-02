@@ -6,7 +6,7 @@
       ヘッダーとフッターの文は、この端末に覚える（初めてならヘッダーはセッションの名前）。
   - 共有
     - インターネットで見てもらう: 今の順位とタイム表を Google スプレッドシートに送る（[`SharePanel`]）。
-    - 会場で見てもらう: 見る人向けの画面と会場の Wi-Fi の QR コードの画像（[`PosterPanel`]）。
+    - 会場で見てもらう: 見る人向けの画面（自己登録を受け付けている間は参加登録のページ）と会場の Wi-Fi の QR コードの画像（[`PosterPanel`]）。
   計測中でも、そのときの結果で作れる。開いているセッションのものだけ（ほかのセッションは、開いてから）。
 -->
 <script lang="ts">
@@ -113,7 +113,7 @@
   {#if tab === 'share'}
     <div id="results-share" role="tabpanel">
       <SharePanel {session} {snapshot} active={open && tab === 'share'} />
-      <PosterPanel active={open && tab === 'share'} />
+      <PosterPanel active={open && tab === 'share'} registering={snapshot.practice?.settings.self_register ?? false} />
     </div>
   {:else}
     <div id="results-output" role="tabpanel">

@@ -14,6 +14,7 @@ use crate::autoqueue::AutoState;
 use crate::error::{Error, Result};
 use crate::numbers::CarNumbers;
 use crate::passcode::Passcode;
+use crate::practice::PracticeState;
 use crate::types::{
     EXPORT_FORMAT, EXPORT_VERSION, Entry, ExportedEvent, Notice, NumberedEvent, SessionExport,
     SessionInfo,
@@ -26,6 +27,7 @@ pub struct Loaded {
     pub entries: Vec<Entry>,
     pub auto: AutoState,
     pub numbers: CarNumbers,
+    pub practice: PracticeState,
 }
 
 /// データベースの形式の版（`PRAGMA user_version`）。形式を変えたら上げる。
@@ -41,7 +43,8 @@ pub struct Loaded {
 ///   ログの `Close` と `Reopen` を同じ時刻の `Resume` に置き換えて移れる。[`RETIRED_TO_RESUME`]）
 /// - 8: 見る人向けの画面へのお知らせを足した（1〜7 からは、7 への移り方に表を足すだけ）
 /// - 9: 消したセッションの ID と、結果の共有先を足した（1〜8 からは、7 への移り方に表を足すだけ）
-pub const VERSION: i64 = 9;
+/// - 10: 練習会の設定（自己登録とフルオート）と、自己登録した車を足した（1〜9 からは、7 への移り方に表を足すだけ）
+pub const VERSION: i64 = 10;
 
 /// 版 7 でなくしたイベント（セッションの終了と開き直し）を置き換える SQL の条件と式。ログの位置（連番）と送り手の番号を
 /// 変えないよう、消さずに同じ時刻の `Resume` にする（中断していなければ何もしない。中断していれば、終了と同じく中断を
@@ -121,6 +124,17 @@ CREATE TABLE IF NOT EXISTS deleted_session_id (
 CREATE TABLE IF NOT EXISTS share_target (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ（決めていなければ行がない）
     url       TEXT    NOT NULL -- 結果を送る先（Google スプレッドシートに付けた Apps Script のウェブアプリの URL）
+);
+CREATE TABLE IF NOT EXISTS practice (
+    session_id      INTEGER PRIMARY KEY REFERENCES sessions (id),
+    settings        TEXT    NOT NULL, -- crate::practice::PracticeSettings の JSON
+    full_auto_since INTEGER NOT NULL  -- 最後にフルオートを入れたときのログの長さ
+);
+CREATE TABLE IF NOT EXISTS registrations (
+    session_id INTEGER NOT NULL REFERENCES sessions (id),
+    car        INTEGER NOT NULL, -- 参加者が自己登録した車
+    token_hash TEXT    NOT NULL, -- 登録した端末に渡した合言葉の SHA-256（16 進）
+    PRIMARY KEY (session_id, car)
 );
 ";
 
@@ -305,6 +319,7 @@ impl Store {
             entries: self.entries(id)?,
             auto: self.auto_queue(id)?,
             numbers: self.car_numbers(id)?,
+            practice: self.practice(id)?,
         })
     }
 
@@ -375,6 +390,7 @@ impl Store {
             entries: self.entries(id)?,
             car_numbers: self.car_numbers(id)?.list(),
             auto_queue: self.auto_queue(id)?,
+            practice: self.practice(id)?,
         })
     }
 
@@ -442,6 +458,15 @@ impl Store {
                     auto.heat_start as i64
                 ],
             )?;
+            let practice = &export.practice;
+            tx.execute(
+                "INSERT INTO practice (session_id, settings, full_auto_since) VALUES (?1, ?2, ?3)",
+                params![
+                    id,
+                    serde_json::to_string(&practice.settings)?,
+                    practice.full_auto_since as i64
+                ],
+            )?;
         }
         tx.commit()?;
         Ok(id)
@@ -493,7 +518,7 @@ impl Store {
         Ok(())
     }
 
-    /// セッションを消す（イベントのログ、エントリーリスト、自動の列入れ、車番、隠した印もまとめて）。
+    /// セッションを消す（イベントのログ、エントリーリスト、自動の列入れ、車番、隠した印、練習会の設定と自己登録もまとめて）。
     /// すべて消すか、何も消さない。開いているかは呼ぶ側が確かめる。消した ID は使い回さない。
     pub fn delete_session(&mut self, session: i64) -> Result<()> {
         let tx = self.conn.transaction()?;
@@ -503,6 +528,8 @@ impl Store {
             "auto_queue",
             "car_numbers",
             "hidden_sessions",
+            "practice",
+            "registrations",
         ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE session_id = ?1"),
@@ -623,6 +650,61 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// 練習会の設定と状態を保存する。
+    pub fn set_practice(&self, session: i64, practice: &PracticeState) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO practice (session_id, settings, full_auto_since) VALUES (?1, ?2, ?3)
+             ON CONFLICT (session_id) DO UPDATE SET
+                 settings = excluded.settings, full_auto_since = excluded.full_auto_since",
+            params![
+                session,
+                serde_json::to_string(&practice.settings)?,
+                practice.full_auto_since as i64
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn practice(&self, session: i64) -> Result<PracticeState> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT settings, full_auto_since FROM practice WHERE session_id = ?1",
+                [session],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        Ok(match row {
+            Some((settings, since)) => PracticeState {
+                settings: serde_json::from_str(&settings)?,
+                full_auto_since: since as usize,
+            },
+            None => PracticeState::default(),
+        })
+    }
+
+    /// 自己登録した車と、その端末に渡した合言葉のハッシュを保存する。
+    pub fn add_registration(&self, session: i64, car: CarId, token_hash: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO registrations (session_id, car, token_hash) VALUES (?1, ?2, ?3)
+             ON CONFLICT (session_id, car) DO UPDATE SET token_hash = excluded.token_hash",
+            params![session, car.0, token_hash],
+        )?;
+        Ok(())
+    }
+
+    /// 合言葉のハッシュで登録した車を引く。なければ `None`。
+    pub fn registered_car(&self, session: i64, token_hash: &str) -> Result<Option<CarId>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT car FROM registrations WHERE session_id = ?1 AND token_hash = ?2",
+                params![session, token_hash],
+                |row| Ok(CarId(row.get(0)?)),
+            )
+            .optional()?)
     }
 
     fn entries(&self, session: i64) -> Result<Vec<Entry>> {
@@ -892,6 +974,39 @@ mod tests {
     }
 
     #[test]
+    fn version_9_databases_get_the_practice_tables() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            SCHEMA
+                .split("CREATE TABLE IF NOT EXISTS practice")
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 9).unwrap();
+        let store = Store::init(conn).unwrap();
+        let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
+        let id = store
+            .create_session("s", &config, &BTreeMap::new(), 0)
+            .unwrap();
+        assert_eq!(store.practice(id).unwrap(), PracticeState::default());
+        let practice = PracticeState {
+            settings: crate::practice::PracticeSettings {
+                self_register: true,
+                full_auto: true,
+                classes: vec!["N1".into()],
+                ..Default::default()
+            },
+            full_auto_since: 3,
+        };
+        store.set_practice(id, &practice).unwrap();
+        assert_eq!(store.practice(id).unwrap(), practice);
+        store.add_registration(id, CarId(81), "h1").unwrap();
+        assert_eq!(store.registered_car(id, "h1").unwrap(), Some(CarId(81)));
+        assert_eq!(store.registered_car(id, "h2").unwrap(), None);
+    }
+
+    #[test]
     fn deleting_a_session_removes_everything_and_its_id_is_not_reused() {
         let mut store = Store::open_in_memory().unwrap();
         let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
@@ -933,6 +1048,10 @@ mod tests {
             .add_car_number(second, "12A", CarId(crate::numbers::LABELED_BASE))
             .unwrap();
         store.set_hidden(second, true).unwrap();
+        store
+            .set_practice(second, &PracticeState::default())
+            .unwrap();
+        store.add_registration(second, CarId(7), "hash").unwrap();
 
         store.delete_session(second).unwrap();
         let ids: Vec<i64> = store.load().unwrap().iter().map(|l| l.info.id).collect();
@@ -943,6 +1062,8 @@ mod tests {
             "auto_queue",
             "car_numbers",
             "hidden_sessions",
+            "practice",
+            "registrations",
         ] {
             let rows: i64 = store
                 .conn

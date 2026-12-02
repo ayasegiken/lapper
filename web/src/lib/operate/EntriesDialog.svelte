@@ -4,6 +4,7 @@
   読み取った結果を確かめて、今の表と置き換えるか後ろに足す。「保存」でリスト全体を置き換える（並びがエントリー順になる）。
   開いたときのリストを `before` に付けて保存する。開いている間にほかの端末が保存したら、そう出す（「読み直す」でその内容から
   始め直せる）。そのまま保存するときは、ほかの端末の変更を捨てることを確かめる。確かめる前に保存されたら、サーバーが断る。
+  練習会で参加者が自己登録した車のように、リストの最後に足されただけなら、それをこの表の最後に足せる（この表の変更は残る）。
 -->
 <script lang="ts">
   import { fetchSessions, fetchSnapshot, putEntries } from '../api'
@@ -60,6 +61,15 @@
   let seen = $state.raw<Entry[]>([])
   /** 開いている間に、ほかの端末がエントリーリストを保存したか。 */
   let changed = $derived(JSON.stringify(snapshot.entries) !== JSON.stringify(seen))
+  /**
+   * 開いている間の変化が、リストの最後に車が足されただけ（参加者の自己登録など）なら、足された車（この表に足せる）。
+   * ほかの変化（ほかの端末の保存）が混ざっていれば `null`。
+   */
+  let appended = $derived.by(() => {
+    const now = snapshot.entries
+    if (now.length <= seen.length || JSON.stringify(now.slice(0, seen.length)) !== JSON.stringify(seen)) return null
+    return inputsOf({ ...snapshot, entries: now.slice(seen.length) })
+  })
 
   function toRow(entry: EntryInput): Row {
     return { key: nextKey++, car: entry.number, name: entry.name, class: entry.class }
@@ -165,6 +175,15 @@
     }
   }
 
+  /** 足された車を、この表の最後に足す（この表の変更はそのまま。同じ車番の行がもうあれば足さない）。 */
+  function addAppended() {
+    if (!appended) return
+    const have = new Set(rows.map((row) => normalizeNumber(row.car)))
+    rows = [...rows, ...appended.filter((e) => !have.has(e.number)).map(toRow)]
+    seen = snapshot.entries
+    dirty = true
+  }
+
   /** ほかの端末が保存したリストから始め直す（この表の変更は捨てる）。 */
   function reload() {
     if (dirty && !confirm('この表の変更を捨てて、今のエントリーリストから始め直しますか？')) return
@@ -178,7 +197,15 @@
     if (!valid) return
     // ほかの端末の変更を見たうえで上書きするなら、今のリストを見ていたことにする（その後にまた保存されたら、サーバーが断る）
     const before = changed ? snapshot.entries : seen
-    if (changed && !confirm('ほかの端末が保存したエントリーリストを捨てて、この表で置き換えますか？')) return
+    if (
+      changed &&
+      !confirm(
+        appended
+          ? `足された車（${appended.map((e) => e.number).join('、')}）をエントリーリストから外して、この表で置き換えますか？`
+          : 'ほかの端末か参加者の登録で変わったエントリーリストを捨てて、この表で置き換えますか？',
+      )
+    )
+      return
     saving = true
     error = null
     try {
@@ -229,10 +256,18 @@
       <button type="button" onclick={() => go('choose')}>まとめて入力</button>
     </div>
 
-    {#if changed}
+    {#if changed && appended}
       <div class="changed" role="alert">
         <p>
-          開いている間に、ほかの端末がエントリーリストを保存しました。このまま保存すると、その変更を捨てて、この表で置き換えます。
+          開いている間に、参加者の登録などで {appended.map((e) => e.number).join('、')} が足されました。この表の最後に足してから保存してください（足さずに保存すると、その車はエントリーリストから外れます）。
+        </p>
+        <button type="button" onclick={addAppended}>この表に足す</button>
+        <button type="button" onclick={reload}>今のリストを読み直す</button>
+      </div>
+    {:else if changed}
+      <div class="changed" role="alert">
+        <p>
+          開いている間に、ほかの端末か参加者の登録で、エントリーリストが変わりました。このまま保存すると、その変更を捨てて、この表で置き換えます。
         </p>
         <button type="button" onclick={reload}>今のリストを読み直す</button>
       </div>
@@ -328,8 +363,7 @@
       </div>
     {:else if view === 'paste'}
       <p class="muted">
-        列は「車番、エントリー名、クラス」の順か、1 行目の見出し（車番 / エントリー名 / クラス）で決めます。
-        区切りはタブ（表計算からのコピー）かカンマです。
+        列は「車番、エントリー名、クラス」の順か、1 行目の見出し（車番 / エントリー名 / クラス）で決めます。区切りはタブ（表計算からのコピー）かカンマです。
       </p>
       <textarea
         bind:value={pasted}

@@ -2,6 +2,7 @@
   新しいセッションを作る（設定の「新しいセッションを作る」）。初期値は、表示しているセッションの設定。
   コースは計測ボックスの標準の入力端子の割り当てで、サーバーが作る（中間の数と、スタートとゴールが同じ光電管か）。
   作っただけでは計測しない（計測は、設定か運営の画面の上の帯で始める）。
+  練習会モードなら、参加者の自己登録とフルオートを選べる（作った後も「練習会の設定」で変えられる）。
 -->
 <script lang="ts">
   import { setUpSession } from '../api'
@@ -34,6 +35,10 @@
   let minSegment = $state<string[]>([])
   let maxOnCourse = $state('')
   let maxRunTime = $state('')
+  /** 参加者の自己登録を受け付ける（練習会モードだけ）。 */
+  let selfRegister = $state(false)
+  /** フルオート（練習会モードだけ）。 */
+  let fullAuto = $state(false)
   let busy = $state(false)
   let error = $state<string | null>(null)
   /** 「作る」を押したか（名前が空なことは、押すまで出さない。開いてすぐに問題が並ばないように）。 */
@@ -71,6 +76,8 @@
     })
     maxOnCourse = config?.max_on_course != null ? String(config.max_on_course) : ''
     maxRunTime = config?.max_run_time != null ? seconds(config.max_run_time) : ''
+    selfRegister = false
+    fullAuto = false
     error = null
     tried = false
   }
@@ -124,6 +131,9 @@
         min_segment: times.some((t) => t > 0) ? times : [],
         max_on_course: auto ? (maxOnCourseValue ?? null) : null,
         max_run_time: auto ? (maxRunTimeValue ?? null) : null,
+        practice: auto
+          ? { self_register: selfRegister, numbering: 'Auto', first_number: null, classes: [], full_auto: fullAuto }
+          : undefined,
       })
       open = false
       onCreated(created)
@@ -226,6 +236,22 @@
         </label>
       {/if}
     </section>
+
+    {#if mode === 'Auto'}
+      <section>
+        <h3>練習会のエントリー</h3>
+        <p class="muted">運営はいつでもエントリーリストを編集できます。次の 2 つは、どちらか、両方、どちらもなし、を選べます。</p>
+        <label class="choice">
+          <input type="checkbox" bind:checked={selfRegister} />
+          参加者の自己登録を受け付ける（参加者が自分のスマートフォンから登録する）
+        </label>
+        <label class="choice">
+          <input type="checkbox" bind:checked={fullAuto} />
+          フルオート（出走待ちの列が空のままスタートした車を、仮の車番 a1, a2, … で記録する）
+        </label>
+        <p class="muted">車番の振り方や選べるクラスは、作った後に設定の「練習会の設定」で決めます。途中でも変えられます。</p>
+      </section>
+    {/if}
 
     {#if shownProblems.length > 0}
       <ul class="problems" role={tried ? 'alert' : undefined}>

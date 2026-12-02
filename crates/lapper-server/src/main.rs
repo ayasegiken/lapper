@@ -205,6 +205,7 @@ async fn run(args: Args) -> Result<(), String> {
                 name: name.clone(),
                 config: new_session_config(&args)?,
                 gate_names: None,
+                practice: None,
             })
             .map_err(|e| e.to_string())?;
         println!("created session {}: {}", session.id, session.name);
@@ -233,6 +234,7 @@ async fn run(args: Args) -> Result<(), String> {
                 ),
                 config: config(sim.config.clone(), &args)?,
                 gate_names: None,
+                practice: None,
             })
             .map_err(|e| e.to_string())?;
         println!(
@@ -287,6 +289,7 @@ fn new_session_config(args: &Args) -> Result<Config, String> {
         min_segment: args.min_segment.clone().unwrap_or_default(),
         max_on_course: args.max_on_course,
         max_run_time: args.max_run_time,
+        practice: None,
     };
     setup::config(&setup).map_err(|e| match e {
         lapper_server::Error::BadRequest(message) => message,

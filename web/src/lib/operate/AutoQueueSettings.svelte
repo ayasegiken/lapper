@@ -14,6 +14,9 @@
   const MAX_DEPTH = 20
 
   let auto = $derived(snapshot.auto_queue)
+  /** 参加者の自己登録を受け付けている（エントリーリストが空でも、登録した車から列に入れられる）。 */
+  let registering = $derived(snapshot.practice?.settings.self_register ?? false)
+  let usable = $derived(snapshot.entries.length > 0 || registering)
   let busy = $state(false)
   let error = $state<string | null>(null)
 
@@ -41,7 +44,7 @@
     <input
       type="checkbox"
       checked={auto.enabled}
-      disabled={busy || snapshot.entries.length === 0}
+      disabled={busy || (!usable && !auto.enabled)}
       onchange={(e) => toggle(e.currentTarget)}
     />
     自動で待ち列に入れる
@@ -62,8 +65,10 @@
   </label>
 </div>
 <p class="muted">
-  {#if snapshot.entries.length === 0}
+  {#if !usable}
     エントリーリストを入れると使えます。
+  {:else if snapshot.entries.length === 0}
+    参加者が登録した車から順に、出走待ちの列に入れます。
   {:else}
     出走待ちの列が決まった台数になるまで、エントリー順に車を列に入れます。
   {/if}

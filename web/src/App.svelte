@@ -12,6 +12,8 @@
   import EntryTimesView from './lib/EntryTimesView.svelte'
   import CourseView from './lib/CourseView.svelte'
   import { carNumbers } from './lib/car.svelte'
+  import RegisterView from './lib/RegisterView.svelte'
+  import { registrations } from './lib/registrations.svelte'
 
   // 見る人向けの画面のタブ。運営の画面は `#operate`（見る人向けの画面からはリンクしない）
   const views = [
@@ -21,6 +23,8 @@
     { hash: '#standings', label: '順位' },
   ]
   const OPERATE = '#operate'
+  /** 参加者の自己登録（練習会で受け付けている間か、この端末で登録した車があればタブを出す。貼り出す QR コードはここを開く）。 */
+  const REGISTER = { hash: '#register', label: '参加登録' }
 
   let sessions = $state<SessionInfo[]>([])
   /**
@@ -39,6 +43,10 @@
   let hash = $state(location.hash || '#queue')
 
   let session = $derived(sessions.find((s) => s.id === open) ?? null)
+  let registering = $derived(
+    (snapshot?.practice?.settings.self_register ?? false) || (open !== null && registrations.of(open).length > 0),
+  )
+  let tabs = $derived(registering || hash === REGISTER.hash ? [REGISTER, ...views] : views)
 
   /** どのセッションも開いていない間に捨てた計測ボックスの通過の数。 */
   let ignoredPassages = $state(0)
@@ -179,7 +187,7 @@
   {/if}
 
   <nav>
-    {#each views as view (view.hash)}
+    {#each tabs as view (view.hash)}
       <a href={view.hash} class:active={hash === view.hash}>{view.label}</a>
     {/each}
   </nav>
@@ -192,6 +200,8 @@
       <p class="message">表示できるセッションはありません。</p>
     {:else if !session || !snapshot}
       <p class="message">読み込んでいます…</p>
+    {:else if hash === REGISTER.hash}
+      <RegisterView {session} {snapshot} />
     {:else if hash === '#course'}
       <CourseView {session} {snapshot} />
     {:else if hash === '#times'}

@@ -7,7 +7,11 @@ import type { CarNumber } from './bindings/CarNumber'
 import type { Entry } from './bindings/Entry'
 import type { EntryInput } from './bindings/EntryInput'
 import type { Heartbeat } from './bindings/Heartbeat'
+import type { NewRegistration } from './bindings/NewRegistration'
 import type { Notice } from './bindings/Notice'
+import type { Practice } from './bindings/Practice'
+import type { PracticeSettings } from './bindings/PracticeSettings'
+import type { Registered } from './bindings/Registered'
 import type { SessionExport } from './bindings/SessionExport'
 import type { SessionInfo } from './bindings/SessionInfo'
 import type { SessionSetup } from './bindings/SessionSetup'
@@ -58,6 +62,42 @@ export async function deleteSession(session: number): Promise<void> {
 /** 最小区間タイムを変える（練習会モードのセッションだけ。これまでの走行も計算し直す）。 */
 export async function setMinSegment(session: number, minSegment: number[]): Promise<SessionInfo> {
   return request('PUT', `/api/sessions/${session}/min-segment`, { min_segment: minSegment })
+}
+
+/** 練習会の設定（自己登録とフルオート）を変える（練習会モードのセッションだけ）。変えた後の登録とスタートにだけ効く。 */
+export async function setPractice(session: number, settings: PracticeSettings): Promise<Practice> {
+  return request('PUT', `/api/sessions/${session}/practice`, settings)
+}
+
+/**
+ * 参加者が自分の端末から登録する（パスコードは付けない）。自己登録を受け付けている、開いているセッションだけ。
+ * 返ってきた合言葉（`token`）を端末に覚えておくと、エントリー名とクラスを直せる。
+ */
+export async function register(session: number, registration: NewRegistration): Promise<Registered> {
+  return participantRequest('POST', `/api/sessions/${session}/registrations`, registration)
+}
+
+/** 登録した端末から、エントリー名とクラスを直す（登録で受け取った合言葉を付ける）。 */
+export async function editRegistration(
+  session: number,
+  car: number,
+  edit: { token: string; name: string; class: string },
+): Promise<Entry> {
+  return participantRequest('PUT', `/api/sessions/${session}/registrations/${car}`, edit)
+}
+
+/** 参加者の画面からの要求。運営パスコードは付けず、断られてもパスコードの画面は出さない。 */
+async function participantRequest<T>(method: string, path: string, body: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    throw new Error(text ? describeError(text) : `${method} ${path}: ${response.status}`)
+  }
+  return response.json()
 }
 
 /** セッションの書き出し（イベントのログ、エントリーリストなど、セッションを作り直せるもの全部）を JSON のファイルの中身として取る。 */

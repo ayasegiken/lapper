@@ -6,6 +6,7 @@
 //! - [`store`] は SQLite への保存と読み込み
 //! - [`autoqueue`] はエントリー順の自動の列入れ
 //! - [`numbers`] は文字列の車番と、計測ロジックの車の対応
+//! - [`practice`] は練習会の、参加者の自己登録とフルオート
 //! - [`passcode`] は書き込みの API を守る運営パスコード
 //! - [`setup`] は画面やコマンドで決めるセッションの設定から、計測ロジックの設定を作る
 //! - [`hub`] はメモリー上のセッションと、結果の計算・配信
@@ -21,6 +22,7 @@ pub mod hub;
 pub mod link;
 pub mod numbers;
 pub mod passcode;
+pub mod practice;
 pub mod setup;
 pub mod store;
 pub mod types;

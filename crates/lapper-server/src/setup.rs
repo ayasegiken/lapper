@@ -108,6 +108,7 @@ mod tests {
             min_segment: vec![5 * SECOND],
             max_on_course: Some(3),
             max_run_time: Some(180 * SECOND),
+            practice: None,
         }
     }
 

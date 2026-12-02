@@ -5,6 +5,7 @@ import type { Config } from "./Config";
 import type { Entry } from "./Entry";
 import type { ExportedEvent } from "./ExportedEvent";
 import type { GateId } from "./GateId";
+import type { PracticeState } from "./PracticeState";
 
 /**
  * セッションの書き出し。1 つのセッションの、保存しているものすべて（設定、イベントのログ、エントリーリスト、
@@ -43,4 +44,9 @@ entries: Array<Entry>,
 /**
  * 数字だけでない車番と、割り当てた車。
  */
-car_numbers: Array<CarNumber>, auto_queue: AutoState, };
+car_numbers: Array<CarNumber>, auto_queue: AutoState, 
+/**
+ * 練習会の設定と状態（[`crate::practice`]）。前に書き出したファイルにはないので、なければ既定（自己登録もフルオートもなし）。
+ * 自己登録の合言葉は書き出さない（読み込んだセッションでは、登録した端末から直せない）。
+ */
+practice: PracticeState, };

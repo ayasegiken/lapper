@@ -7,7 +7,7 @@
     開いているセッションはサーバーが 1 つ持ち（保存する）、計測ボックスの入力とすべての端末の画面がそれに付いていく。
     セッションは明示的に開いたときだけ開く（作っただけでは開かない）。
   - お知らせ: 見る人向けの画面へのお知らせ（1 つまで。出すと前のものを上書きする）。
-  - 練習会の設定: 最小区間タイム。練習会モードのセッションを開いているときだけタブを出す。
+  - 練習会の設定: 参加者の自己登録、フルオート、最小区間タイム。練習会モードのセッションを開いているときだけタブを出す。
   - セキュリティ: 運営パスコード（覚えている端末では表示できる。変える、この端末で忘れる）。
   - 画面の設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
@@ -18,7 +18,9 @@
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import AutoQueueSettings from './AutoQueueSettings.svelte'
+  import FullAutoSettings from './FullAutoSettings.svelte'
   import MinSegmentSettings from './MinSegmentSettings.svelte'
+  import SelfRegisterSettings from './SelfRegisterSettings.svelte'
   import { closeBlocker, closeSession, openSession } from './opening'
   import SessionList from './SessionList.svelte'
   import { importSessionFile, saveSessionFile } from './sessionFile'
@@ -299,8 +301,19 @@
         </section>
       {/if}
     </div>
-  {:else if tab === 'practice' && session}
+  {:else if tab === 'practice' && session && snapshot}
     <div id="settings-practice" role="tabpanel">
+      <p class="muted intro">
+        運営はいつでもエントリーリストを編集できます。参加者の自己登録とフルオートは、どちらか、両方、どちらもなし、を選べます（途中でも変えられ、変えた後の登録とスタートにだけ効きます）。
+      </p>
+      <section>
+        <h3>参加者の自己登録</h3>
+        <SelfRegisterSettings {session} {snapshot} />
+      </section>
+      <section>
+        <h3>フルオート</h3>
+        <FullAutoSettings {session} {snapshot} />
+      </section>
       <section>
         <h3>最小区間タイム</h3>
         <MinSegmentSettings {session} onChanged={onSessionsChanged} />
@@ -617,6 +630,9 @@
     margin: 0 0 0.5rem;
     color: var(--muted);
     font-size: 0.875rem;
+  }
+  .intro {
+    margin-top: 0.75rem;
   }
   .row {
     display: flex;
