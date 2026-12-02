@@ -3,7 +3,7 @@
   - 走行セッション: 「セッション」（開く・閉じる）、エントリーリスト。
     - セッションを開いている: その名前と状態（計測中・中断中）、書き出す、閉じる。ほかのセッションの操作はしない
       （開いたままでは、ほかのセッションを開けないため）。
-    - どれも開いていない: 開くセッションを選んで開く・書き出す、新しいセッションを作る、読み込む、古いセッションを隠す。
+    - どれも開いていない: 開くセッションを選んで開く・書き出す、新しいセッションを作る、読み込む、古いセッションを隠す・削除する。
     開いているセッションはサーバーが 1 つ持ち（保存する）、計測ボックスの入力とすべての端末の画面がそれに付いていく。
     セッションは明示的に開いたときだけ開く（作っただけでは開かない）。
   - お知らせ: 見る人向けの画面へのお知らせ（1 つまで。出すと前のものを上書きする）。
@@ -62,8 +62,10 @@
 
   /** どれも開いていないときに、開く・書き出すために選んでいるセッション。 */
   let chosenId = $state<number | null>(null)
+  /** この画面で消したセッション（一覧を読み直すまで `sessions` に残るので、選ばないように除く）。 */
+  let deletedIds = $state<number[]>([])
   /** 選ぶ一覧に出すセッション。隠したセッションは、選んでいるときだけ出す。 */
-  let listed = $derived(sessions.filter((s) => !s.hidden || s.id === chosenId))
+  let listed = $derived(sessions.filter((s) => (!s.hidden || s.id === chosenId) && !deletedIds.includes(s.id)))
   let chosen = $derived(sessions.find((s) => s.id === chosenId) ?? null)
   // 選んでいなければ（初めて開いたとき）、いちばん新しい隠していないセッションを選ぶ。
   // 作った・読み込んだばかりのセッションは、一覧を読み直すまで `sessions` にないが、選んだままにする
@@ -274,7 +276,15 @@
           <p class="muted">
             書き出したファイル（JSON）には記録がすべて入っています。保管しておけば、このサーバーや別のサーバーで読み込んで元に戻せます。
           </p>
-          <SessionList {sessions} onChanged={onSessionsChanged} />
+          <SessionList
+            sessions={sessions.filter((s) => !deletedIds.includes(s.id))}
+            onChanged={onSessionsChanged}
+            onDeleted={(s) => {
+              deletedIds.push(s.id)
+              if (chosenId === s.id) chosenId = null
+              notice = `「${sessionName(s)}」を削除しました。`
+            }}
+          />
         {/if}
       </section>
 

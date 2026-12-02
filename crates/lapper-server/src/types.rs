@@ -221,6 +221,16 @@ pub struct Notice {
     pub set_at: i64,
 }
 
+/// 結果の共有先（運営の画面の「リザルト」の「共有」）。読むのにも書くのにも運営パスコードが要る。
+///
+/// 結果は運営の端末のブラウザーがこの URL に送る（サーバーはインターネットにつながらなくてよい）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ShareTarget {
+    /// 送る先の URL（Google スプレッドシートに付けた Apps Script のウェブアプリ）。決めていなければ `None`。
+    pub url: Option<String>,
+}
+
 /// お知らせを出す・消す要求。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]

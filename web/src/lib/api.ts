@@ -11,6 +11,7 @@ import type { Notice } from './bindings/Notice'
 import type { SessionExport } from './bindings/SessionExport'
 import type { SessionInfo } from './bindings/SessionInfo'
 import type { SessionSetup } from './bindings/SessionSetup'
+import type { ShareTarget } from './bindings/ShareTarget'
 import type { Snapshot } from './bindings/Snapshot'
 import { describeError, knownError } from './errors'
 import { operator } from './operator.svelte'
@@ -44,6 +45,14 @@ export async function setOpenSession(session: number | null): Promise<OpenSessio
 /** セッションを一覧から隠す・戻す。開いているセッションは隠せない（409）。 */
 export async function setHidden(session: number, hidden: boolean): Promise<SessionInfo> {
   return request('PUT', `/api/sessions/${session}/hidden`, { hidden })
+}
+
+/**
+ * セッションを消す（記録、エントリーリスト、出走待ちの列、車番もまとめて。元に戻せない）。
+ * 開いているセッションは消せない（409）。
+ */
+export async function deleteSession(session: number): Promise<void> {
+  await request('DELETE', `/api/sessions/${session}`)
 }
 
 /** 最小区間タイムを変える（練習会モードのセッションだけ。これまでの走行も計算し直す）。 */
@@ -109,21 +118,31 @@ export async function setNotice(text: string | null): Promise<Notice | null> {
   return request('PUT', '/api/notice', { text })
 }
 
+/** 結果の共有先（読むのにも運営パスコードが要る）。 */
+export async function fetchShareTarget(): Promise<ShareTarget> {
+  return request('GET', '/api/share', undefined, true)
+}
+
+/** 結果の共有先を決める（`null` か空なら、なくす）。サーバーが整えた（前後の空白を除いた）ものが返る。 */
+export async function setShareTarget(url: string | null): Promise<ShareTarget> {
+  return request('PUT', '/api/share', { url })
+}
+
 /** 運営パスコードを決める・変える（変えるときは、端末に覚えた今のパスコードを付ける）。 */
 export async function setPasscode(passcode: string): Promise<void> {
   await request('PUT', '/api/operator/passcode', { passcode })
 }
 
 /**
- * JSON の要求を送る。書き込みには端末に覚えた運営パスコードを付ける。うまくいかなければ、サーバーが返した理由を付けて投げる
+ * JSON の要求を送る。書き込み（と、`operatorOnly` の読み込み）には端末に覚えた運営パスコードを付ける。うまくいかなければ、サーバーが返した理由を付けて投げる
  * （パスコードがない・違うと断られたら、運営の画面がパスコードの画面を出す）。
  */
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, operatorOnly = false): Promise<T> {
   const response = await fetch(path, {
     method,
     headers: {
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-      ...(method === 'GET' ? {} : operator.headers()),
+      ...(method === 'GET' && !operatorOnly ? {} : operator.headers()),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   })

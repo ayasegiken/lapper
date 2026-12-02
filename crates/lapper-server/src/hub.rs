@@ -32,6 +32,9 @@ use crate::types::{
 /// 見る人向けの画面へのお知らせの長さの上限（文字）。
 pub const MAX_NOTICE_CHARS: usize = 200;
 
+/// 結果の共有先の URL の長さの上限（文字）。
+pub const MAX_SHARE_URL_CHARS: usize = 2000;
+
 /// 自動の列入れが追記するイベントの送り手。
 pub const AUTO_SOURCE: &str = "auto";
 
@@ -57,6 +60,8 @@ pub struct Hub {
     next_box_link: AtomicU64,
     /// 見る人向けの画面へのお知らせ（[`Notice`]）。保存する。
     notice: RwLock<Option<Notice>>,
+    /// 結果の共有先の URL（[`crate::types::ShareTarget`]）。保存する。
+    share_target: RwLock<Option<String>>,
 }
 
 /// 計測ボックスの接続。
@@ -134,6 +139,7 @@ impl Hub {
         let passcode = store.passcode()?;
         let open = store.open_session()?.filter(|id| sessions.contains_key(id));
         let notice = store.notice()?;
+        let share_target = store.share_target()?;
         let hub = Hub {
             store: Mutex::new(store),
             sessions: RwLock::new(sessions),
@@ -145,6 +151,7 @@ impl Hub {
             boxes: Mutex::new(BTreeMap::new()),
             next_box_link: AtomicU64::new(1),
             notice: RwLock::new(notice),
+            share_target: RwLock::new(share_target),
         };
         if let Some(id) = open {
             hub.suspend_on_start(id)?;
@@ -237,6 +244,28 @@ impl Hub {
         Ok(session.info())
     }
 
+    /// セッションを消す（記録、エントリーリスト、出走待ちの列、車番もまとめて。元に戻せない）。
+    /// 開いているセッションは消せない（先に閉じる）。消した ID は、新しいセッションに使い回さない。
+    ///
+    /// 画面は開いているセッションだけを出すので、消したセッションを購読している画面は、ふつうはない。
+    /// 購読が残っていれば、計算結果の配信が終わり、合図も止まる（[`Hub::subscribe`] の受け手が閉じる）。
+    pub fn delete_session(&self, id: i64) -> Result<()> {
+        let session = self.get(id)?;
+        // 開くのと同じ順（セッションの状態が先）に押さえ、消している間に開かれないようにする
+        let _state = session.state.lock().unwrap();
+        let open = self.open.write().unwrap();
+        if *open == Some(id) {
+            return Err(Error::Conflict(format!(
+                "session {id} is open; close it first"
+            )));
+        }
+        self.store.lock().unwrap().delete_session(id)?;
+        self.sessions.write().unwrap().remove(&id);
+        drop(open);
+        println!("deleted session {id}");
+        Ok(())
+    }
+
     /// 最小区間タイムを変える（練習会モードのセッションだけ。値の決まりはセッションを作るときと同じ）。
     /// これまでの走行も、新しい値で計算し直す。
     pub fn set_min_segment(&self, id: i64, times: &[Micros]) -> Result<SessionInfo> {
@@ -315,6 +344,40 @@ impl Hub {
         self.store.lock().unwrap().set_notice(notice.as_ref())?;
         *current = notice.clone();
         Ok(notice)
+    }
+
+    /// 結果の共有先の URL。
+    pub fn share_target(&self) -> Option<String> {
+        self.share_target.read().unwrap().clone()
+    }
+
+    /// 結果の共有先の URL を決める（前後の空白を除く）か、なくす（`None` か空）。`http://` か `https://` で始まり、
+    /// [`MAX_SHARE_URL_CHARS`] 文字まで。
+    pub fn set_share_target(&self, url: Option<String>) -> Result<Option<String>> {
+        let url = url
+            .map(|url| url.trim().to_string())
+            .filter(|url| !url.is_empty());
+        if let Some(url) = &url {
+            if !(url.starts_with("https://") || url.starts_with("http://"))
+                || url.chars().any(char::is_whitespace)
+            {
+                return Err(Error::BadRequest(
+                    "share URL must start with https://".into(),
+                ));
+            }
+            if url.chars().count() > MAX_SHARE_URL_CHARS {
+                return Err(Error::BadRequest(format!(
+                    "share URL must be at most {MAX_SHARE_URL_CHARS} characters"
+                )));
+            }
+        }
+        let mut current = self.share_target.write().unwrap();
+        self.store
+            .lock()
+            .unwrap()
+            .set_share_target(url.as_deref())?;
+        *current = url.clone();
+        Ok(url)
     }
 
     /// セッションを開く（`Some`）か、開いているセッションを閉じる（`None`）。
@@ -2556,6 +2619,63 @@ mod tests {
             hub.set_open_session(None),
             Err(Error::Conflict(_))
         ));
+    }
+
+    #[test]
+    fn closed_sessions_can_be_deleted_and_their_streams_end() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        let other = hub.create_session(new_session()).unwrap().id;
+        hub.set_open_session(Some(id)).unwrap();
+        hub.append(id, numbered(0, vec![pass(5, S, 10 * SECOND)]))
+            .unwrap();
+        // 開いているセッションは消せない
+        assert!(matches!(hub.delete_session(id), Err(Error::Conflict(_))));
+
+        // 開いていないセッションは、隠していなくても消せる
+        let receiver = hub.subscribe(other).unwrap();
+        hub.delete_session(other).unwrap();
+        assert!(matches!(hub.session(other), Err(Error::NotFound)));
+        assert!(matches!(hub.delete_session(other), Err(Error::NotFound)));
+        assert_eq!(
+            hub.sessions().iter().map(|s| s.id).collect::<Vec<_>>(),
+            [id]
+        );
+        // 購読していた画面への配信は終わる
+        assert!(receiver.has_changed().is_err());
+
+        // 消した ID は使い回さない
+        assert_eq!(hub.create_session(new_session()).unwrap().id, other + 1);
+    }
+
+    #[test]
+    fn the_share_target_is_checked_and_kept() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        assert_eq!(hub.share_target(), None);
+        for bad in [
+            "script.google.com/macros/s/a/exec",
+            "ftp://example.com",
+            "https://a b",
+        ] {
+            assert!(
+                matches!(
+                    hub.set_share_target(Some(bad.into())),
+                    Err(Error::BadRequest(_))
+                ),
+                "{bad}"
+            );
+        }
+        let url = "https://script.google.com/macros/s/a/exec";
+        assert_eq!(
+            hub.set_share_target(Some(format!("  {url} ")))
+                .unwrap()
+                .as_deref(),
+            Some(url)
+        );
+        assert_eq!(hub.share_target().as_deref(), Some(url));
+        // 空にすると、なくす
+        assert_eq!(hub.set_share_target(Some(" ".into())).unwrap(), None);
+        assert_eq!(hub.share_target(), None);
     }
 
     #[test]

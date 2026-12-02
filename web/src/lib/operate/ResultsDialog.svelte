@@ -1,8 +1,12 @@
 <!--
-  リザルト（下の帯の「リザルト」）。表示しているセッションの結果を、ファイルとして保存させるか、印刷する。
-  - 結果の CSV（タイム表と順位）。
-  - 印刷: CSV と同じ表を、ヘッダーとフッターの文で挟んで印刷の画面に送る（そこで PDF にも保存できる）。
-    ヘッダーとフッターの文は、この端末に覚える（初めてならヘッダーはセッションの名前）。
+  リザルト（下の帯の「リザルト」）。表示しているセッションの結果を、タブに分けて出す。
+  - 出力・印刷
+    - 結果の CSV（タイム表と順位）。
+    - 印刷: CSV と同じ表を、ヘッダーとフッターの文で挟んで印刷の画面に送る（そこで PDF にも保存できる）。
+      ヘッダーとフッターの文は、この端末に覚える（初めてならヘッダーはセッションの名前）。
+  - 共有
+    - インターネットで見てもらう: 今の順位とタイム表を Google スプレッドシートに送る（[`SharePanel`]）。
+    - 会場で見てもらう: 見る人向けの画面と会場の Wi-Fi の QR コードの画像（[`PosterPanel`]）。
   計測中でも、そのときの結果で作れる。開いているセッションのものだけ（ほかのセッションは、開いてから）。
 -->
 <script lang="ts">
@@ -10,6 +14,8 @@
   import type { Snapshot } from '../bindings/Snapshot'
   import { fileName, runsCsv, runsTable, saveText, standingsCsv, standingsTable } from '../csv'
   import { printTable } from '../print'
+  import PosterPanel from './PosterPanel.svelte'
+  import SharePanel from './SharePanel.svelte'
 
   let {
     open = $bindable(),
@@ -18,6 +24,7 @@
   }: { open: boolean; session: SessionInfo; snapshot: Snapshot } = $props()
 
   let dialog: HTMLDialogElement
+  let tab = $state<'output' | 'share'>('output')
 
   /** DNS にした本目は、タイム表の CSV の後ろに 1 行ずつ出る。 */
   let dnsNote = $derived(snapshot.outcome.dns.length > 0 ? `。後ろに DNS にした本目 ${snapshot.outcome.dns.length} 本` : '')
@@ -84,54 +91,82 @@
     <span class="muted">今の結果で作ります</span>
   </p>
 
-  <section>
-    <h3>結果の CSV</h3>
-    <p class="muted">
-      表計算ソフトで開いたり、配ったりするためのファイルです。文字コードは UTF-8（BOM 付き）、タイムは秒です。
-    </p>
-    <div class="row">
-      <button type="button" disabled={snapshot.outcome.runs.length === 0} onclick={saveRuns}>タイム表の CSV</button>
-      <span class="muted">1 行が 1 走行（スタートした順）。走行 {snapshot.outcome.runs.length} 本{dnsNote}</span>
-    </div>
-    <div class="row">
-      <button type="button" disabled={cars === 0} onclick={saveStandings}>順位の CSV</button>
-      <span class="muted">1 行が 1 台（総合の順位の順。クラスがあればクラス順位も）。{cars} 台</span>
-    </div>
-  </section>
+  <div class="tabs" role="tablist" aria-label="リザルトの種類">
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === 'output'}
+      aria-controls="results-output"
+      class:active={tab === 'output'}
+      onclick={() => (tab = 'output')}>出力・印刷</button
+    >
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === 'share'}
+      aria-controls="results-share"
+      class:active={tab === 'share'}
+      onclick={() => (tab = 'share')}>共有</button
+    >
+  </div>
 
-  <section>
-    <h3>印刷</h3>
-    <p class="muted">
-      CSV と同じ表を、ヘッダーとフッターの文で挟んで印刷します。印刷の画面でプリンターの代わりに「PDF に保存」を選ぶと、PDF になります。
-      ヘッダーは表の上、フッターは表の下に入ります（文はこの端末に覚えます）。
-    </p>
-    <div class="row" role="radiogroup" aria-label="印刷する表">
-      <label class="choice">
-        <input type="radio" name="print-what" value="standings" bind:group={printWhat} />
-        順位（A4 縦）
-      </label>
-      <label class="choice">
-        <input type="radio" name="print-what" value="runs" bind:group={printWhat} />
-        タイム表（A4 横）
-      </label>
+  {#if tab === 'share'}
+    <div id="results-share" role="tabpanel">
+      <SharePanel {session} {snapshot} active={open && tab === 'share'} />
+      <PosterPanel active={open && tab === 'share'} />
     </div>
-    <label class="text">
-      <span>ヘッダー（表の上）</span>
-      <textarea bind:value={header} rows="3" placeholder="第 3 戦 公式結果"></textarea>
-    </label>
-    <label class="text">
-      <span>フッター（表の下）</span>
-      <textarea bind:value={footer} rows="3" placeholder="競技長"></textarea>
-    </label>
-    <div class="row">
-      <button
-        type="button"
-        class="primary"
-        disabled={printWhat === 'runs' ? snapshot.outcome.runs.length === 0 : cars === 0}
-        onclick={print}>印刷する</button
-      >
+  {:else}
+    <div id="results-output" role="tabpanel">
+      <section>
+        <h3>結果の CSV</h3>
+        <p class="muted">
+          表計算ソフトで開いたり、配ったりするためのファイルです。文字コードは UTF-8（BOM 付き）、タイムは秒です。
+        </p>
+        <div class="row">
+          <button type="button" disabled={snapshot.outcome.runs.length === 0} onclick={saveRuns}>タイム表の CSV</button>
+          <span class="muted">1 行が 1 走行（スタートした順）。走行 {snapshot.outcome.runs.length} 本{dnsNote}</span>
+        </div>
+        <div class="row">
+          <button type="button" disabled={cars === 0} onclick={saveStandings}>順位の CSV</button>
+          <span class="muted">1 行が 1 台（総合の順位の順。クラスがあればクラス順位も）。{cars} 台</span>
+        </div>
+      </section>
+
+      <section>
+        <h3>印刷</h3>
+        <p class="muted">
+          CSV と同じ表を、ヘッダーとフッターの文で挟んで印刷します。印刷の画面でプリンターの代わりに「PDF に保存」を選ぶと、PDF になります。
+          ヘッダーは表の上、フッターは表の下に入ります（文はこの端末に覚えます）。
+        </p>
+        <div class="row" role="radiogroup" aria-label="印刷する表">
+          <label class="choice">
+            <input type="radio" name="print-what" value="standings" bind:group={printWhat} />
+            順位（A4 縦）
+          </label>
+          <label class="choice">
+            <input type="radio" name="print-what" value="runs" bind:group={printWhat} />
+            タイム表（A4 横）
+          </label>
+        </div>
+        <label class="text">
+          <span>ヘッダー（表の上）</span>
+          <textarea bind:value={header} rows="3" placeholder="第 3 戦 公式結果"></textarea>
+        </label>
+        <label class="text">
+          <span>フッター（表の下）</span>
+          <textarea bind:value={footer} rows="3" placeholder="競技長"></textarea>
+        </label>
+        <div class="row">
+          <button
+            type="button"
+            class="primary"
+            disabled={printWhat === 'runs' ? snapshot.outcome.runs.length === 0 : cars === 0}
+            onclick={print}>印刷する</button
+          >
+        </div>
+      </section>
     </div>
-  </section>
+  {/if}
 </dialog>
 
 <style>
@@ -155,6 +190,29 @@
   h2 {
     margin: 0;
     font-size: 1.25rem;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin-top: 0.75rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .tabs button {
+    margin-bottom: -1px;
+    padding: 0 0.875rem;
+    white-space: nowrap;
+    border-color: transparent;
+    border-radius: 0.375rem 0.375rem 0 0;
+    color: var(--muted);
+    background: none;
+  }
+  .tabs button.active {
+    font-weight: bold;
+    color: var(--text);
+    border-color: var(--line);
+    border-bottom-color: var(--background);
+    background: var(--background);
   }
   .session {
     display: flex;

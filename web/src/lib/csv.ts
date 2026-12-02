@@ -25,7 +25,7 @@ function quote(value: string | number): string {
 }
 
 /** 車の車番（`#` なし）。 */
-function numberOf(snapshot: Snapshot, car: number | null): string {
+export function numberOf(snapshot: Snapshot, car: number | null): string {
   if (car == null) return ''
   return snapshot.numbers.find((n) => n.car === car)?.number ?? String(car)
 }

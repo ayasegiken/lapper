@@ -1,6 +1,7 @@
 //! SQLite への保存。セッションと、セッションごとの追記だけのイベントのログ、エントリーリスト、自動の列入れの状態を持つ。
 //!
 //! イベントは書き換えも削除もしない。訂正も新しいイベントとして追記する（[`lapper_core::Event`]）。
+//! 消すのは、セッションを丸ごと消すときだけ（[`Store::delete_session`]）。
 //! エントリーリストと自動の列入れの状態は、書き換えるたびに置き換える。
 
 use std::collections::BTreeMap;
@@ -39,13 +40,20 @@ pub struct Loaded {
 /// - 7: セッションの終了（`Close` / `Reopen`）をなくし、開いているセッションを足した（1〜6 からは表を足し、
 ///   ログの `Close` と `Reopen` を同じ時刻の `Resume` に置き換えて移れる。[`RETIRED_TO_RESUME`]）
 /// - 8: 見る人向けの画面へのお知らせを足した（1〜7 からは、7 への移り方に表を足すだけ）
-pub const VERSION: i64 = 8;
+/// - 9: 消したセッションの ID と、結果の共有先を足した（1〜8 からは、7 への移り方に表を足すだけ）
+pub const VERSION: i64 = 9;
 
 /// 版 7 でなくしたイベント（セッションの終了と開き直し）を置き換える SQL の条件と式。ログの位置（連番）と送り手の番号を
 /// 変えないよう、消さずに同じ時刻の `Resume` にする（中断していなければ何もしない。中断していれば、終了と同じく中断を
 /// 終える）。終了で空にした出走待ちの列は戻る。
 const RETIRED_EVENTS: &str = "json_extract(event, '$.type') IN ('Close', 'Reopen')";
 const RETIRED_TO_RESUME: &str = "json_object('type', 'Resume', 'at', json_extract(event, '$.at'))";
+
+/// 新しいセッションの ID を求める SQL の式。今あるセッションと、消したセッションのどれよりも大きくする
+/// （消したセッションの ID を使い回すと、古い画面や書き出したファイルの ID が別のセッションを指してしまうため）。
+const NEXT_SESSION_ID: &str = "1 + max(
+    coalesce((SELECT max(id) FROM sessions), 0),
+    coalesce((SELECT last FROM deleted_session_id), 0))";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -106,6 +114,14 @@ CREATE TABLE IF NOT EXISTS notice (
     text      TEXT    NOT NULL,
     set_at    INTEGER NOT NULL  -- 出した UNIX 時刻（ミリ秒）
 );
+CREATE TABLE IF NOT EXISTS deleted_session_id (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ（消したことがなければ行がない）
+    last      INTEGER NOT NULL -- これまでに消したセッションの、いちばん大きい ID（この ID までは使い回さない）
+);
+CREATE TABLE IF NOT EXISTS share_target (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ（決めていなければ行がない）
+    url       TEXT    NOT NULL -- 結果を送る先（Google スプレッドシートに付けた Apps Script のウェブアプリの URL）
+);
 ";
 
 pub struct Store {
@@ -161,7 +177,9 @@ impl Store {
         created_at: i64,
     ) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO sessions (name, config, gate_names, created_at) VALUES (?1, ?2, ?3, ?4)",
+            &format!(
+                "INSERT INTO sessions (id, name, config, gate_names, created_at) VALUES ({NEXT_SESSION_ID}, ?1, ?2, ?3, ?4)"
+            ),
             params![
                 name,
                 serde_json::to_string(config)?,
@@ -365,7 +383,9 @@ impl Store {
     pub fn import_session(&mut self, export: &SessionExport) -> Result<i64> {
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO sessions (name, config, gate_names, created_at) VALUES (?1, ?2, ?3, ?4)",
+            &format!(
+                "INSERT INTO sessions (id, name, config, gate_names, created_at) VALUES ({NEXT_SESSION_ID}, ?1, ?2, ?3, ?4)"
+            ),
             params![
                 export.name,
                 serde_json::to_string(&export.config)?,
@@ -470,6 +490,55 @@ impl Store {
                 [session],
             )?;
         }
+        Ok(())
+    }
+
+    /// セッションを消す（イベントのログ、エントリーリスト、自動の列入れ、車番、隠した印もまとめて）。
+    /// すべて消すか、何も消さない。開いているかは呼ぶ側が確かめる。消した ID は使い回さない。
+    pub fn delete_session(&mut self, session: i64) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for table in [
+            "events",
+            "entries",
+            "auto_queue",
+            "car_numbers",
+            "hidden_sessions",
+        ] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE session_id = ?1"),
+                [session],
+            )?;
+        }
+        if tx.execute("DELETE FROM sessions WHERE id = ?1", [session])? == 0 {
+            return Err(Error::NotFound);
+        }
+        tx.execute(
+            "INSERT INTO deleted_session_id (singleton, last) VALUES (1, ?1)
+             ON CONFLICT (singleton) DO UPDATE SET last = max(last, excluded.last)",
+            [session],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// 結果の共有先の URL。決めていなければ `None`。
+    pub fn share_target(&self) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT url FROM share_target", [], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// 結果の共有先の URL を決める（`None` なら、なくす）。
+    pub fn set_share_target(&self, url: Option<&str>) -> Result<()> {
+        match url {
+            Some(url) => self.conn.execute(
+                "INSERT INTO share_target (singleton, url) VALUES (1, ?1)
+                 ON CONFLICT (singleton) DO UPDATE SET url = excluded.url",
+                [url],
+            )?,
+            None => self.conn.execute("DELETE FROM share_target", [])?,
+        };
         Ok(())
     }
 
@@ -793,6 +862,106 @@ mod tests {
         assert_eq!(store.notice().unwrap(), Some(second));
         store.set_notice(None).unwrap();
         assert_eq!(store.notice().unwrap(), None);
+    }
+
+    #[test]
+    fn version_8_databases_get_the_deletion_and_share_tables() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            SCHEMA
+                .split("CREATE TABLE IF NOT EXISTS deleted_session_id")
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 8).unwrap();
+        let store = Store::init(conn).unwrap();
+        assert_eq!(store.share_target().unwrap(), None);
+        store
+            .set_share_target(Some("https://script.google.com/macros/s/a/exec"))
+            .unwrap();
+        store
+            .set_share_target(Some("https://script.google.com/macros/s/b/exec"))
+            .unwrap();
+        assert_eq!(
+            store.share_target().unwrap().as_deref(),
+            Some("https://script.google.com/macros/s/b/exec")
+        );
+        store.set_share_target(None).unwrap();
+        assert_eq!(store.share_target().unwrap(), None);
+    }
+
+    #[test]
+    fn deleting_a_session_removes_everything_and_its_id_is_not_reused() {
+        let mut store = Store::open_in_memory().unwrap();
+        let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
+        let first = store
+            .create_session("first", &config, &BTreeMap::new(), 0)
+            .unwrap();
+        let second = store
+            .create_session("second", &config, &BTreeMap::new(), 0)
+            .unwrap();
+        store
+            .append(
+                second,
+                0,
+                "op",
+                vec![NumberedEvent {
+                    seq: 0,
+                    event: Event::Suspend { at: 1 },
+                    at_now: false,
+                    new_id: false,
+                    age_ms: 0,
+                    penalty_before: None,
+                    time_before: None,
+                }],
+                0,
+            )
+            .unwrap();
+        store
+            .set_entries(
+                second,
+                &[Entry {
+                    car: CarId(7),
+                    name: "シビック".into(),
+                    class: "N".into(),
+                }],
+            )
+            .unwrap();
+        store.set_auto_queue(second, &AutoState::default()).unwrap();
+        store
+            .add_car_number(second, "12A", CarId(crate::numbers::LABELED_BASE))
+            .unwrap();
+        store.set_hidden(second, true).unwrap();
+
+        store.delete_session(second).unwrap();
+        let ids: Vec<i64> = store.load().unwrap().iter().map(|l| l.info.id).collect();
+        assert_eq!(ids, [first]);
+        for table in [
+            "events",
+            "entries",
+            "auto_queue",
+            "car_numbers",
+            "hidden_sessions",
+        ] {
+            let rows: i64 = store
+                .conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(rows, 0, "{table}");
+        }
+        assert!(matches!(store.delete_session(second), Err(Error::NotFound)));
+
+        // 消したのはいちばん新しいセッションだが、その ID は使い回さない（作っても、読み込んでも）
+        let third = store
+            .create_session("third", &config, &BTreeMap::new(), 0)
+            .unwrap();
+        assert_eq!(third, second + 1);
+        let export = store.export_session(first, 0).unwrap();
+        store.delete_session(third).unwrap();
+        assert_eq!(store.import_session(&export).unwrap(), third + 1);
     }
 
     #[test]

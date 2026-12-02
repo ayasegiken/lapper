@@ -25,6 +25,8 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
     /the entered time of run (\d+) was changed by someone else/,
     (run) => `ほかの端末が先に、走行 No.${run} のタイムを入れました（変えた・取り消したを含む）。今の値を確かめてから、入れ直してください`,
   ],
+  [/share URL must start with https:\/\//, () => '共有先の URL は https:// で始まる形で入れてください'],
+  [/share URL must be at most (\d+) characters/, (max) => `共有先の URL は ${max} 文字までです`],
   [/notice is empty/, () => 'お知らせの文を入れてください'],
   [/notice must be at most (\d+) characters/, (max) => `お知らせは ${max} 文字までです`],
   [

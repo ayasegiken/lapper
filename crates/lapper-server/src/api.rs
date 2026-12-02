@@ -11,6 +11,7 @@
 //! | POST | `/api/sessions` | セッションを作る（[`NewSession`]） |
 //! | POST | `/api/sessions/setup` | セッションを作る（[`SessionSetup`]。コースは標準の入力端子の割り当て） |
 //! | GET | `/api/sessions/{id}` | セッションの情報 |
+//! | DELETE | `/api/sessions/{id}` | セッションを消す（記録、エントリーリスト、列、車番もまとめて。元に戻せない）。開いているセッションは消せない（409） |
 //! | PUT | `/api/sessions/{id}/hidden` | セッションを一覧から隠す・戻す（[`SetHidden`]）。開いているセッションは隠せない（409） |
 //! | PUT | `/api/sessions/{id}/min-segment` | 最小区間タイムを変える（[`SetMinSegment`] → [`SessionInfo`]）。練習会モードのセッションだけ。これまでの走行も計算し直す |
 //! | GET | `/api/sessions/{id}/export` | セッションの書き出し（[`SessionExport`]）。ファイルとして保存させる |
@@ -23,6 +24,8 @@
 //! | POST | `/api/sessions/{id}/car-numbers` | 車番の車を求める（[`NewCarNumber`] → [`CarNumber`]）。数字だけでない車番にまだ車がなければ割り当てる |
 //! | POST | `/api/sessions/{id}/auto-queue` | 自動の列入れを変える（[`AutoQueueChange`]） |
 //! | GET | `/api/sessions/{id}/snapshot` | 最新の計算結果（[`Snapshot`]） |
+//! | GET | `/api/share` | 結果の共有先（[`ShareTarget`]）。読むのにも運営パスコードが要る（共有先の URL を知った人は、そこに書き込めるため） |
+//! | PUT | `/api/share` | 結果の共有先を決める・なくす（[`ShareTarget`] → [`ShareTarget`]） |
 //! | PUT | `/api/notice` | 見る人向けの画面へのお知らせを出す・消す（[`SetNotice`] → [`Notice`] か `null`）。1 つまでで、出すと前のものを上書きする |
 //! | GET | `/api/sessions/{id}/stream` | 計算結果の SSE。接続時と、結果が変わるたびに `snapshot` イベントを、[`HEARTBEAT`] ごとに `heartbeat` イベントを送る |
 
@@ -49,7 +52,7 @@ use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry, Heartbeat,
     NewCarNumber, NewSession, Notice, OpenSession, OperatorStatus, SessionExport, SessionInfo,
     SessionSetup, SetEntries, SetHidden, SetMinSegment, SetNotice, SetOpenSession, SetPasscode,
-    Snapshot,
+    ShareTarget, Snapshot,
 };
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
@@ -65,7 +68,7 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
         .route("/operator/passcode", put(set_passcode))
         .route("/sessions", get(list_sessions).post(create_session))
         .route("/sessions/setup", post(set_up_session))
-        .route("/sessions/{id}", get(get_session))
+        .route("/sessions/{id}", get(get_session).delete(delete_session))
         .route("/sessions/{id}/hidden", put(set_hidden))
         .route("/sessions/{id}/min-segment", put(set_min_segment))
         .route("/sessions/{id}/export", get(export_session))
@@ -75,6 +78,7 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
         )
         .route("/open-session", get(get_open_session).put(set_open_session))
         .route("/notice", put(set_notice))
+        .route("/share", get(get_share_target).put(set_share_target))
         .route("/sessions/{id}/events", post(append_events))
         .route("/sessions/{id}/clock", post(set_clock))
         .route("/sessions/{id}/entries", put(set_entries))
@@ -177,6 +181,14 @@ async fn get_session(
     Ok(Json(hub.session(id)?))
 }
 
+async fn delete_session(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<StatusCode> {
+    hub.delete_session(id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn set_hidden(
     State(hub): State<Arc<Hub>>,
     UrlPath(id): UrlPath<i64>,
@@ -253,6 +265,26 @@ async fn set_notice(
     Ok(Json(hub.set_notice(body.text)?))
 }
 
+async fn get_share_target(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+) -> Result<Json<ShareTarget>> {
+    // GET は運営パスコードなしで読めるが、共有先の URL は書き込みの鍵と同じなので、運営にだけ見せる
+    hub.authorize(passcode_of(&headers)).await?;
+    Ok(Json(ShareTarget {
+        url: hub.share_target(),
+    }))
+}
+
+async fn set_share_target(
+    State(hub): State<Arc<Hub>>,
+    Json(body): Json<ShareTarget>,
+) -> Result<Json<ShareTarget>> {
+    Ok(Json(ShareTarget {
+        url: hub.set_share_target(body.url)?,
+    }))
+}
+
 async fn append_events(
     State(hub): State<Arc<Hub>>,
     UrlPath(id): UrlPath<i64>,
@@ -314,8 +346,11 @@ async fn stream(
     // 気付けないので、画面はこれが届かなくなったことで判断する
     // 最初の合図は 1 間隔後（接続した直後は snapshot を先に送る）
     let start = tokio::time::Instant::now() + HEARTBEAT;
-    let heartbeats =
-        IntervalStream::new(tokio::time::interval_at(start, HEARTBEAT)).map(move |_| {
+    // セッションを消したら合図も止め、配信を終える
+    let alive = hub.clone();
+    let heartbeats = IntervalStream::new(tokio::time::interval_at(start, HEARTBEAT))
+        .take_while(move |_| alive.session(id).is_ok())
+        .map(move |_| {
             let heartbeat = Heartbeat {
                 clock: hub.clock(id).ok().flatten(),
                 open: hub.open_session(),
