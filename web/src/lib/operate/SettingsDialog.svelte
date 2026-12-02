@@ -1,13 +1,14 @@
 <!--
-  運営の画面の設定。3 つのタブに分ける。
-  - 走行セッション: 「セッション」（開く・閉じる）、エントリーリスト、
-    最小区間タイム（練習会モードのセッションを開いているときだけ）、運営パスコード。
+  運営の画面の設定。タブに分ける。
+  - 走行セッション: 「セッション」（開く・閉じる）、エントリーリスト。
     - セッションを開いている: その名前と状態（計測中・中断中）、書き出す、閉じる。ほかのセッションの操作はしない
       （開いたままでは、ほかのセッションを開けないため）。
     - どれも開いていない: 開くセッションを選んで開く・書き出す、新しいセッションを作る、読み込む、古いセッションを隠す。
     開いているセッションはサーバーが 1 つ持ち（保存する）、計測ボックスの入力とすべての端末の画面がそれに付いていく。
     セッションは明示的に開いたときだけ開く（作っただけでは開かない）。
+  - 練習会の設定: 最小区間タイム。練習会モードのセッションを開いているときだけタブを出す。
   - お知らせ: 見る人向けの画面へのお知らせ（1 つまで。出すと前のものを上書きする）。
+  - セキュリティ: 運営パスコード（覚えている端末では表示できる。変える、この端末で忘れる）。
   - 画面設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
 <script lang="ts">
@@ -49,7 +50,15 @@
   } = $props()
 
   let dialog: HTMLDialogElement
-  let tab = $state<'session' | 'notice' | 'screen'>('session')
+  let tab = $state<'session' | 'practice' | 'notice' | 'security' | 'screen'>('session')
+  /** 練習会モードのセッションを開いているか（「練習会の設定」のタブを出す）。 */
+  let practice = $derived(session !== null && snapshot !== null && session.config.mode === 'Auto')
+  // 開いている間にセッションを閉じた（または大会モードのセッションに変わった）ら、出せなくなったタブから戻す
+  $effect(() => {
+    if (tab === 'practice' && !practice) tab = 'session'
+  })
+  /** 運営パスコードを見せているか（開くたびに隠す）。 */
+  let passcodeShown = $state(false)
 
   /** どれも開いていないときに、開く・書き出すために選んでいるセッション。 */
   let chosenId = $state<number | null>(null)
@@ -149,6 +158,7 @@
     if (open && !dialog.open) {
       tab = 'session'
       notice = null
+      passcodeShown = false
       dialog.showModal()
     }
     if (!open && dialog.open) dialog.close()
@@ -177,6 +187,16 @@
       class:active={tab === 'session'}
       onclick={() => (tab = 'session')}>走行セッション</button
     >
+    {#if practice}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === 'practice'}
+        aria-controls="settings-practice"
+        class:active={tab === 'practice'}
+        onclick={() => (tab = 'practice')}>練習会の設定</button
+      >
+    {/if}
     <button
       type="button"
       role="tab"
@@ -184,6 +204,14 @@
       aria-controls="settings-notice"
       class:active={tab === 'notice'}
       onclick={() => (tab = 'notice')}>お知らせ{shown ? '（出しています）' : ''}</button
+    >
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === 'security'}
+      aria-controls="settings-security"
+      class:active={tab === 'security'}
+      onclick={() => (tab = 'security')}>セキュリティ</button
     >
     <button
       type="button"
@@ -259,16 +287,29 @@
           </div>
           <AutoQueueSettings {session} {snapshot} />
         </section>
-        {#if session.config.mode === 'Auto'}
-          <section>
-            <h3>最小区間タイム（練習会モード）</h3>
-            <MinSegmentSettings {session} onChanged={onSessionsChanged} />
-          </section>
-        {/if}
       {/if}
+    </div>
+  {:else if tab === 'practice' && session}
+    <div id="settings-practice" role="tabpanel">
+      <section>
+        <h3>最小区間タイム</h3>
+        <MinSegmentSettings {session} onChanged={onSessionsChanged} />
+      </section>
+    </div>
+  {:else if tab === 'security'}
+    <div id="settings-security" role="tabpanel">
       <section>
         <h3>運営パスコード</h3>
         <p class="muted">運営の操作に使うパスコード。この端末に{operator.passcode ? '覚えています' : 'まだ覚えていません'}。</p>
+        {#if operator.passcode}
+          <div class="row start">
+            <span class="passcode" aria-label="運営パスコード">{passcodeShown ? operator.passcode : '••••••••'}</span>
+            <button type="button" aria-pressed={passcodeShown} onclick={() => (passcodeShown = !passcodeShown)}
+              >{passcodeShown ? '隠す' : '表示する'}</button
+            >
+          </div>
+          <p class="muted">ほかの端末で入れるときや、忘れたときの確かめに。見る人がいる場所では隠しておいてください。</p>
+        {/if}
         <div class="row new">
           {#if operator.passcode}
             <button type="button" onclick={() => (operator.prompt = 'change')}>パスコードを変える</button>
@@ -428,15 +469,18 @@
     border-radius: 0.5rem;
     background: var(--surface);
   }
+  /* 狭い画面では、タブを潰さずに折り返す */
   .tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.25rem;
     margin-top: 0.75rem;
     border-bottom: 1px solid var(--line);
   }
   .tabs button {
     margin-bottom: -1px;
-    padding: 0 1rem;
+    padding: 0 0.875rem;
+    white-space: nowrap;
     border-color: transparent;
     border-radius: 0.375rem 0.375rem 0 0;
     color: var(--muted);
@@ -531,6 +575,17 @@
   }
   .over {
     color: var(--warn);
+  }
+  .passcode {
+    min-width: 8rem;
+    padding: 0.4rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 0.375rem;
+    font-family: ui-monospace, monospace;
+    font-size: 1.125rem;
+    background: var(--background);
+    user-select: all;
+    overflow-wrap: anywhere;
   }
   h3 {
     margin: 0 0 0.5rem;
