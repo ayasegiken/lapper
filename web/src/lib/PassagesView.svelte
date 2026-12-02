@@ -30,6 +30,8 @@
       .toReversed(),
   )
   let runs = $derived(new Map<RunId, Run>(snapshot.outcome.runs.map((r) => [r.id, r])))
+  /** 削除した走行（通過の割り当ては残っている）。 */
+  let deleted = $derived(new Map<RunId, Run>(snapshot.outcome.deleted.map((r) => [r.id, r])))
   let positions = $derived(session.config.course.length)
 
 
@@ -44,9 +46,10 @@
   function describe(d: Disposition): string {
     switch (d.type) {
       case 'Assigned': {
-        const car = runs.get(d.run)?.car
+        const removed = deleted.get(d.run)
+        const car = (runs.get(d.run) ?? removed)?.car
         const who = car == null ? '車なし' : carLabel(car)
-        return `${who} の${positionName(d.position, positions)}`
+        return `${who} の${positionName(d.position, positions)}${removed ? '（削除した走行）' : ''}`
       }
       case 'Debounced':
         return `二重反応（No.${d.by} の直後）`
@@ -114,7 +117,7 @@
                 {:else}
                   <button type="button" onclick={() => setVoid(p, true)}>無効にする</button>
                 {/if}
-                {#if d.type === 'Assigned'}
+                {#if d.type === 'Assigned' && runs.has(d.run)}
                   <button
                     type="button"
                     title="この通過が割り当てられた走行の車を直す"

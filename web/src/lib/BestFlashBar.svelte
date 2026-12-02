@@ -6,6 +6,7 @@
   - 続けて更新されたら、新しいものを上に積む（それぞれ 15 秒で消える）。画面を開いた時点でゴールしていた走行は出さない。
 -->
 <script lang="ts">
+  import type { Run } from './bindings/Run'
   import type { Snapshot } from './bindings/Snapshot'
   import { judgeBest, type BestFlash } from './bestFlash'
   import { carLabel } from './car.svelte'
@@ -33,11 +34,16 @@
 
   let shown = $state<BestFlash[]>([])
 
+  /** ゴールした走行か、手で入れた走行（どちらも新しい結果として比べる）。 */
+  function hasFinished(run: Run): boolean {
+    return run.status.type === 'Finished' || run.status.type === 'Manual'
+  }
+
   function reset(next: Snapshot) {
     for (const timer of pending.values()) clearTimeout(timer)
     pending = new Map()
     session = next.session
-    counted = new Set(next.outcome.runs.filter((r) => r.status.type === 'Finished').map((r) => r.id))
+    counted = new Set(next.outcome.runs.filter(hasFinished).map((r) => r.id))
     shown = []
   }
 
@@ -58,7 +64,7 @@
       return
     }
     for (const run of snapshot.outcome.runs) {
-      if (run.status.type !== 'Finished' || counted.has(run.id) || pending.has(run.id)) continue
+      if (!hasFinished(run) || counted.has(run.id) || pending.has(run.id)) continue
       const id = run.id
       pending.set(
         id,

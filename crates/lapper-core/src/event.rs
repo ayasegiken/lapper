@@ -63,6 +63,23 @@ pub enum Event {
     /// 走行は次の本目になる（数えるのは画面。計算は [`Outcome::dns`](crate::Outcome::dns) に並べるだけで、割り当ても
     /// 順位も変えない）。
     SetDns { car: CarId, heat: u32, dns: bool },
+    /// 通過記録なしで、運営が手で走行を入れる（計測できなかった走行を、手で計ったタイムで入れるなど）。
+    ///
+    /// `run` は、通過記録と重ならない ID（サーバーが付ける）。`at` はコースの時計での、入れた時刻（走行の並びに使う）。
+    /// `time` はスタートからゴールまでのタイム（ペナルティの前。`None` ならタイムなしで DNF）、`penalty` はペナルティ。
+    /// どちらも、後の `SetTime`、`SetPenalty` で置き換えられる。出走待ちの列も、ほかの走行の割り当ても変えない。
+    AddRun {
+        run: RunId,
+        car: CarId,
+        at: Micros,
+        time: Option<Micros>,
+        penalty: Penalty,
+    },
+    /// 走行を削除する（`deleted: true`）か、削除を取り消す（`deleted: false`）。
+    ///
+    /// 削除した走行は結果から外す（[`Outcome::deleted`](crate::Outcome::deleted) に移す）だけで、通過の割り当ても、
+    /// 車の割り当ても、ほかの走行も変えない。
+    SetDeleted { run: RunId, deleted: bool },
 }
 
 /// 通過記録。

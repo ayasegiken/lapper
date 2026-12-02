@@ -367,9 +367,11 @@ impl Hub {
             Some(car) => format!("#{}", state.numbers.label(car)),
             None => format!("run {}", run.id.0.0),
         };
+        // 削除した走行も、計算の上ではコース上にいる（通過を受け取る）ので含める
         let running: Vec<String> = outcome
             .runs
             .iter()
+            .chain(&outcome.deleted)
             .filter(|run| run.status == RunStatus::Running)
             .map(label)
             .collect();
@@ -502,10 +504,16 @@ impl Hub {
                 }
             }
             if numbered.new_id {
-                let Event::Passage(passage) = &mut numbered.event else {
-                    return Err(Error::BadRequest("new_id is for passages".into()));
+                let id = match &mut numbered.event {
+                    Event::Passage(passage) => &mut passage.id,
+                    Event::AddRun { run, .. } => &mut run.0,
+                    _ => {
+                        return Err(Error::BadRequest(
+                            "new_id is for passages and added runs".into(),
+                        ));
+                    }
                 };
-                passage.id = next_id;
+                *id = next_id;
                 next_id = PassageId(next_id.0 + 1);
             }
         }
@@ -517,7 +525,7 @@ impl Hub {
         }
         if events
             .iter()
-            .any(|e| matches!(e.event, Event::SetTime { time: Some(t), .. } if t <= 0))
+            .any(|e| matches!(e.event, Event::SetTime { time: Some(t), .. } | Event::AddRun { time: Some(t), .. } if t <= 0))
         {
             return Err(Error::BadRequest("entered time must be more than 0".into()));
         }
@@ -929,13 +937,14 @@ impl State {
             .max()
     }
 
-    /// まだ使われていない通過記録の ID（今ある最大の ID と、使う予定の ID の次）。
+    /// まだ使われていない通過記録の ID（今ある最大の ID と、使う予定の ID の次）。手で入れた走行の ID も同じ並びから取る。
     fn next_passage_id(&self) -> PassageId {
         let max = self
             .log
             .iter()
             .filter_map(|event| match event {
                 Event::Passage(passage) => Some(passage.id.0),
+                Event::AddRun { run, .. } => Some(run.0.0),
                 _ => None,
             })
             .max()
@@ -965,14 +974,17 @@ fn check_penalties(log: &[Event], events: &[NumberedEvent]) -> Result<()> {
         else {
             continue;
         };
-        // 走行のペナルティは、その走行への最後の SetPenalty（なければ、なし）
+        // 走行のペナルティは、その走行への最後の SetPenalty か、手で入れたときの値（なければ、なし）
         let current = events[..i]
             .iter()
             .rev()
             .map(|e| &e.event)
             .chain(log.iter().rev())
             .find_map(|event| match event {
-                Event::SetPenalty { run: r, penalty } if r == run => Some(*penalty),
+                Event::SetPenalty { run: r, penalty }
+                | Event::AddRun {
+                    run: r, penalty, ..
+                } if r == run => Some(*penalty),
                 _ => None,
             })
             .unwrap_or_default();
@@ -994,14 +1006,18 @@ fn check_entered_times(log: &[Event], events: &[NumberedEvent]) -> Result<()> {
         else {
             continue;
         };
-        // 走行の入れたタイムは、その走行への最後の SetTime（なければ、なし）
+        // 走行の入れたタイムは、その走行への最後の SetTime か、手で入れたときの値（なければ、なし）
         let current = events[..i]
             .iter()
             .rev()
             .map(|e| &e.event)
             .chain(log.iter().rev())
             .find_map(|event| match event {
-                Event::SetTime { run: r, time } if r == run => Some(*time),
+                Event::SetTime { run: r, time } | Event::AddRun { run: r, time, .. }
+                    if r == run =>
+                {
+                    Some(*time)
+                }
                 _ => None,
             })
             .flatten();
@@ -1059,7 +1075,8 @@ fn event_at(event: &Event) -> Option<Micros> {
         | Event::MoveInQueue { at, .. }
         | Event::ReportOff { at, .. }
         | Event::Suspend { at }
-        | Event::Resume { at } => Some(at),
+        | Event::Resume { at }
+        | Event::AddRun { at, .. } => Some(at),
         _ => None,
     }
 }
@@ -1072,7 +1089,8 @@ fn at_mut(event: &mut Event) -> Option<&mut Micros> {
         | Event::MoveInQueue { at, .. }
         | Event::ReportOff { at, .. }
         | Event::Suspend { at }
-        | Event::Resume { at } => Some(at),
+        | Event::Resume { at }
+        | Event::AddRun { at, .. } => Some(at),
         _ => None,
     }
 }
@@ -2426,6 +2444,118 @@ mod tests {
         );
         bad.events[0].new_id = true;
         assert!(matches!(hub.append(id, bad), Err(Error::BadRequest(_))));
+    }
+
+    #[test]
+    fn added_runs_get_new_ids_and_the_running_clock() {
+        let pylons = |pylons| Penalty {
+            pylons,
+            ..Penalty::default()
+        };
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.append(id, numbered(0, vec![pass(5, S, 10 * SECOND)]))
+            .unwrap();
+        hub.set_clock(id, 30 * SECOND).unwrap();
+        let add = |seq: u64, time: Option<Micros>| {
+            let mut add = numbered(
+                seq,
+                vec![Event::AddRun {
+                    run: RunId(PassageId(0)),
+                    car: CarId(9),
+                    at: 0,
+                    time,
+                    penalty: pylons(1),
+                }],
+            );
+            add.events[0].at_now = true;
+            add.events[0].new_id = true;
+            add
+        };
+        hub.append(id, add(1, Some(62 * SECOND))).unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        let run = snapshot.outcome.runs.last().unwrap();
+        assert_eq!(run.id, RunId(PassageId(6)));
+        assert_eq!(run.status, RunStatus::Manual);
+        assert_eq!(run.car, Some(CarId(9)));
+        assert!(run.start_time >= 30 * SECOND, "{}", run.start_time);
+
+        // 次の通過記録は、手で入れた走行と違う ID になる
+        let mut manual = numbered(
+            2,
+            vec![Event::Passage(Passage {
+                id: PassageId(0),
+                gate: G,
+                time: 0,
+                source: PassageSource::Manual,
+            })],
+        );
+        manual.events[0].at_now = true;
+        manual.events[0].new_id = true;
+        hub.append(id, manual).unwrap();
+        let session = hub.get(id).unwrap();
+        let Event::Passage(goal) = session.state.lock().unwrap().log[2] else {
+            panic!("not a passage");
+        };
+        assert_eq!(goal.id, PassageId(7));
+
+        // 手で入れたときの値を見て、ペナルティとタイムを変えられる
+        let run = RunId(PassageId(6));
+        let mut change = numbered(
+            3,
+            vec![
+                Event::SetPenalty {
+                    run,
+                    penalty: pylons(0),
+                },
+                Event::SetTime {
+                    run,
+                    time: Some(61 * SECOND),
+                },
+            ],
+        );
+        change.events[0].penalty_before = Some(pylons(1));
+        change.events[1].time_before = Some(Some(62 * SECOND));
+        hub.append(id, change).unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(
+            snapshot.outcome.run(run).unwrap().result,
+            RunResult::Time(61 * SECOND)
+        );
+
+        // 0 秒以下のタイムは入れられない
+        assert!(matches!(
+            hub.append(id, add(5, Some(0))),
+            Err(Error::BadRequest(_))
+        ));
+    }
+
+    #[test]
+    fn deleted_runs_on_course_still_keep_the_session_open() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.set_open_session(Some(id)).unwrap();
+        hub.append(
+            id,
+            numbered(
+                0,
+                vec![
+                    pass(5, S, 10 * SECOND),
+                    Event::SetDeleted {
+                        run: RunId(PassageId(5)),
+                        deleted: true,
+                    },
+                ],
+            ),
+        )
+        .unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert!(snapshot.outcome.runs.is_empty());
+        assert_eq!(snapshot.outcome.deleted.len(), 1);
+        assert!(matches!(
+            hub.set_open_session(None),
+            Err(Error::Conflict(_))
+        ));
     }
 
     #[test]

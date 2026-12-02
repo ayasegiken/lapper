@@ -1,7 +1,8 @@
 <!--
   タイム表。走行ごとに、区間タイム、タイム、ペナルティ、結果、状態を表示する（新しい順）。
   タイムを入れた走行は、タイムに「手入力」と出し、状態の欄に通過記録のタイムを出す。
-  運営の画面では、行ごとにペナルティの入力、「タイムを入れる」、「車番を直す」を出す。
+  運営の画面では、行ごとにペナルティの入力、「タイムを変更」、「削除」（走行中の車には出さない）を出し、上に「記録を手で入れる」を出す。
+  削除した走行は、運営の画面だけに薄く出し、「元に戻す」で戻せる（見る人の画面には出さない）。
 -->
 <script lang="ts">
   import type { Run } from './bindings/Run'
@@ -12,9 +13,20 @@
   import { formatClock, formatTime } from './format'
   import { describePenalty } from './penalty.svelte'
   import EnteredTimeDialog from './operate/EnteredTimeDialog.svelte'
-  import RunCarDialog from './operate/RunCarDialog.svelte'
+  import ManualRunDialog from './operate/ManualRunDialog.svelte'
+  import { outbox } from './outbox.svelte'
   import PenaltyEditor from './PenaltyEditor.svelte'
-  import { flagText, rawTime, recordedTime, resultText, segmentTime, shownFlags, statusText, withHeats } from './run'
+  import {
+    deleteQuestion,
+    flagText,
+    rawTime,
+    recordedTime,
+    resultText,
+    segmentTime,
+    shownFlags,
+    statusText,
+    timingRows,
+  } from './run'
 
   let {
     session,
@@ -26,10 +38,15 @@
   let positions = $derived(course.length)
   let segments = $derived(course.slice(1).map((gate, i) => `${gateName(course[i])}–${gateName(gate)}`))
 
-  /** 走行と、その車の何本目か（新しい順）。 */
-  let rows = $derived(withHeats(snapshot.outcome.runs, snapshot.outcome.dns).toReversed())
+  /** 走行と、その車の何本目か（新しい順。運営の画面では削除した走行を含む）。 */
+  let rows = $derived(timingRows(snapshot, operating))
   let enteredTime = $state<EnteredTimeDialog>()
-  let runCar = $state<RunCarDialog>()
+  let manualRun = $state<ManualRunDialog>()
+
+  function setDeleted(run: Run, deleted: boolean) {
+    if (deleted && !confirm(deleteQuestion(run))) return
+    outbox.send(session.id, [{ event: { type: 'SetDeleted', run: run.id, deleted } }])
+  }
 
   function gateName(gate: number): string {
     return session.gate_names[gate] ?? `ゲート ${gate}`
@@ -46,6 +63,13 @@
   タイムはスタートからゴールまで、結果はペナルティ込み（パイロンタッチ 1 回 {session.config.pylon_penalty / 1_000_000}
   秒）です。{#if operating}ペナルティは走行中にも入れられます。{/if}
 </p>
+{#if operating}
+  <p class="tools">
+    <button type="button" title="通過記録なしで、車番とタイムから走行を足す" onclick={() => manualRun?.open()}
+      >記録を手で入れる</button
+    >
+  </p>
+{/if}
 
 {#if rows.length === 0}
   <p class="empty">走行はまだありません。</p>
@@ -72,10 +96,10 @@
         </tr>
       </thead>
       <tbody>
-        {#each rows as { run, heat } (run.id)}
+        {#each rows as { run, heat, deleted } (run.id)}
           {@const entry = entryOf(snapshot, run.car)}
           {@const total = rawTime(run, positions)}
-          <tr class={run.status.type} class:entered={run.entered_time !== null}>
+          <tr class={run.status.type} class:entered={run.entered_time !== null} class:deleted>
             <td class="num">{run.id}</td>
             <td class="car">{run.car == null ? '—' : carLabel(run.car)}</td>
             <td>{entry?.class ?? ''}</td>
@@ -91,31 +115,37 @@
               {#if run.entered_time !== null}<small class="entered-mark">手入力</small>{/if}
             </td>
             <td>
-              {#if operating}
+              {#if operating && !deleted}
                 <PenaltyEditor session={session.id} {run} />
               {:else}
                 {describePenalty(run.penalty)}
               {/if}
             </td>
-            <td class="num result">{resultText(run)}</td>
-            <td class:review={needsReview(run)}>
-              {statusText(run)}
+            <td class="num result">{deleted ? '削除' : resultText(run)}</td>
+            <td class:review={!deleted && needsReview(run)}>
+              {deleted ? `削除した走行（${statusText(run)}）` : statusText(run)}
               {#each shownFlags(run) as flag, i (i)}
                 <small>{flagText(flag, positions)}</small>
               {/each}
-              {#if run.entered_time !== null}
+              {#if run.entered_time !== null && run.status.type !== 'Manual'}
                 {@const recorded = recordedTime(run, positions)}
                 <small>通過記録のタイム: {recorded === null ? 'なし' : formatTime(recorded)}</small>
               {/if}
             </td>
             {#if operating}
               <td class="actions">
-                <button
-                  type="button"
-                  title="ストップウォッチなどで計ったタイムを、この走行のタイムにする"
-                  onclick={() => enteredTime?.forRun(run)}>タイムを入れる</button
-                >
-                <button type="button" title="この走行の車を直す" onclick={() => runCar?.forRun(run)}>車番を直す</button>
+                {#if deleted}
+                  <button type="button" onclick={() => setDeleted(run, false)}>元に戻す</button>
+                {:else}
+                  <button
+                    type="button"
+                    title="ストップウォッチなどで計ったタイムを、この走行のタイムにする"
+                    onclick={() => enteredTime?.forRun(run)}>タイムを変更</button
+                  >
+                  {#if run.status.type !== 'Running'}
+                    <button type="button" title="この走行を結果から外す" onclick={() => setDeleted(run, true)}>削除</button>
+                  {/if}
+                {/if}
               </td>
             {/if}
           </tr>
@@ -127,7 +157,7 @@
 
 {#if operating}
   <EnteredTimeDialog bind:this={enteredTime} {session} {snapshot} />
-  <RunCarDialog bind:this={runCar} {session} {snapshot} />
+  <ManualRunDialog bind:this={manualRun} {session} {snapshot} />
 {/if}
 
 <style>
@@ -180,6 +210,20 @@
   }
   td.review {
     background: var(--warn-surface);
+  }
+  /* 削除した走行は薄くして線を引く（元に戻せるように表には残す） */
+  tr.deleted td:not(.actions) {
+    color: var(--muted);
+    text-decoration: line-through;
+  }
+  tr.deleted .result {
+    text-decoration: none;
+  }
+  .tools {
+    margin: 0 0 0.5rem;
+  }
+  .tools button {
+    min-height: 2.75rem;
   }
   small {
     display: block;

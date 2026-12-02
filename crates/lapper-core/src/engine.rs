@@ -3,12 +3,12 @@
 //! 毎回ログ全体から計算し直す。手順:
 //!
 //! 1. 通過記録を集め、遅延を補正し、無効にされたものと二重反応を除く。
-//! 2. 走行への訂正（車の指定、コースアウトの報告、ペナルティ、入れたタイム）を、走行の ID ごとにまとめる。
+//! 2. 走行への訂正（車の指定、コースアウトの報告、ペナルティ、入れたタイム、削除）を、走行の ID ごとにまとめる。
 //! 3. 残った通過記録と、出走待ちの列の操作・中断・再開を時刻順に処理し、通過を走行に割り当てる。
 //!    割り当てと矛盾する通過が来たら、直前の割り当てを付け替える。中断中の通過は割り当てない。
-//! 4. 区間タイムなどを確かめて、確認を促す目印を付ける。
+//! 4. 手で入れた走行を足し、削除した走行を分け、区間タイムなどを確かめて、確認を促す目印を付ける。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::config::Config;
 use crate::event::{CarChoice, Event, Passage, PassageSource, Penalty};
@@ -57,7 +57,7 @@ pub fn compute(config: &Config, log: &[Event], now: Option<Micros>) -> Outcome {
         state.settle(now);
     }
 
-    corrections.warn_unused(&state.runs, &mut warnings);
+    corrections.warn_unused(&input, &state.runs, &mut warnings);
     finish(config, input, dispositions, state, warnings)
 }
 
@@ -89,6 +89,13 @@ struct Report {
 /// 訂正。ログでの位置（後のものが優先）と値。
 type Latest<T> = BTreeMap<PassageId, (usize, T)>;
 
+/// 手で入れた走行（`AddRun`）。タイムとペナルティは訂正と同じに扱う。
+struct ManualRun {
+    id: PassageId,
+    car: CarId,
+    at: Micros,
+}
+
 struct Input {
     passages: Vec<PassageIn>,
     index: BTreeMap<PassageId, usize>,
@@ -97,6 +104,9 @@ struct Input {
     reports: Latest<Option<Report>>,
     penalties: Latest<Penalty>,
     times: Latest<Option<Micros>>,
+    deleted: Latest<bool>,
+    /// 手で入れた走行（ログの順）。
+    manual: Vec<ManualRun>,
     /// 出走待ちの列の操作と、中断・再開。(時刻, ログでの位置, 操作)
     queue_ops: Vec<(Micros, usize, ItemKind)>,
     /// 車の本目ごとの DNS（ログで後のものが優先）。
@@ -113,13 +123,15 @@ impl Input {
             reports: BTreeMap::new(),
             penalties: BTreeMap::new(),
             times: BTreeMap::new(),
+            deleted: BTreeMap::new(),
+            manual: Vec::new(),
             queue_ops: Vec::new(),
             dns: BTreeMap::new(),
         };
         for (i, event) in log.iter().enumerate() {
             match *event {
                 Event::Passage(p) => {
-                    if input.index.contains_key(&p.id) {
+                    if input.index.contains_key(&p.id) || input.is_manual(p.id) {
                         warnings.push(Warning::DuplicatePassage(p.id));
                         continue;
                     }
@@ -167,6 +179,25 @@ impl Input {
                 Event::SetDns { car, heat, dns } => {
                     input.dns.insert(Dns { car, heat }, dns);
                 }
+                Event::AddRun {
+                    run,
+                    car,
+                    at,
+                    time,
+                    penalty,
+                } => {
+                    let id = run.0;
+                    if input.index.contains_key(&id) || input.is_manual(id) {
+                        warnings.push(Warning::DuplicatePassage(id));
+                        continue;
+                    }
+                    input.manual.push(ManualRun { id, car, at });
+                    input.times.insert(id, (i, time));
+                    input.penalties.insert(id, (i, penalty));
+                }
+                Event::SetDeleted { run, deleted } => {
+                    input.deleted.insert(run.0, (i, deleted));
+                }
             }
         }
         for &id in input.void.keys() {
@@ -175,6 +206,10 @@ impl Input {
             }
         }
         input
+    }
+
+    fn is_manual(&self, id: PassageId) -> bool {
+        self.manual.iter().any(|m| m.id == id)
     }
 }
 
@@ -211,12 +246,16 @@ struct Corrections {
     reports: BTreeMap<PassageId, Report>,
     penalties: BTreeMap<PassageId, Penalty>,
     times: BTreeMap<PassageId, Micros>,
+    deleted: BTreeSet<PassageId>,
 }
 
 impl Corrections {
     fn resolve(input: &Input, dispositions: &[Disposition], warnings: &mut Vec<Warning>) -> Self {
         // 二重反応として無視された通過を指す訂正は、それを無視させた通過（=実際の走行の ID）に付け替える。
         let resolve = |id: PassageId| -> Option<PassageId> {
+            if input.is_manual(id) {
+                return Some(id);
+            }
             let &k = input.index.get(&id)?;
             match dispositions[k] {
                 Disposition::Debounced { by } => Some(by),
@@ -252,23 +291,30 @@ impl Corrections {
             .into_iter()
             .filter_map(|(id, t)| Some((id, t?)))
             .collect();
+        let deleted = merge(&input.deleted, &resolve, warnings)
+            .into_iter()
+            .filter(|&(_, deleted)| deleted)
+            .map(|(id, _)| id)
+            .collect();
         Corrections {
             cars,
             reports,
             penalties,
             times,
+            deleted,
         }
     }
 
     /// 走行にならなかった通過を指す訂正を警告する。
-    fn warn_unused(&self, runs: &[RunState], warnings: &mut Vec<Warning>) {
-        let is_run = |id: &PassageId| runs.iter().any(|r| r.id.0 == *id);
+    fn warn_unused(&self, input: &Input, runs: &[RunState], warnings: &mut Vec<Warning>) {
+        let is_run = |id: &PassageId| input.is_manual(*id) || runs.iter().any(|r| r.id.0 == *id);
         let mut ids: Vec<PassageId> = self
             .cars
             .keys()
             .chain(self.reports.keys())
             .chain(self.penalties.keys())
             .chain(self.times.keys())
+            .chain(self.deleted.iter())
             .copied()
             .filter(|id| !is_run(id))
             .collect();
@@ -713,33 +759,49 @@ fn finish(
         .map(|(&d, _)| d)
         .collect();
 
-    let mut runs: Vec<Run> = runs
+    let make = |r: RunState| {
+        let penalty = corrections
+            .penalties
+            .get(&r.id.0)
+            .copied()
+            .unwrap_or_default();
+        let mut run = Run {
+            id: r.id,
+            car: r.car,
+            car_source: r.car_source,
+            start_time: r.start_time,
+            passes: r.passes,
+            status: r.status,
+            penalty,
+            entered_time: corrections.times.get(&r.id.0).copied(),
+            result: RunResult::Running,
+            flags: r.flags,
+            stopped_at: r.stopped_at,
+        };
+        run.result = result(config, &run);
+        run
+    };
+    let manual = input.manual.iter().map(|m| RunState {
+        id: RunId(m.id),
+        car: Some(m.car),
+        car_source: CarSource::Manual,
+        start_time: m.at,
+        passes: vec![Slot::NotReached; config.course.len()],
+        last_position: 0,
+        last_time: m.at,
+        status: RunStatus::Manual,
+        report: None,
+        flags: Vec::new(),
+        stopped_at: None,
+    });
+    let mut all: Vec<Run> = runs.into_iter().chain(manual).map(make).collect();
+    // 手で入れた走行を、入れた時刻の位置に（同じ時刻なら通過から始まった走行の後）
+    all.sort_by_key(|r| r.start_time);
+    let (mut deleted, mut runs): (Vec<Run>, Vec<Run>) = all
         .into_iter()
-        .map(|r| {
-            let penalty = corrections
-                .penalties
-                .get(&r.id.0)
-                .copied()
-                .unwrap_or_default();
-            let mut run = Run {
-                id: r.id,
-                car: r.car,
-                car_source: r.car_source,
-                start_time: r.start_time,
-                passes: r.passes,
-                status: r.status,
-                penalty,
-                entered_time: corrections.times.get(&r.id.0).copied(),
-                result: RunResult::Running,
-                flags: r.flags,
-                stopped_at: r.stopped_at,
-            };
-            run.result = result(config, &run);
-            run
-        })
-        .collect();
+        .partition(|r| corrections.deleted.contains(&r.id.0));
 
-    // 全走行の区間タイムの中央値
+    // 全走行（削除した走行を除く）の区間タイムの中央値
     let medians: Vec<Option<Micros>> = (0..config.course.segments())
         .map(|s| {
             let times: Vec<Micros> = runs.iter().filter_map(|r| r.segment(s)).collect();
@@ -751,7 +813,7 @@ fn finish(
         })
         .collect();
 
-    for run in &mut runs {
+    for run in runs.iter_mut().chain(deleted.iter_mut()) {
         for (position, slot) in run.passes.iter().enumerate() {
             if *slot == Slot::Missed {
                 run.flags.push(RunFlag::MissingPass { position });
@@ -788,7 +850,7 @@ fn finish(
         }
     }
 
-    for run in &runs {
+    for run in runs.iter().chain(&deleted) {
         for (position, slot) in run.passes.iter().enumerate() {
             if let Some(passage) = slot.passage() {
                 dispositions[input.index[&passage]] = Disposition::Assigned {
@@ -816,6 +878,7 @@ fn finish(
 
     Outcome {
         runs,
+        deleted,
         passages,
         queue,
         suspended_since,
@@ -837,6 +900,8 @@ fn result(config: &Config, run: &Run) -> RunResult {
         ) => return RunResult::Rerun,
         (_, Some(time)) => time,
         (RunStatus::Running, None) => return RunResult::Running,
+        // 手で入れた走行のタイムを取り消したら、タイムなし
+        (RunStatus::Manual, None) => return RunResult::Dnf,
         (RunStatus::Off { .. }, None) => return RunResult::Dnf,
         (RunStatus::Finished, None) => run.total().expect("finished run has a finish time"),
     };

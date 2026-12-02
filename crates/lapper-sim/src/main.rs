@@ -349,6 +349,7 @@ fn status_text(run: &Run) -> String {
     let base = match run.status {
         RunStatus::Running => "running",
         RunStatus::Finished => "finished",
+        RunStatus::Manual => "manual",
         RunStatus::Off { cause, .. } => match cause {
             OffCause::Reported => "reported",
             OffCause::PushedOut { .. } => "pushed out",

@@ -6,8 +6,10 @@ use crate::types::{CarId, GateId, Micros, PassageId, RunId};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Outcome {
-    /// 走行。スタートの時刻順。
+    /// 走行。スタートの時刻順（手で入れた走行は入れた時刻）。削除した走行は含まない。
     pub runs: Vec<Run>,
+    /// 削除した走行（[`Event::SetDeleted`](crate::Event::SetDeleted)）。結果には入れない。並びは `runs` と同じ。
+    pub deleted: Vec<Run>,
     /// 通過記録。補正後の時刻順。
     pub passages: Vec<PassageReport>,
     /// 出走待ちの列（先頭から）。
@@ -60,7 +62,7 @@ pub struct Run {
 pub enum CarSource {
     /// 出走待ちの列から自動で割り当てた。
     Queue,
-    /// `SetCar` で指定された。
+    /// `SetCar` で指定された、または手で入れた走行。
     Manual,
     /// 車がいない（未割当の走行）。
     Unassigned,
@@ -110,6 +112,8 @@ impl Slot {
 pub enum RunStatus {
     Running,
     Finished,
+    /// 通過記録なしで手で入れた走行（[`Event::AddRun`](crate::Event::AddRun)）。
+    Manual,
     /// コースから外れた。`at` は計算の上で外れたとみなした時刻。
     Off {
         cause: OffCause,
@@ -286,6 +290,7 @@ pub enum Disposition {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Warning {
     /// 同じ ID の通過記録が複数ある。最初のものだけを使った。
+    /// 手で入れた走行の ID が、通過記録やほかの手で入れた走行と重なったときも（その走行を無視した）。
     DuplicatePassage(PassageId),
     /// 訂正が、存在しない通過記録を指している。
     UnknownPassage(PassageId),

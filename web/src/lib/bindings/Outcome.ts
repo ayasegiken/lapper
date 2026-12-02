@@ -10,9 +10,13 @@ import type { Warning } from "./Warning";
  */
 export type Outcome = { 
 /**
- * 走行。スタートの時刻順。
+ * 走行。スタートの時刻順（手で入れた走行は入れた時刻）。削除した走行は含まない。
  */
 runs: Array<Run>, 
+/**
+ * 削除した走行（[`Event::SetDeleted`](crate::Event::SetDeleted)）。結果には入れない。並びは `runs` と同じ。
+ */
+deleted: Array<Run>, 
 /**
  * 通過記録。補正後の時刻順。
  */

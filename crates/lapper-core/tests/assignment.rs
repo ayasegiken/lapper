@@ -1169,3 +1169,161 @@ fn entered_time_gives_way_to_miss_course_dnf_and_rerun() {
     assert_eq!(run_of(&outcome, dnf).result, RunResult::Dnf);
     assert_eq!(run_of(&outcome, rerun).result, RunResult::Rerun);
 }
+
+#[test]
+fn deleting_a_run_takes_it_out_of_the_results_and_changes_nothing_else() {
+    let mut log = Log::default();
+    log.queue(1, 0.0);
+    log.queue(2, 0.0);
+    let first = log.pass(S, 10.0);
+    log.pass(G, 70.0);
+    let second = log.pass(S, 80.0);
+    log.pass(G, 141.0);
+    log.push(Event::SetPenalty {
+        run: RunId(first),
+        penalty: Penalty {
+            pylons: 1,
+            ..Penalty::default()
+        },
+    });
+    log.push(Event::SetDeleted {
+        run: RunId(first),
+        deleted: true,
+    });
+    let config = Config::new(Course::new(vec![S, G]).unwrap());
+
+    let outcome = compute(&config, &log.events, None);
+    assert_eq!(outcome.runs.len(), 1);
+    // 削除した走行の車も通過も、ほかの走行に回らない
+    let kept = run_of(&outcome, second);
+    assert_eq!(kept.car, Some(CarId(2)));
+    assert_eq!(kept.result, RunResult::Time(s(61.0)));
+    let deleted = &outcome.deleted[0];
+    assert_eq!(deleted.id, RunId(first));
+    assert_eq!(deleted.car, Some(CarId(1)));
+    assert_eq!(deleted.penalty.pylons, 1);
+    assert_eq!(
+        outcome.passage(first).unwrap().disposition,
+        Disposition::Assigned {
+            run: RunId(first),
+            position: 0
+        }
+    );
+    assert_eq!(outcome.standings().len(), 1);
+    assert!(outcome.warnings.is_empty());
+
+    // 取り消すと元に戻る
+    log.push(Event::SetDeleted {
+        run: RunId(first),
+        deleted: false,
+    });
+    let outcome = compute(&config, &log.events, None);
+    assert_eq!(outcome.runs.len(), 2);
+    assert!(outcome.deleted.is_empty());
+    assert_eq!(
+        run_of(&outcome, first).result,
+        RunResult::Time(s(60.0) + config.pylon_penalty)
+    );
+}
+
+#[test]
+fn manual_runs_have_no_passages_and_sit_at_their_time() {
+    let mut log = Log::default();
+    log.queue(1, 0.0);
+    let sensor = log.pass(S, 10.0);
+    log.pass(G, 70.0);
+    let manual = RunId(PassageId(100));
+    log.push(Event::AddRun {
+        run: manual,
+        car: CarId(9),
+        at: s(40.0),
+        time: Some(s(58.5)),
+        penalty: Penalty {
+            pylons: 2,
+            ..Penalty::default()
+        },
+    });
+    let config = Config::new(Course::new(vec![S, G]).unwrap());
+
+    let outcome = compute(&config, &log.events, None);
+    // 列からは取らない
+    assert_eq!(run_of(&outcome, sensor).car, Some(CarId(1)));
+    let ids: Vec<RunId> = outcome.runs.iter().map(|r| r.id).collect();
+    assert_eq!(ids, [RunId(sensor), manual]);
+    let run = outcome.run(manual).unwrap();
+    assert_eq!(run.car, Some(CarId(9)));
+    assert_eq!(run.car_source, CarSource::Manual);
+    assert_eq!(run.status, RunStatus::Manual);
+    assert_eq!(run.start_time, s(40.0));
+    assert_eq!(run.entered_time, Some(s(58.5)));
+    assert_eq!(
+        run.result,
+        RunResult::Time(s(58.5) + 2 * config.pylon_penalty)
+    );
+    assert!(run.flags.is_empty());
+    assert!(outcome.warnings.is_empty());
+
+    // 後から直せる。タイムを取り消すと DNF
+    log.push(Event::SetPenalty {
+        run: manual,
+        penalty: Penalty::default(),
+    });
+    let outcome = compute(&config, &log.events, None);
+    assert_eq!(
+        outcome.run(manual).unwrap().result,
+        RunResult::Time(s(58.5))
+    );
+    log.push(Event::SetTime {
+        run: manual,
+        time: None,
+    });
+    let outcome = compute(&config, &log.events, None);
+    assert_eq!(outcome.run(manual).unwrap().result, RunResult::Dnf);
+
+    // 削除もできる
+    log.push(Event::SetDeleted {
+        run: manual,
+        deleted: true,
+    });
+    let outcome = compute(&config, &log.events, None);
+    assert_eq!(outcome.runs.len(), 1);
+    assert_eq!(outcome.deleted[0].id, manual);
+    assert!(outcome.warnings.is_empty());
+}
+
+#[test]
+fn manual_runs_without_a_time_are_dnf_and_ids_must_be_unique() {
+    let mut log = Log::default();
+    let start = log.pass(S, 10.0);
+    log.push(Event::AddRun {
+        run: RunId(PassageId(50)),
+        car: CarId(3),
+        at: s(20.0),
+        time: None,
+        penalty: Penalty::default(),
+    });
+    // 通過記録と同じ ID、すでにある手入力の走行と同じ ID は無視する
+    for id in [start, PassageId(50)] {
+        log.push(Event::AddRun {
+            run: RunId(id),
+            car: CarId(4),
+            at: s(30.0),
+            time: Some(s(60.0)),
+            penalty: Penalty::default(),
+        });
+    }
+    let config = Config::new(Course::new(vec![S, G]).unwrap());
+
+    let outcome = compute(&config, &log.events, None);
+    assert_eq!(outcome.runs.len(), 2);
+    let manual = outcome.run(RunId(PassageId(50))).unwrap();
+    assert_eq!(manual.car, Some(CarId(3)));
+    assert_eq!(manual.result, RunResult::Dnf);
+    assert_eq!(
+        outcome.warnings,
+        [
+            Warning::DuplicatePassage(start),
+            Warning::DuplicatePassage(PassageId(50))
+        ]
+    );
+}

@@ -1,14 +1,14 @@
 <!--
-  タイムを入れる（ストップウォッチなどの別の計測の値を、走行のタイムとして採る）。
+  タイムを変更（ストップウォッチなどの別の計測の値を、走行のタイムとして採る）。
   - スタートからゴールまでのタイム（ペナルティの前）を入れる。結果は、このタイムにパイロンタッチのペナルティを足したもの。
   - 結果のタイムだけを置き換える。通過の割り当ても、走行の状態も、ほかの車の結果も変えない。
     ゴールの通過がない走行（コースアウト、時間切れ、走行中）でも、入れればタイムになる。
   - 入れたタイムは「取り消す」で外せる（通過記録からの結果に戻る）。
   - 開いたときに見ていた入れたタイムを `timeBefore` に付けて送る。その間にほかの端末が入れた（変えた、取り消した）ら、
     サーバーが断り、理由を画面の上に出す（知らないまま上書きしない）。開いている間に変わったら、画面にそう出し、
-    「入れる」と「取り消す」を押せなくする（開き直すと、今の値から始める）。
+    「変更する」と「取り消す」を押せなくする（開き直すと、今の値から始める）。
   - ほかの走行のタイム（入れたタイムを含む）の中央値の 5 倍を超えるか 5 分の 1 未満なら、打ち間違いかもしれないと出し、
-    「入れる」を押したときに確かめる（比べる走行がなければ出さない）。
+    「変更する」を押したときに確かめる（比べる走行がなければ出さない）。
   - 再出走の走行には入れられない（走り直した走行に入れる）。
 -->
 <script lang="ts">
@@ -65,7 +65,7 @@
     return null
   })
 
-  /** 走行のタイムを入れる。 */
+  /** 走行のタイムを変更する画面を開く。 */
   export function forRun(r: Run) {
     target = r.id
     seen = r.entered_time
@@ -78,14 +78,19 @@
   function submit(event: SubmitEvent) {
     event.preventDefault()
     if (!run || rerun || changed || duration === null || duration <= 0) return
-    if (unusual && !confirm(`${unusual}。\n\n${formatTime(duration)} 秒を入れますか？`)) return
+    if (unusual && !confirm(`${unusual}。\n\n${formatTime(duration)} 秒にしますか？`)) return
     outbox.send(session.id, [{ event: { type: 'SetTime', run: run.id, time: duration }, timeBefore: seen }])
     dialog.close()
   }
 
   function cancelEntered() {
     if (!run || changed || seen === null) return
-    const back = recorded === null ? '通過記録の結果（ゴールの記録がないので DNF など）' : `通過記録のタイム（${formatTime(recorded)}）`
+    const back =
+      run.status.type === 'Manual'
+        ? 'タイムなし（DNF）'
+        : recorded === null
+          ? '通過記録の結果（ゴールの記録がないので DNF など）'
+          : `通過記録のタイム（${formatTime(recorded)}）`
     if (!confirm(`入れたタイム（${formatTime(seen)}）を取り消して、${back}に戻しますか？`)) return
     outbox.send(session.id, [{ event: { type: 'SetTime', run: run.id, time: null }, timeBefore: seen }])
     dialog.close()
@@ -94,7 +99,7 @@
 
 <dialog bind:this={dialog} onclose={() => (target = null)} aria-labelledby="entered-time-title">
   <div class="top">
-    <h2 id="entered-time-title">タイムを入れる</h2>
+    <h2 id="entered-time-title">タイムを変更</h2>
     <button type="button" onclick={() => dialog.close()}>閉じる</button>
   </div>
 
@@ -110,7 +115,13 @@
       </p>
       <dl class="now">
         <dt>通過記録のタイム</dt>
-        <dd>{recorded === null ? 'なし（ゴールの記録がない）' : formatTime(recorded)}</dd>
+        <dd>
+          {#if run.status.type === 'Manual'}
+            なし（手で入れた走行）
+          {:else}
+            {recorded === null ? 'なし（ゴールの記録がない）' : formatTime(recorded)}
+          {/if}
+        </dd>
         {#if seen !== null}
           <dt>入れたタイム</dt>
           <dd>{formatTime(seen)}</dd>
@@ -161,11 +172,11 @@
         <button type="button" class="cancel" disabled={changed} onclick={cancelEntered}>入れたタイムを取り消す</button>
       {/if}
       <button type="button" onclick={() => dialog.close()}>やめる</button>
-      <button class="primary" disabled={!run || rerun || changed || duration === null || problem !== null}>入れる</button>
+      <button class="primary" disabled={!run || rerun || changed || duration === null || problem !== null}>変更する</button>
     </div>
   </form>
   <p class="muted">
-    結果のタイムだけを置き換えます。通過記録、通過の割り当て、ほかの車の結果は変えません。リザルトには「手入力」と出ます。
+    結果のタイムだけを置き換えます。通過記録、通過の割り当て、ほかの車の結果は変えません。表には「手入力」と出ます。
   </p>
 </dialog>
 

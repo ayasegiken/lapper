@@ -11,13 +11,13 @@ export type NumberedEvent = {
  */
 seq: number, event: Event, 
 /**
- * `true` なら、イベントの時刻（`Enqueue`、`Dequeue`、`MoveInQueue`、`ReportOff`、`Suspend`、`Resume` の `at`、`Passage` の `time`）を、
+ * `true` なら、イベントの時刻（`Enqueue`、`Dequeue`、`MoveInQueue`、`ReportOff`、`Suspend`、`Resume`、`AddRun` の `at`、`Passage` の `time`）を、
  * サーバーが今のコースの時刻で置き換える。コースの時計を知らない送り手（ブラウザー）が、
  * 運営の操作や手動の通過を「今」のこととして送るときに使う。JSON では省略できる（省略すると `false`）。
  */
 at_now: boolean, 
 /**
- * `true` なら、`Passage` の `id` を、サーバーがまだ使われていない ID で置き換える。
+ * `true` なら、`Passage` の `id`（`AddRun` なら `run`）を、サーバーがまだ使われていない ID で置き換える。
  * 計測ボックスの入力や手動の通過のように、送り手がセッションの中で一意な ID を決められないときに使う。
  * JSON では省略できる（省略すると `false`）。
  */

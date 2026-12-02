@@ -41,6 +41,8 @@ export function statusText(run: Run): string {
       return '走行中'
     case 'Finished':
       return 'ゴール'
+    case 'Manual':
+      return '手入力（通過記録なし）'
     case 'Off':
       switch (s.cause.type) {
         case 'Reported':
@@ -154,6 +156,32 @@ export function withHeats(runs: Run[], dns: Dns[] = []): { run: Run; heat: numbe
     counts.set(run.car, heat)
     return { run, heat }
   })
+}
+
+/** 運営のタイム表の行。削除した走行は本目なし。 */
+export interface TimingRow {
+  run: Run
+  heat: number | null
+  deleted: boolean
+}
+
+/**
+ * タイム表の行（新しい順）。走行と本目に、`withDeleted` なら削除した走行（元に戻せるように）を時刻の順に混ぜる。
+ */
+export function timingRows(snapshot: Snapshot, withDeleted: boolean): TimingRow[] {
+  const rows: TimingRow[] = withHeats(snapshot.outcome.runs, snapshot.outcome.dns).map((r) => ({ ...r, deleted: false }))
+  if (withDeleted) {
+    rows.push(...snapshot.outcome.deleted.map((run) => ({ run, heat: null, deleted: true })))
+    // 同じ時刻なら、削除していない走行を先に（sort は並びを保つ）
+    rows.sort((a, b) => a.run.start_time - b.run.start_time)
+  }
+  return rows.toReversed()
+}
+
+/** 走行を削除する前の確認の文。 */
+export function deleteQuestion(run: Run): string {
+  const result = resultText(run)
+  return `${carName(run)} の走行（No.${run.id}${result ? `、結果 ${result}` : ''}）を削除しますか？\n\n結果から外します。通過の割り当てやほかの走行は変わりません。あとで「元に戻す」で戻せます。`
 }
 
 /** 本目の欄の中身。走行か、DNS（出走しなかった）。 */

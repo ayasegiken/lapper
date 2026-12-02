@@ -37,8 +37,11 @@
 | `SetTime` | 走行のタイム（スタートからゴールまで、ペナルティの前）を、運営が入れた値にする（ストップウォッチなどの別の計測の値を採る）/ 取り消す（`time: null`）。置き換え。結果のタイムだけを変え、割り当て、走行の状態、ほかの走行は変えない |
 | `Suspend` / `Resume` | 計測を中断する / 再開する。`at` の時刻で効く。中断中の `Suspend`、中断していないときの `Resume` は何もしない |
 | `SetDns` | 車の何本目（`heat`、1 から）を DNS（出走しなかった）にする / 取り消す。割り当てと順位は変えず、`Outcome::dns` に並べるだけ（本目を数えるのは画面） |
+| `AddRun` | 通過記録なしで、走行を手で入れる（`run`: 通過記録と重ならない ID、`car`、`at`: 入れた時刻、`time`: タイム（ペナルティの前。`null` ならタイムなし）、`penalty`）。タイムとペナルティは、後の `SetTime` / `SetPenalty` で置き換えられる。出走待ちの列、ほかの走行の割り当ては変えない |
+| `SetDeleted` | 走行を削除する / 削除を取り消す（`deleted`）。削除した走行は結果から外す（`Outcome::deleted` に移す）だけで、通過の割り当て、車の割り当て、ほかの走行は変えない |
 
-走行は、その走行を始めたスタートの通過記録の ID（`RunId`）で指す。同じ対象への訂正が複数あれば、ログで後のものが優先される。
+走行は、その走行を始めたスタートの通過記録の ID（`RunId`。手で入れた走行は `AddRun` の `run`）で指す。同じ対象への訂正が複数あれば、ログで後のものが優先される。
+`AddRun` の ID が通過記録やほかの `AddRun` と重なれば、その `AddRun` を無視して `DuplicatePassage` を警告する。
 
 ## 計算の手順
 
@@ -92,13 +95,18 @@
 ### 3. 結果
 
 - `Run`: 車と車の決まり方、ポジションごとの通過、状態、ペナルティ、結果、目印。
-- `RunStatus`: `Running` / `Finished` / `Off`（`Reported`、推定の `PushedOut`・`TimedOut`、中断による `Suspended`）。
+- `RunStatus`: `Running` / `Finished` / `Manual`（手で入れた走行）/ `Off`（`Reported`、推定の `PushedOut`・`TimedOut`、中断による `Suspended`）。
 - `RunResult`: `Time`（ペナルティ込み）/ `MissCourse` / `Dnf` / `Rerun`（中断で止まった）/ `Running`。
   タイム = ゴール − スタート + パイロンタッチの回数 × `pylon_penalty`。
 - `Run::entered_time`: 運営が入れたタイム（`SetTime`）。あれば、タイム = 入れたタイム + パイロンタッチの回数 × `pylon_penalty`
   （ゴール − スタートは使わない）。ゴールの通過がない走行（`Off`、`Running`）でも `Time` になる。
   ミスコースと DNF のペナルティ（`MissCourse` / `Dnf`）と、再出走（`Rerun`）は、入れたタイムより優先する。
   `Run::total()` と `passes` は通過記録のまま（入れたタイムは見ない）。
+- 手で入れた走行（`AddRun`）: 状態は `Manual`、車の決まり方は `CarSource::Manual`、`passes` はどのポジションも `NotReached`、
+  スタートの時刻は `at`。`entered_time` は `AddRun` の `time`（後の `SetTime` があればそちら）。タイムがなければ `Dnf`。
+  走行の並び（`Outcome::runs`）では `at` の位置に入る（同じ時刻なら、通過から始まった走行の後）。
+- `Outcome::deleted`: 削除した走行（`SetDeleted`）。並びは `runs` と同じ。`runs`、順位、区間タイムの中央値には入れない。
+  計算の上では削除していないときと同じに扱う（走行中なら通過を受け取り、通過記録の扱いは `Assigned` のまま）。
 - `PassageReport`: 通過記録ごとの扱い（`Assigned` / `Debounced` / `Void` / `Orphan` / `Suspended`）。
 - `Run::stopped_at`: 中断した時点でコース上にいた走行なら、その中断の時刻。再出走にした走行のほか、中断の後にコースアウトを
   報告した走行（報告のポジションを通過した時点で外れるので、状態だけでは中断で止まったと分からない）も含む。
