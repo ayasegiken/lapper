@@ -1,6 +1,6 @@
 <!--
   タイム表の縮小版。直近の走行を、車番、本目、タイム、ペナルティ、結果だけで出す（新しい順）。
-  行の「⋮」を押すと、その行の下にペナルティの入力と「タイムを入れる」を開く（もう一度押すか Esc で閉じる）。何度か続けて押せるよう、入力しても閉じない。
+  行の「⋮」を押すと、その行の下にペナルティの入力、「タイムを入れる」、「車番を直す」を開く（もう一度押すか Esc で閉じる）。何度か続けて押せるよう、入力しても閉じない。
   走行中の車には DNF を出さない（コース上の車の欄と同じ。外すなら「コースアウト」）。
 -->
 <script lang="ts">
@@ -14,11 +14,13 @@
   import PenaltyEditor from '../PenaltyEditor.svelte'
   import { carName, rawTime, resultText, withHeats } from '../run'
   import EnteredTimeDialog from './EnteredTimeDialog.svelte'
+  import RunCarDialog from './RunCarDialog.svelte'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
   let positions = $derived(session.config.course.length)
   let enteredTime = $state<EnteredTimeDialog>()
+  let runCar = $state<RunCarDialog>()
 
   /** ペナルティの入力を開いている走行。 */
   let open = $state<number | null>(null)
@@ -87,7 +89,7 @@
             <button
               type="button"
               data-penalty-toggle={run.id}
-              aria-label="{carName(run)} のペナルティ・タイムを入れる"
+              aria-label="{carName(run)} のペナルティ・タイム・車番"
               aria-expanded={open === run.id}
               aria-controls="penalty-{run.id}"
               onkeydown={closeOnEscape}
@@ -106,6 +108,7 @@
                     title="ストップウォッチなどで計ったタイムを、この走行のタイムにする"
                     onclick={() => enteredTime?.forRun(run)}>タイムを入れる</button
                   >
+                  <button type="button" title="この走行の車を直す" onclick={() => runCar?.forRun(run)}>車番を直す</button>
                 </span>
               </div>
             </td>
@@ -117,6 +120,7 @@
 {/if}
 
 <EnteredTimeDialog bind:this={enteredTime} {session} {snapshot} />
+<RunCarDialog bind:this={runCar} {session} {snapshot} />
 
 <style>
   table {

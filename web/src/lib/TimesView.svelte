@@ -1,6 +1,7 @@
 <!--
   タイム表。走行ごとに、区間タイム、タイム、ペナルティ、結果、状態を表示する（新しい順）。
   タイムを入れた走行は、タイムに「手入力」と出し、状態の欄に通過記録のタイムを出す。
+  運営の画面では、行ごとにペナルティの入力、「タイムを入れる」、「車番を直す」を出す。
 -->
 <script lang="ts">
   import type { Run } from './bindings/Run'
@@ -11,6 +12,7 @@
   import { formatClock, formatTime } from './format'
   import { describePenalty } from './penalty.svelte'
   import EnteredTimeDialog from './operate/EnteredTimeDialog.svelte'
+  import RunCarDialog from './operate/RunCarDialog.svelte'
   import PenaltyEditor from './PenaltyEditor.svelte'
   import { flagText, rawTime, recordedTime, resultText, segmentTime, shownFlags, statusText, withHeats } from './run'
 
@@ -27,6 +29,7 @@
   /** 走行と、その車の何本目か（新しい順）。 */
   let rows = $derived(withHeats(snapshot.outcome.runs, snapshot.outcome.dns).toReversed())
   let enteredTime = $state<EnteredTimeDialog>()
+  let runCar = $state<RunCarDialog>()
 
   function gateName(gate: number): string {
     return session.gate_names[gate] ?? `ゲート ${gate}`
@@ -106,12 +109,13 @@
               {/if}
             </td>
             {#if operating}
-              <td>
+              <td class="actions">
                 <button
                   type="button"
                   title="ストップウォッチなどで計ったタイムを、この走行のタイムにする"
                   onclick={() => enteredTime?.forRun(run)}>タイムを入れる</button
                 >
+                <button type="button" title="この走行の車を直す" onclick={() => runCar?.forRun(run)}>車番を直す</button>
               </td>
             {/if}
           </tr>
@@ -123,6 +127,7 @@
 
 {#if operating}
   <EnteredTimeDialog bind:this={enteredTime} {session} {snapshot} />
+  <RunCarDialog bind:this={runCar} {session} {snapshot} />
 {/if}
 
 <style>
@@ -182,6 +187,9 @@
   }
   .empty {
     color: var(--muted);
+  }
+  .actions button + button {
+    margin-left: 0.25rem;
   }
   .visually-hidden {
     position: absolute;

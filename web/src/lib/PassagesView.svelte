@@ -4,13 +4,12 @@
   import type { Run } from './bindings/Run'
   import type { RunId } from './bindings/RunId'
   import type { SessionInfo } from './bindings/SessionInfo'
-  import type { CarChoice } from './bindings/CarChoice'
   import type { PassageReport } from './bindings/PassageReport'
   import type { Snapshot } from './bindings/Snapshot'
-  import { carLabel, normalizeNumber, resolveCar } from './car.svelte'
+  import { carLabel } from './car.svelte'
   import { formatClock, formatTime, positionName } from './format'
   import { outbox } from './outbox.svelte'
-  import { carName } from './run'
+  import RunCarDialog from './operate/RunCarDialog.svelte'
 
   let {
     session,
@@ -18,10 +17,8 @@
     operating,
   }: { session: SessionInfo; snapshot: Snapshot; operating: boolean } = $props()
 
-  /** 修正している通過記録（その通過が割り当てられた走行の車番を直す）。 */
-  let editing = $state<{ passage: number; run: RunId } | null>(null)
-  let carInput = $state('')
-  let carError = $state<string | null>(null)
+  /** 「修正」で開く、通過が割り当てられた走行の車番を直す画面。 */
+  let runCar = $state<RunCarDialog>()
 
   /** 表示するゲート。空ならすべてのゲートを表示する。 */
   let shown = $state<number[]>([])
@@ -62,41 +59,8 @@
     }
   }
 
-  function describeCar(run: Run): string {
-    switch (run.car_source) {
-      case 'Queue':
-        return `${carName(run)}（出走待ちの列から）`
-      case 'Manual':
-        return run.car == null ? '車なし（指定）' : `${carLabel(run.car)}（指定）`
-      case 'Unassigned':
-        return '車なし'
-    }
-  }
-
   function setVoid(p: PassageReport, value: boolean) {
     outbox.send(session.id, [{ event: { type: 'SetVoid', passage: p.id, void: value } }])
-  }
-
-  function edit(p: PassageReport, run: RunId) {
-    editing = { passage: p.id, run }
-    carInput = ''
-    carError = null
-  }
-
-  function setCar(car: CarChoice) {
-    if (editing === null) return
-    outbox.send(session.id, [{ event: { type: 'SetCar', run: editing.run, car } }])
-    editing = null
-  }
-
-  async function setCarFromInput(event: SubmitEvent) {
-    event.preventDefault()
-    carError = null
-    try {
-      setCar({ type: 'Car', car: await resolveCar(session.id, carInput) })
-    } catch (e) {
-      carError = e instanceof Error ? e.message : String(e)
-    }
   }
 </script>
 
@@ -151,37 +115,26 @@
                   <button type="button" onclick={() => setVoid(p, true)}>無効にする</button>
                 {/if}
                 {#if d.type === 'Assigned'}
-                  <button type="button" onclick={() => edit(p, d.run)}>修正</button>
+                  <button
+                    type="button"
+                    title="この通過が割り当てられた走行の車を直す"
+                    onclick={() => {
+                      const run = runs.get(d.run)
+                      if (run) runCar?.forRun(run)
+                    }}>修正</button
+                  >
                 {/if}
               </td>
             {/if}
           </tr>
-          {#if operating && editing?.passage === p.id}
-            {@const run = runs.get(editing.run)}
-            <tr class="editor">
-              <td colspan="5">
-                <form onsubmit={setCarFromInput}>
-                  <span>走行 No.{editing.run} の車番（いま: {run ? describeCar(run) : '不明'}）</span>
-                  <input
-                    type="text"
-                    autocomplete="off"
-                    placeholder="車番"
-                    aria-label="この走行の車番"
-                    bind:value={carInput}
-                  />
-                  <button disabled={normalizeNumber(carInput) === ''}>この車にする</button>
-                  <button type="button" onclick={() => setCar({ type: 'NoCar' })}>車なし</button>
-                  <button type="button" onclick={() => setCar({ type: 'Auto' })}>自動割当てに戻す</button>
-                  <button type="button" onclick={() => (editing = null)}>やめる</button>
-                </form>
-                {#if carError}<p class="car-error" role="alert">{carError}</p>{/if}
-              </td>
-            </tr>
-          {/if}
         {/each}
       </tbody>
     </table>
   </div>
+{/if}
+
+{#if operating}
+  <RunCarDialog bind:this={runCar} {session} {snapshot} />
 {/if}
 
 <style>
@@ -245,22 +198,6 @@
   }
   .disposition {
     min-width: 6rem;
-  }
-  tr.editor td {
-    background: var(--surface);
-  }
-  .editor form {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-  }
-  .editor input {
-    width: 6rem;
-  }
-  .car-error {
-    margin: 0.25rem 0 0;
-    color: var(--warn);
   }
   .empty {
     color: var(--muted);
