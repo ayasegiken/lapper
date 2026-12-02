@@ -11,7 +11,6 @@
   import { formatClock, formatTime } from './format'
   import { describePenalty } from './penalty.svelte'
   import EnteredTimeDialog from './operate/EnteredTimeDialog.svelte'
-  import HandTimeDialog from './operate/HandTimeDialog.svelte'
   import PenaltyEditor from './PenaltyEditor.svelte'
   import { flagText, rawTime, recordedTime, resultText, segmentTime, shownFlags, statusText, withHeats } from './run'
 
@@ -27,7 +26,6 @@
 
   /** 走行と、その車の何本目か（新しい順）。 */
   let rows = $derived(withHeats(snapshot.outcome.runs, snapshot.outcome.dns).toReversed())
-  let handTime = $state<HandTimeDialog>()
   let enteredTime = $state<EnteredTimeDialog>()
 
   function gateName(gate: number): string {
@@ -111,11 +109,6 @@
               <td>
                 <button
                   type="button"
-                  title="光電管が反応しなかった通過を、ストップウォッチのタイムで足す"
-                  onclick={() => handTime?.forRun(run)}>手計測</button
-                >
-                <button
-                  type="button"
                   title="ストップウォッチなどで計ったタイムを、この走行のタイムにする"
                   onclick={() => enteredTime?.forRun(run)}>タイムを入れる</button
                 >
@@ -129,7 +122,6 @@
 {/if}
 
 {#if operating}
-  <HandTimeDialog bind:this={handTime} {session} {snapshot} />
   <EnteredTimeDialog bind:this={enteredTime} {session} {snapshot} />
 {/if}
 

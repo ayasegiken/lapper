@@ -939,7 +939,7 @@ fn runs_finished_before_the_suspension_are_kept() {
     assert_eq!(outcome.suspended_since, Some(s(50.0)));
 }
 
-/// 手計測の通過（光電管が反応しなかったときに、ストップウォッチのタイムから時刻を決めて入れる）。
+/// 時刻を決めて足す手動の通過（光電管が反応しなかったときに、ストップウォッチのタイムから時刻を決めて入れる、など）。
 fn hand_timed(log: &mut Log, gate: GateId, seconds: f64) -> PassageId {
     log.next_id += 1;
     let id = PassageId(log.next_id);

@@ -76,7 +76,7 @@ export function recordedTime(run: Run, positions: number): number | null {
   return run.status.type === 'Finished' && finish?.type === 'Passed' ? finish.time - run.start_time : null
 }
 
-/** 入れたタイム（手計測、手入力）を、打ち間違いかもしれないとみなす、ほかの走行のタイム（中央値）との比。 */
+/** 入れたタイムを、打ち間違いかもしれないとみなす、ほかの走行のタイム（中央値）との比。 */
 export const UNUSUAL = 5
 
 /** 中央値（空なら `null`）。 */

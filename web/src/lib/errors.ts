@@ -53,7 +53,7 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
   [/depth must be 1 to (\d+)/, (max) => `列に保つ台数は 1〜${max} 台です`],
   [
     /manual passage time (\d+) is later than the course clock/,
-    () => 'まだ来ていない時刻の通過は足せません（手計測のタイムを確かめてください）',
+    () => 'まだ来ていない時刻の通過は足せません（タイムを確かめてください）',
   ],
   [/not a lapper session export/, () => 'lapper のセッションの書き出しのファイルではありません'],
   [

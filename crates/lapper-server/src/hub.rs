@@ -470,7 +470,7 @@ impl Hub {
                 }
                 stamped = true;
             } else if let (Event::Passage(passage), Some(now)) = (&numbered.event, clock) {
-                // 時刻を決めて足す手動の通過（手計測）は、すでに起きた通過。まだ来ていない時刻なら、タイムの打ち間違い。
+                // 時刻を決めて足す手動の通過（`at_now` なし）は、すでに起きた通過。まだ来ていない時刻なら、タイムの打ち間違い。
                 // 受け付けると、その後の列の操作などがその時刻の後になり（after_log）、無効にしても戻らない
                 if passage.source == PassageSource::Manual && passage.time > now + HAND_TIME_AHEAD {
                     return Err(Error::BadRequest(format!(
@@ -916,7 +916,7 @@ impl State {
 /// （[`Hub::box_time`]。サーバーの時計で進めたコースの時刻と、ボックスの時計のずれは、これよりずっと小さい）。
 const BEHIND_COURSE: Micros = 10 * SECOND;
 
-/// 時刻を決めて足す手動の通過（手計測）が、今のコースの時刻の見積もりより後でもよい幅（見積もりのずれの分）。
+/// 時刻を決めて足す手動の通過（`at_now` なし）が、今のコースの時刻の見積もりより後でもよい幅（見積もりのずれの分）。
 const HAND_TIME_AHEAD: Micros = SECOND;
 
 /// 計測ボックスからのイベントの送り手（「ボックスの ID / 起動の ID」）。

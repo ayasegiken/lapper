@@ -10,7 +10,6 @@
   import { carLabel, normalizeNumber, resolveCar } from './car.svelte'
   import { formatClock, formatTime, positionName } from './format'
   import { outbox } from './outbox.svelte'
-  import HandTimeDialog from './operate/HandTimeDialog.svelte'
   import { carName } from './run'
 
   let {
@@ -35,7 +34,6 @@
   )
   let runs = $derived(new Map<RunId, Run>(snapshot.outcome.runs.map((r) => [r.id, r])))
   let positions = $derived(session.config.course.length)
-  let handTime = $state<HandTimeDialog>()
 
 
   function toggle(gate: number) {
@@ -155,13 +153,6 @@
                 {#if d.type === 'Assigned'}
                   <button type="button" onclick={() => edit(p, d.run)}>修正</button>
                 {/if}
-                {#if d.type === 'Orphan'}
-                  <button
-                    type="button"
-                    title="スタートの光電管が反応しなかったとき、この通過までのストップウォッチのタイムでスタートを足す"
-                    onclick={() => handTime?.forStart(p)}>スタートを手計測</button
-                  >
-                {/if}
               </td>
             {/if}
           </tr>
@@ -192,8 +183,6 @@
     </table>
   </div>
 {/if}
-
-{#if operating}<HandTimeDialog bind:this={handTime} {session} {snapshot} />{/if}
 
 <style>
   .filter {
