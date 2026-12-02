@@ -187,7 +187,13 @@ async fn entries_feed_the_queue_in_entry_order() {
 
     // 車番が重なるリストは断る
     let twice = json!([{ "number": "1", "name": "", "class": "" }, { "number": "1", "name": "", "class": "" }]);
-    let (status, _) = send(&app, "PUT", &format!("{base}/entries"), Some(twice)).await;
+    let (status, _) = send(
+        &app,
+        "PUT",
+        &format!("{base}/entries"),
+        Some(json!({ "entries": twice })),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
     let entries: Vec<Value> = (1..=4)
@@ -199,12 +205,35 @@ async fn entries_feed_the_queue_in_entry_order() {
         &app,
         "PUT",
         &format!("{base}/entries"),
-        Some(json!(entries)),
+        Some(json!({ "entries": entries, "before": [] })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     let saved: Vec<lapper_server::types::Entry> = serde_json::from_slice(&body).unwrap();
     assert_eq!(saved[0].name, "車 1");
+    // 編集を始めたときのリスト（空）が今のリストと違えば、ほかの端末が先に保存したので断る
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &format!("{base}/entries"),
+        Some(json!({ "entries": [], "before": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        String::from_utf8(body).unwrap(),
+        "conflict: the entry list was changed by someone else"
+    );
+    assert_eq!(snapshot_of(&app, &base).await.entries.len(), 4);
+    // 今のリストを見ていれば置き換えられる（同じ内容で保存し直す）
+    let (status, _) = send(
+        &app,
+        "PUT",
+        &format!("{base}/entries"),
+        Some(json!({ "entries": entries, "before": saved })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
     // 有効にするまでは列に入れない
     assert!(snapshot_of(&app, &base).await.outcome.queue.is_empty());
 
@@ -285,7 +314,7 @@ async fn sessions_can_be_set_up_without_opening_them() {
     let (_, body) = send(&app, "GET", "/api/open-session", None).await;
     assert_eq!(
         serde_json::from_slice::<Value>(&body).unwrap(),
-        json!({ "session": null, "restarted_at": null, "ignored_passages": 0, "boxes": [] })
+        json!({ "session": null, "restarted_at": null, "ignored_passages": 0, "boxes": [], "notice": null })
     );
 
     let mut bad = setup;
@@ -388,6 +417,56 @@ async fn writes_need_the_operator_passcode() {
     assert_eq!(
         status_of(Some("first-1")).await,
         json!({ "passcode_set": true, "authorized": false })
+    );
+}
+
+#[tokio::test]
+async fn a_notice_is_shown_with_the_open_session_and_replaced_by_the_next() {
+    let app = app();
+    let (status, _) = send_as(
+        &app,
+        "PUT",
+        "/api/notice",
+        Some(json!({ "text": "大会は終了しました" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, body) = send(
+        &app,
+        "PUT",
+        "/api/notice",
+        Some(json!({ "text": " 大会は終了しました " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["text"],
+        "大会は終了しました"
+    );
+    send(
+        &app,
+        "PUT",
+        "/api/notice",
+        Some(json!({ "text": "表彰式は 15 時から" })),
+    )
+    .await;
+    let (_, body) = send(&app, "GET", "/api/open-session", None).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["notice"]["text"],
+        "表彰式は 15 時から"
+    );
+
+    let (status, _) = send(&app, "PUT", "/api/notice", Some(json!({ "text": "" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, body) = send(&app, "PUT", "/api/notice", Some(json!({ "text": null }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), Value::Null);
+    let (_, body) = send(&app, "GET", "/api/open-session", None).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["notice"],
+        Value::Null
     );
 }
 

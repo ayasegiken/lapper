@@ -1,6 +1,6 @@
 <!--
   運営の画面の設定。2 つのタブに分ける。
-  - 走行セッション: 「セッション」（開く・閉じる）、エントリーリスト、運営パスコード。
+  - 走行セッション: 「セッション」（開く・閉じる）、見る人向けの画面へのお知らせ、エントリーリスト、運営パスコード。
     - セッションを開いている: その名前と状態（計測中・中断中）、書き出す、閉じる。ほかのセッションの操作はしない
       （開いたままでは、ほかのセッションを開けないため）。
     - どれも開いていない: 開くセッションを選んで開く・書き出す、新しいセッションを作る、読み込む、古いセッションを隠す。
@@ -9,6 +9,8 @@
   - 画面設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
 <script lang="ts">
+  import { setNotice } from '../api'
+  import type { Notice } from '../bindings/Notice'
   import { operator } from '../operator.svelte'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
@@ -25,6 +27,7 @@
     session,
     snapshot,
     openId,
+    notice: shown,
     onSessionsChanged,
     onEditEntries,
   }: {
@@ -35,6 +38,8 @@
     snapshot: Snapshot | null
     /** 開いているセッションの ID（どれも開いていなければ `null`）。 */
     openId: number | null
+    /** 見る人向けの画面に出しているお知らせ（なければ `null`）。 */
+    notice: Notice | null
     /** セッションの一覧と開いているセッションを読み直す（開いた・閉じた・作った・隠した・戻したとき）。 */
     onSessionsChanged: () => void
     onEditEntries: () => void
@@ -104,6 +109,37 @@
     if (!closed) return
     chosenId = session.id
     onSessionsChanged()
+  }
+
+  // ---- 見る人向けの画面へのお知らせ（1 つまで。出すと前のものを上書きする）
+
+  /** お知らせの長さの上限（文字）。サーバーと同じ。 */
+  const NOTICE_MAX = 200
+  let noticeText = $state('')
+  let noticeBusy = $state(false)
+  let noticeError = $state<string | null>(null)
+  let noticeLength = $derived([...noticeText.trim()].length)
+
+  function shownSince(n: Notice): string {
+    return new Date(n.set_at).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+
+  async function sendNotice(text: string | null) {
+    noticeBusy = true
+    noticeError = null
+    try {
+      await setNotice(text)
+      if (text !== null) noticeText = ''
+      onSessionsChanged()
+    } catch (e) {
+      noticeError = e instanceof Error ? e.message : String(e)
+    } finally {
+      noticeBusy = false
+    }
+  }
+
+  function clearNotice() {
+    if (shown && confirm(`見る人向けの画面のお知らせ「${shown.text}」を消しますか？`)) void sendNotice(null)
   }
 
   $effect(() => {
@@ -201,6 +237,40 @@
           </p>
           <SessionList {sessions} onChanged={onSessionsChanged} />
         {/if}
+      </section>
+
+      <section>
+        <h3>見る人向けの画面へのお知らせ</h3>
+        <p class="muted">
+          見る人向けの画面の上に出す文（「大会は終了しました」など）。出せるのは 1 つまでで、新しく出すと今のものを上書きします。
+          セッションによらず、消すまで出したままです（セッションを閉じても、サーバーを起動し直しても）。
+        </p>
+        {#if shown}
+          <div class="shown">
+            <span class="muted">今出しているお知らせ（{shownSince(shown)} から）</span>
+            <p class="shown-text">{shown.text}</p>
+            <button type="button" class="danger" disabled={noticeBusy} onclick={clearNotice}>お知らせを消す</button>
+          </div>
+        {:else}
+          <p class="current">今はお知らせを出していません。</p>
+        {/if}
+        <form
+          class="notice-form"
+          onsubmit={(e) => {
+            e.preventDefault()
+            if (noticeLength > 0 && noticeLength <= NOTICE_MAX) void sendNotice(noticeText)
+          }}
+        >
+          <textarea bind:value={noticeText} rows="2" placeholder="大会は終了しました。ご参加ありがとうございました。" aria-label="お知らせの文"
+          ></textarea>
+          <div class="row">
+            <span class="muted" class:over={noticeLength > NOTICE_MAX}>{noticeLength} / {NOTICE_MAX} 文字</span>
+            <button class="primary" disabled={noticeBusy || noticeLength === 0 || noticeLength > NOTICE_MAX}
+              >{shown ? '上書きして出す' : '出す'}</button
+            >
+          </div>
+        </form>
+        {#if noticeError}<p class="note" role="alert">{noticeError}</p>{/if}
       </section>
 
       {#if session && snapshot}
@@ -403,6 +473,44 @@
   .note {
     margin: 0.5rem 0 0;
     font-size: 0.875rem;
+    color: var(--warn);
+  }
+  .shown {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    margin: 0 0 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.5rem;
+    background: var(--accent-surface);
+  }
+  .shown .muted {
+    flex-basis: 100%;
+    margin: 0;
+  }
+  .shown-text {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font-weight: bold;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .notice-form textarea {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0 0 0.25rem;
+    font: inherit;
+    resize: vertical;
+  }
+  .notice-form .row {
+    margin-bottom: 0;
+  }
+  .notice-form .muted {
+    margin: 0;
+  }
+  .over {
     color: var(--warn);
   }
   h3 {

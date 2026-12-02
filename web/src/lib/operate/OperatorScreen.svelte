@@ -32,6 +32,7 @@
   import RestartBanner from './RestartBanner.svelte'
   import BoxBanner from './BoxBanner.svelte'
   import type { BoxStatus } from '../bindings/BoxStatus'
+  import type { Notice } from '../bindings/Notice'
   import TimesCompactPanel from './TimesCompactPanel.svelte'
   import WarningNotice from './WarningNotice.svelte'
 
@@ -46,6 +47,7 @@
     restartedAt,
     ignoredPassages,
     boxes,
+    notice,
     onSessionsChanged,
   }: {
     sessions: SessionInfo[]
@@ -63,6 +65,8 @@
     ignoredPassages: number
     /** 計測ボックスの様子。 */
     boxes: BoxStatus[]
+    /** 見る人向けの画面へのお知らせ（なければ `null`）。 */
+    notice: Notice | null
     /** セッションの一覧と開いているセッションを読み直す（開いた・閉じた・隠した・戻したとき）。 */
     onSessionsChanged: () => void
   } = $props()
@@ -252,6 +256,7 @@
   {session}
   {snapshot}
   openId={open}
+  {notice}
   {onSessionsChanged}
   onEditEntries={() => {
     settingsOpen = false

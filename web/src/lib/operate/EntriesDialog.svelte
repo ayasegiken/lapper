@@ -2,9 +2,12 @@
   エントリーリストの編集。表で 1 台ずつ足す・直す・並べ替える。「まとめて入力」では、入れ方（CSV の貼り付け、
   CSV ファイルのアップロード、過去のセッションからのコピー）を選んでから、その入れ方だけの画面に切り替える。
   読み取った結果を確かめて、今の表と置き換えるか後ろに足す。「保存」でリスト全体を置き換える（並びがエントリー順になる）。
+  開いたときのリストを `before` に付けて保存する。開いている間にほかの端末が保存したら、そう出す（「読み直す」でその内容から
+  始め直せる）。そのまま保存するときは、ほかの端末の変更を捨てることを確かめる。確かめる前に保存されたら、サーバーが断る。
 -->
 <script lang="ts">
   import { fetchSessions, fetchSnapshot, putEntries } from '../api'
+  import type { Entry } from '../bindings/Entry'
   import type { EntryInput } from '../bindings/EntryInput'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
@@ -53,6 +56,10 @@
   let others = $state<SessionInfo[]>([])
   let copyFrom = $state<number | null>(null)
   let nextKey = 0
+  /** 開いたとき（読み直したとき）のリスト。保存するときに、これを見ていたとサーバーに伝える。 */
+  let seen = $state.raw<Entry[]>([])
+  /** 開いている間に、ほかの端末がエントリーリストを保存したか。 */
+  let changed = $derived(JSON.stringify(snapshot.entries) !== JSON.stringify(seen))
 
   function toRow(entry: EntryInput): Row {
     return { key: nextKey++, car: entry.number, name: entry.name, class: entry.class }
@@ -62,6 +69,7 @@
     if (open && !dialog.open) {
       // 開くたびに、今のリストから始める
       rows = inputsOf(snapshot).map(toRow)
+      seen = snapshot.entries
       view = 'table'
       dirty = false
       error = null
@@ -157,14 +165,27 @@
     }
   }
 
+  /** ほかの端末が保存したリストから始め直す（この表の変更は捨てる）。 */
+  function reload() {
+    if (dirty && !confirm('この表の変更を捨てて、今のエントリーリストから始め直しますか？')) return
+    rows = inputsOf(snapshot).map(toRow)
+    seen = snapshot.entries
+    dirty = false
+    error = null
+  }
+
   async function save() {
     if (!valid) return
+    // ほかの端末の変更を見たうえで上書きするなら、今のリストを見ていたことにする（その後にまた保存されたら、サーバーが断る）
+    const before = changed ? snapshot.entries : seen
+    if (changed && !confirm('ほかの端末が保存したエントリーリストを捨てて、この表で置き換えますか？')) return
     saving = true
     error = null
     try {
       await putEntries(
         session.id,
         rows.map((row) => ({ number: normalizeNumber(row.car), name: row.name, class: row.class })),
+        before,
       )
       dirty = false
       open = false
@@ -207,6 +228,15 @@
       </p>
       <button type="button" onclick={() => go('choose')}>まとめて入力</button>
     </div>
+
+    {#if changed}
+      <div class="changed" role="alert">
+        <p>
+          開いている間に、ほかの端末がエントリーリストを保存しました。このまま保存すると、その変更を捨てて、この表で置き換えます。
+        </p>
+        <button type="button" onclick={reload}>今のリストを読み直す</button>
+      </div>
+    {/if}
 
     {#if rows.length > 0}
       <table>
@@ -430,6 +460,25 @@
     margin: 0.5rem 0;
     font-size: 0.875rem;
     color: var(--muted);
+  }
+  .changed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0 0 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.5rem;
+    color: var(--warn);
+    background: var(--warn-surface);
+  }
+  .changed p {
+    flex: 1;
+    min-width: 14rem;
+    margin: 0;
+  }
+  .changed button {
+    min-height: 2.75rem;
   }
   .warn {
     color: var(--warn);

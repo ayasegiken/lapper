@@ -18,10 +18,11 @@
 //! | PUT | `/api/open-session` | セッションを開く・閉じる（[`SetOpenSession`]）。ほかのセッションが開いている、コース上に車がいる、再出走の処理が終わっていなければ 409 |
 //! | POST | `/api/sessions/{id}/events` | イベントを追記する（[`AppendEvents`]）。届き済みの番号のイベントは無視する |
 //! | POST | `/api/sessions/{id}/clock` | コースの時計の時刻を知らせる（[`ClockSync`]） |
-//! | PUT | `/api/sessions/{id}/entries` | エントリーリストを置き換える（[`EntryInput`] の配列）。置き換えた [`Entry`] の配列を返す |
+//! | PUT | `/api/sessions/{id}/entries` | エントリーリストを置き換える（[`SetEntries`]）。置き換えた [`Entry`] の配列を返す。`before` が今のリストと違えば 409 |
 //! | POST | `/api/sessions/{id}/car-numbers` | 車番の車を求める（[`NewCarNumber`] → [`CarNumber`]）。数字だけでない車番にまだ車がなければ割り当てる |
 //! | POST | `/api/sessions/{id}/auto-queue` | 自動の列入れを変える（[`AutoQueueChange`]） |
 //! | GET | `/api/sessions/{id}/snapshot` | 最新の計算結果（[`Snapshot`]） |
+//! | PUT | `/api/notice` | 見る人向けの画面へのお知らせを出す・消す（[`SetNotice`] → [`Notice`] か `null`）。1 つまでで、出すと前のものを上書きする |
 //! | GET | `/api/sessions/{id}/stream` | 計算結果の SSE。接続時と、結果が変わるたびに `snapshot` イベントを、[`HEARTBEAT`] ごとに `heartbeat` イベントを送る |
 
 use std::convert::Infallible;
@@ -44,9 +45,9 @@ use tower_http::set_header::SetResponseHeader;
 use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::types::{
-    AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry, EntryInput,
-    Heartbeat, NewCarNumber, NewSession, OpenSession, OperatorStatus, SessionExport, SessionInfo,
-    SessionSetup, SetHidden, SetOpenSession, SetPasscode, Snapshot,
+    AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry, Heartbeat,
+    NewCarNumber, NewSession, Notice, OpenSession, OperatorStatus, SessionExport, SessionInfo,
+    SessionSetup, SetEntries, SetHidden, SetNotice, SetOpenSession, SetPasscode, Snapshot,
 };
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
@@ -70,6 +71,7 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
             post(import_session).layer(DefaultBodyLimit::max(MAX_IMPORT_BYTES)),
         )
         .route("/open-session", get(get_open_session).put(set_open_session))
+        .route("/notice", put(set_notice))
         .route("/sessions/{id}/events", post(append_events))
         .route("/sessions/{id}/clock", post(set_clock))
         .route("/sessions/{id}/entries", put(set_entries))
@@ -217,6 +219,7 @@ fn open_session(hub: &Hub) -> OpenSession {
         restarted_at: hub.restarted_at(),
         ignored_passages: hub.ignored_passages(),
         boxes: hub.boxes(),
+        notice: hub.notice(),
     }
 }
 
@@ -230,6 +233,13 @@ async fn set_open_session(
 ) -> Result<Json<OpenSession>> {
     hub.set_open_session(body.session)?;
     Ok(Json(open_session(&hub)))
+}
+
+async fn set_notice(
+    State(hub): State<Arc<Hub>>,
+    Json(body): Json<SetNotice>,
+) -> Result<Json<Option<Notice>>> {
+    Ok(Json(hub.set_notice(body.text)?))
 }
 
 async fn append_events(
@@ -252,9 +262,9 @@ async fn set_clock(
 async fn set_entries(
     State(hub): State<Arc<Hub>>,
     UrlPath(id): UrlPath<i64>,
-    Json(entries): Json<Vec<EntryInput>>,
+    Json(body): Json<SetEntries>,
 ) -> Result<Json<Vec<Entry>>> {
-    Ok(Json(hub.set_entries(id, entries)?))
+    Ok(Json(hub.replace_entries(id, body.entries, body.before)?))
 }
 
 async fn car_number(
@@ -301,6 +311,7 @@ async fn stream(
                 restarted_at: hub.restarted_at(),
                 ignored_passages: hub.ignored_passages(),
                 boxes: hub.boxes(),
+                notice: hub.notice(),
             };
             let data = serde_json::to_string(&heartbeat).expect("heartbeat is serializable");
             Ok(SseEvent::default().event("heartbeat").data(data))

@@ -152,6 +152,8 @@ pub struct Heartbeat {
     pub ignored_passages: u64,
     /// サーバーを起動してからつながったことのある計測ボックス（[`BoxStatus`]）。ボックスの ID の順。
     pub boxes: Vec<BoxStatus>,
+    /// 見る人向けの画面へのお知らせ（[`OpenSession::notice`]）。
+    pub notice: Option<Notice>,
 }
 
 /// 計測ボックスの様子。画面は、セッションを開いている間にボックスから何も届かなくなったら（電源が落ちた、ケーブルが抜けたなど）知らせる。
@@ -185,6 +187,38 @@ pub struct OpenSession {
     /// 計測ボックスの様子（[`Heartbeat::boxes`]）。どれも開いていない間は結果の購読がなく合図も届かないので、
     /// 画面はこれで開く前の確かめをする。
     pub boxes: Vec<BoxStatus>,
+    /// 見る人向けの画面へのお知らせ（[`Notice`]）。なければ `None`。
+    pub notice: Option<Notice>,
+}
+
+/// エントリーリストを置き換える要求。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetEntries {
+    pub entries: Vec<EntryInput>,
+    /// 編集を始めたときに見ていたリスト。今のリストと違えば（ほかの端末が先に保存した）409 で断る。省略すると確かめない。
+    #[serde(default)]
+    #[ts(optional)]
+    pub before: Option<Vec<Entry>>,
+}
+
+/// 見る人向けの画面へのお知らせ（「大会は終了しました」など）。1 つまでで、新しく出すと前のものを上書きする。
+/// セッションによらず、どのセッションも開いていないときも出す。保存する（サーバーを起動し直しても出したまま）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Notice {
+    /// 文（前後の空白を除いたもの。1〜200 文字。改行を含んでよい）。
+    pub text: String,
+    /// 出した UNIX 時刻（ミリ秒）。
+    pub set_at: i64,
+}
+
+/// お知らせを出す・消す要求。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetNotice {
+    /// 出す文（前のものは上書きする）。`None` なら消す。
+    pub text: Option<String>,
 }
 
 /// セッションを開く・閉じる要求。ほかのセッションが開いていれば開けない（先に閉じる）。

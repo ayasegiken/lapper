@@ -7,6 +7,7 @@ import type { CarNumber } from './bindings/CarNumber'
 import type { Entry } from './bindings/Entry'
 import type { EntryInput } from './bindings/EntryInput'
 import type { Heartbeat } from './bindings/Heartbeat'
+import type { Notice } from './bindings/Notice'
 import type { SessionExport } from './bindings/SessionExport'
 import type { SessionInfo } from './bindings/SessionInfo'
 import type { SessionSetup } from './bindings/SessionSetup'
@@ -81,9 +82,12 @@ export async function fetchSnapshot(session: number): Promise<Snapshot> {
   return request('GET', `/api/sessions/${session}/snapshot`)
 }
 
-/** エントリーリストを置き換える。サーバーが整えた（前後の空白を除き、車番を車にした）リストが返る。 */
-export async function putEntries(session: number, entries: EntryInput[]): Promise<Entry[]> {
-  return request('PUT', `/api/sessions/${session}/entries`, entries)
+/**
+ * エントリーリストを置き換える。サーバーが整えた（前後の空白を除き、車番を車にした）リストが返る。
+ * `before` は編集を始めたときに見ていたリスト。今のリストと違えば（ほかの端末が先に保存した）サーバーが断る。
+ */
+export async function putEntries(session: number, entries: EntryInput[], before: Entry[]): Promise<Entry[]> {
+  return request('PUT', `/api/sessions/${session}/entries`, { entries, before })
 }
 
 /** 車番の車を求める。数字だけでない車番にまだ車がなければ、サーバーが割り当てる。 */
@@ -93,6 +97,11 @@ export async function resolveCarNumber(session: number, number: string): Promise
 
 export async function changeAutoQueue(session: number, change: AutoQueueChange): Promise<AutoQueue> {
   return request('POST', `/api/sessions/${session}/auto-queue`, change)
+}
+
+/** 見る人向けの画面へのお知らせを出す（前のものは上書きする）か、消す（`null`）。 */
+export async function setNotice(text: string | null): Promise<Notice | null> {
+  return request('PUT', '/api/notice', { text })
 }
 
 /** 運営パスコードを決める・変える（変えるときは、端末に覚えた今のパスコードを付ける）。 */

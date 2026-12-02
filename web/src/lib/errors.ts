@@ -25,6 +25,12 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
     /the entered time of run (\d+) was changed by someone else/,
     (run) => `ほかの端末が先に、走行 No.${run} のタイムを入れました（変えた・取り消したを含む）。今の値を確かめてから、入れ直してください`,
   ],
+  [/notice is empty/, () => 'お知らせの文を入れてください'],
+  [/notice must be at most (\d+) characters/, (max) => `お知らせは ${max} 文字までです`],
+  [
+    /the entry list was changed by someone else/,
+    () => 'ほかの端末が先にエントリーリストを保存しました。今のリストを確かめてから、保存し直してください',
+  ],
   [/session name is empty/, () => 'セッションの名前を入れてください'],
   [/session name is longer than (\d+) characters/, (max) => `セッションの名前が ${max} 文字を超えています`],
   [/car number "(.*)" is entered twice/, (number) => `#${number} がエントリーリストに 2 回あります`],

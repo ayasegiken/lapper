@@ -40,6 +40,11 @@ function time(micros: number | null): string {
  * DNS の行は、車番、クラス、エントリー名、本目と、結果の「DNS」だけ（走行がないので No. やタイムは空）。
  */
 export function runsCsv(session: SessionInfo, snapshot: Snapshot): string {
+  return toCsv(runsTable(session, snapshot))
+}
+
+/** タイム表の CSV の中身（1 行目が見出し）。印刷にも使う。 */
+export function runsTable(session: SessionInfo, snapshot: Snapshot): (string | number)[][] {
   const course = session.config.course
   const positions = course.length
   const gateName = (gate: number) => session.gate_names[gate] ?? `ゲート ${gate}`
@@ -82,7 +87,7 @@ export function runsCsv(session: SessionInfo, snapshot: Snapshot): string {
     const entry = entryOf(snapshot, car)
     return ['', numberOf(snapshot, car), entry?.class ?? '', entry?.name ?? '', heat, '', ...segments.map(() => ''), '', '', 'DNS', '', '']
   })
-  return toCsv([header, ...rows, ...dnsRows])
+  return [header, ...rows, ...dnsRows]
 }
 
 function notes(run: Run, positions: number): string {
@@ -98,6 +103,11 @@ function notes(run: Run, positions: number): string {
  * 順位の CSV。1 行が 1 台で、総合の順位の順（タイムのない車は後ろ）。クラスを使っていれば、クラスの中の順位とクラストップとの差も出す。
  */
 export function standingsCsv(snapshot: Snapshot): string {
+  return toCsv(standingsTable(snapshot))
+}
+
+/** 順位の CSV の中身（1 行目が見出し）。印刷にも使う。 */
+export function standingsTable(snapshot: Snapshot): (string | number)[][] {
   const useClasses = classes(snapshot).length > 1
   const inClass = new Map<number, { rank: number | null; gap: number | null }>()
   if (useClasses) {
@@ -136,7 +146,7 @@ export function standingsCsv(snapshot: Snapshot): string {
       common.run,
     ]
   })
-  return toCsv([header, ...rows])
+  return [header, ...rows]
 }
 
 /** ファイル名に使えない文字を `_` にする。 */

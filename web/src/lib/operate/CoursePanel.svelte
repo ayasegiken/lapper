@@ -4,14 +4,13 @@
   先にスタートした車（先にゴールするはずの車）を上に出す。
 -->
 <script lang="ts">
-  import type { Run } from '../bindings/Run'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import { courseClock } from '../clock.svelte'
   import { formatClock, formatTenths, formatTime, positionName } from '../format'
   import EntryName from '../EntryName.svelte'
   import PenaltyEditor from '../PenaltyEditor.svelte'
-  import { carName } from '../run'
+  import { carName, passedSplits } from '../run'
   import { reportOff } from './actions'
   import { keyboard } from './keyboard.svelte'
 
@@ -21,14 +20,6 @@
   let running = $derived(snapshot.outcome.runs.filter((r) => r.status.type === 'Running'))
   /** キーボードで選んでいる走行。 */
   let selected = $derived(keyboard.shown ? keyboard.courseRun(running) : null)
-
-  /** 通過したポジション（スタートを除く）と、スタートからのタイム。 */
-  function splits(run: Run): { position: number; time: number }[] {
-    return run.passes.flatMap((slot, position) =>
-      position > 0 && slot.type === 'Passed' ? [{ position, time: slot.time - run.start_time }] : [],
-    )
-  }
-
 </script>
 
 {#if running.length === 0}
@@ -48,7 +39,7 @@
         </div>
         <div class="splits">
           <span>{formatClock(run.start_time)} スタート</span>
-          {#each splits(run) as { position, time } (position)}
+          {#each passedSplits(run) as { position, time } (position)}
             <span>{positionName(position, positions)} {formatTime(time)}</span>
           {/each}
         </div>

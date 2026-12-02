@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fetchOpenSession, fetchSessions, subscribe, type ConnectionState } from './lib/api'
   import type { BoxStatus } from './lib/bindings/BoxStatus'
+  import type { Notice } from './lib/bindings/Notice'
   import type { SessionInfo } from './lib/bindings/SessionInfo'
   import type { Snapshot } from './lib/bindings/Snapshot'
   import { courseClock } from './lib/clock.svelte'
@@ -9,11 +10,13 @@
   import StandingsView from './lib/StandingsView.svelte'
   import BestFlashBar from './lib/BestFlashBar.svelte'
   import EntryTimesView from './lib/EntryTimesView.svelte'
+  import CourseView from './lib/CourseView.svelte'
   import { carNumbers } from './lib/car.svelte'
 
   // 見る人向けの画面のタブ。運営の画面は `#operate`（見る人向けの画面からはリンクしない）
   const views = [
     { hash: '#queue', label: '出走待ち' },
+    { hash: '#course', label: 'コース上' },
     { hash: '#times', label: 'タイム表' },
     { hash: '#standings', label: '順位' },
   ]
@@ -41,6 +44,8 @@
   let ignoredPassages = $state(0)
   /** 計測ボックスの様子（サーバーを起動してからつながったことのあるもの）。 */
   let boxes = $state.raw<BoxStatus[]>([])
+  /** 見る人向けの画面へのお知らせ（セッションによらない。なければ `null`）。 */
+  let notice = $state.raw<Notice | null>(null)
 
   /**
    * 開いているセッションを知る順番。読み直しは送った時、合図は届いた時に番号を取り、使った番号より古い番号の知らせは使わない
@@ -75,6 +80,7 @@
       if (!follow(current.session, current.restarted_at, stamp)) return
       ignoredPassages = current.ignored_passages
       boxes = current.boxes
+      notice = current.notice
     } catch (e) {
       loadError = String(e)
     }
@@ -118,6 +124,7 @@
         courseClock.set(heartbeat.clock)
         ignoredPassages = heartbeat.ignored_passages
         boxes = heartbeat.boxes
+        notice = heartbeat.notice
         follow(heartbeat.open, heartbeat.restarted_at, ++stamps)
       },
     )
@@ -142,6 +149,7 @@
     {restartedAt}
     {ignoredPassages}
     {boxes}
+    {notice}
     onSessionsChanged={loadSessions}
   />
 {:else}
@@ -163,6 +171,9 @@
       サーバーとつながっていません（{lostAt.toLocaleTimeString()} から）。表示は古いままです。
     </p>
   {/if}
+  {#if notice}
+    <p class="notice" role="status">{notice.text}</p>
+  {/if}
   {#if snapshot?.outcome.suspended_since != null}
     <p class="suspended" role="status">中断中です。再開までお待ちください。</p>
   {/if}
@@ -181,6 +192,8 @@
       <p class="message">表示できるセッションはありません。</p>
     {:else if !session || !snapshot}
       <p class="message">読み込んでいます…</p>
+    {:else if hash === '#course'}
+      <CourseView {session} {snapshot} />
     {:else if hash === '#times'}
       <EntryTimesView {session} {snapshot} />
     {:else if hash === '#standings'}
@@ -227,6 +240,18 @@
     text-align: center;
     color: var(--warn);
     background: var(--warn-surface);
+  }
+  /* 運営が出したお知らせ。改行はそのまま出す */
+  .notice {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    font-size: 1.25rem;
+    font-weight: bold;
+    text-align: center;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--accent);
+    background: var(--accent-surface);
   }
   .lost {
     margin: 0;

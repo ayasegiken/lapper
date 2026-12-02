@@ -14,7 +14,8 @@ use crate::error::{Error, Result};
 use crate::numbers::CarNumbers;
 use crate::passcode::Passcode;
 use crate::types::{
-    EXPORT_FORMAT, EXPORT_VERSION, Entry, ExportedEvent, NumberedEvent, SessionExport, SessionInfo,
+    EXPORT_FORMAT, EXPORT_VERSION, Entry, ExportedEvent, Notice, NumberedEvent, SessionExport,
+    SessionInfo,
 };
 
 /// 読み込んだセッション。
@@ -37,7 +38,8 @@ pub struct Loaded {
 /// - 6: 一覧から隠したセッションを足した（1〜5 からは表を足すだけで移れる）
 /// - 7: セッションの終了（`Close` / `Reopen`）をなくし、開いているセッションを足した（1〜6 からは表を足し、
 ///   ログの `Close` と `Reopen` を同じ時刻の `Resume` に置き換えて移れる。[`RETIRED_TO_RESUME`]）
-pub const VERSION: i64 = 7;
+/// - 8: 見る人向けの画面へのお知らせを足した（1〜7 からは、7 への移り方に表を足すだけ）
+pub const VERSION: i64 = 8;
 
 /// 版 7 でなくしたイベント（セッションの終了と開き直し）を置き換える SQL の条件と式。ログの位置（連番）と送り手の番号を
 /// 変えないよう、消さずに同じ時刻の `Resume` にする（中断していなければ何もしない。中断していれば、終了と同じく中断を
@@ -98,6 +100,11 @@ CREATE TABLE IF NOT EXISTS operator_passcode (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ
     salt      TEXT    NOT NULL, -- ランダムな値（16 進）
     hash      TEXT    NOT NULL  -- salt とパスコードの SHA-256（16 進）
+);
+CREATE TABLE IF NOT EXISTS notice (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ（お知らせは 1 つまで。なければ行がない）
+    text      TEXT    NOT NULL,
+    set_at    INTEGER NOT NULL  -- 出した UNIX 時刻（ミリ秒）
 );
 ";
 
@@ -184,6 +191,32 @@ impl Store {
              ON CONFLICT (singleton) DO UPDATE SET salt = excluded.salt, hash = excluded.hash",
             [&passcode.salt, &passcode.hash],
         )?;
+        Ok(())
+    }
+
+    /// 見る人向けの画面へのお知らせ。なければ `None`。
+    pub fn notice(&self) -> Result<Option<Notice>> {
+        Ok(self
+            .conn
+            .query_row("SELECT text, set_at FROM notice", [], |row| {
+                Ok(Notice {
+                    text: row.get(0)?,
+                    set_at: row.get(1)?,
+                })
+            })
+            .optional()?)
+    }
+
+    /// お知らせを出す（前のものは上書きする）か、消す（`None`）。
+    pub fn set_notice(&self, notice: Option<&Notice>) -> Result<()> {
+        match notice {
+            Some(notice) => self.conn.execute(
+                "INSERT INTO notice (singleton, text, set_at) VALUES (1, ?1, ?2)
+                 ON CONFLICT (singleton) DO UPDATE SET text = excluded.text, set_at = excluded.set_at",
+                params![notice.text, notice.set_at],
+            )?,
+            None => self.conn.execute("DELETE FROM notice", [])?,
+        };
         Ok(())
     }
 
@@ -721,6 +754,36 @@ mod tests {
         assert_eq!(store.open_session().unwrap(), Some(1));
         store.set_open_session(None).unwrap();
         assert_eq!(store.open_session().unwrap(), None);
+    }
+
+    #[test]
+    fn version_7_databases_get_the_notice_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            SCHEMA
+                .split("CREATE TABLE IF NOT EXISTS notice")
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 7).unwrap();
+        let store = Store::init(conn).unwrap();
+        assert_eq!(store.notice().unwrap(), None);
+        let first = Notice {
+            text: "大会は終了しました".into(),
+            set_at: 1,
+        };
+        store.set_notice(Some(&first)).unwrap();
+        assert_eq!(store.notice().unwrap(), Some(first));
+        // 新しく出すと上書きする（1 つまで）
+        let second = Notice {
+            text: "表彰式は 15 時から".into(),
+            set_at: 2,
+        };
+        store.set_notice(Some(&second)).unwrap();
+        assert_eq!(store.notice().unwrap(), Some(second));
+        store.set_notice(None).unwrap();
+        assert_eq!(store.notice().unwrap(), None);
     }
 
     #[test]

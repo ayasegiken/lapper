@@ -23,9 +23,12 @@ use crate::passcode::Passcode;
 use crate::store::{Loaded, Store};
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, AutoSkipped, BoxStatus, CarNumber, Entry,
-    EntryInput, NewSession, NumberedEvent, SessionExport, SessionInfo, Snapshot,
+    EntryInput, NewSession, Notice, NumberedEvent, SessionExport, SessionInfo, Snapshot,
     default_gate_names,
 };
+
+/// 見る人向けの画面へのお知らせの長さの上限（文字）。
+pub const MAX_NOTICE_CHARS: usize = 200;
 
 /// 自動の列入れが追記するイベントの送り手。
 pub const AUTO_SOURCE: &str = "auto";
@@ -50,6 +53,8 @@ pub struct Hub {
     boxes: Mutex<BTreeMap<String, BoxLink>>,
     /// 計測ボックスの接続に付ける番号（同じボックスがつなぎ直したときに、古い接続と区別する）。
     next_box_link: AtomicU64,
+    /// 見る人向けの画面へのお知らせ（[`Notice`]）。保存する。
+    notice: RwLock<Option<Notice>>,
 }
 
 /// 計測ボックスの接続。
@@ -124,6 +129,7 @@ impl Hub {
         }
         let passcode = store.passcode()?;
         let open = store.open_session()?.filter(|id| sessions.contains_key(id));
+        let notice = store.notice()?;
         let hub = Hub {
             store: Mutex::new(store),
             sessions: RwLock::new(sessions),
@@ -134,6 +140,7 @@ impl Hub {
             failed_passcodes: tokio::sync::Mutex::new(()),
             boxes: Mutex::new(BTreeMap::new()),
             next_box_link: AtomicU64::new(1),
+            notice: RwLock::new(notice),
         };
         if let Some(id) = open {
             hub.suspend_on_start(id)?;
@@ -254,6 +261,38 @@ impl Hub {
     /// サーバーを起動したときに、開いているセッションを中断した時刻（再開するか閉じるまで）。
     pub fn restarted_at(&self) -> Option<i64> {
         *self.restarted_at.read().unwrap()
+    }
+
+    /// 見る人向けの画面へのお知らせ。
+    pub fn notice(&self) -> Option<Notice> {
+        self.notice.read().unwrap().clone()
+    }
+
+    /// お知らせを出す（前のものは上書きする）か、消す（`None`）。文は前後の空白を除き、1〜[`MAX_NOTICE_CHARS`] 文字。
+    pub fn set_notice(&self, text: Option<String>) -> Result<Option<Notice>> {
+        let notice = match text {
+            None => None,
+            Some(text) => {
+                let text = text.trim();
+                if text.is_empty() {
+                    return Err(Error::BadRequest("notice is empty".into()));
+                }
+                if text.chars().count() > MAX_NOTICE_CHARS {
+                    return Err(Error::BadRequest(format!(
+                        "notice must be at most {MAX_NOTICE_CHARS} characters"
+                    )));
+                }
+                Some(Notice {
+                    text: text.to_string(),
+                    set_at: unix_millis(),
+                })
+            }
+        };
+        // 書き込みのロックを握ったまま保存する（同時に出したときに、保存とメモリーの内容がずれないように）
+        let mut current = self.notice.write().unwrap();
+        self.store.lock().unwrap().set_notice(notice.as_ref())?;
+        *current = notice.clone();
+        Ok(notice)
     }
 
     /// セッションを開く（`Some`）か、開いているセッションを閉じる（`None`）。
@@ -531,9 +570,25 @@ impl Hub {
 
     /// エントリーリストを置き換える。自動の列入れの次の車は、書き換えに合わせて動かす。
     pub fn set_entries(&self, id: i64, inputs: Vec<EntryInput>) -> Result<Vec<Entry>> {
+        self.replace_entries(id, inputs, None)
+    }
+
+    /// エントリーリストを置き換える。`before`（編集を始めたときに見ていたリスト）が今のリストと違えば、
+    /// ほかの端末が先に保存したので断る（知らないまま上書きしない）。`None` なら確かめない。
+    pub fn replace_entries(
+        &self,
+        id: i64,
+        inputs: Vec<EntryInput>,
+        before: Option<Vec<Entry>>,
+    ) -> Result<Vec<Entry>> {
         let inputs = check_entries(inputs)?;
         let session = self.get(id)?;
         let mut state = session.state.lock().unwrap();
+        if before.is_some_and(|before| before != state.entries) {
+            return Err(Error::Conflict(
+                "the entry list was changed by someone else".into(),
+            ));
+        }
         let mut entries = Vec::with_capacity(inputs.len());
         for input in inputs {
             let (car, _) = self.resolve(id, &mut state, &input.number)?;
@@ -1670,6 +1725,45 @@ mod tests {
         // 中断はそのまま
         let snapshot = hub.snapshot(id).unwrap();
         assert_eq!(snapshot.outcome.suspended_since, Some(20 * SECOND));
+    }
+
+    #[test]
+    fn a_notice_is_one_at_most_and_survives_a_restart() {
+        let path =
+            std::env::temp_dir().join(format!("lapper-hub-notice-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+            assert_eq!(hub.notice(), None);
+            let first = hub
+                .set_notice(Some("  大会は終了しました\n".into()))
+                .unwrap();
+            assert_eq!(first.unwrap().text, "大会は終了しました");
+            // 新しく出すと上書きする
+            hub.set_notice(Some("表彰式は 15 時から".into())).unwrap();
+            assert_eq!(hub.notice().unwrap().text, "表彰式は 15 時から");
+            // 空と長すぎる文は断り、出しているものはそのまま
+            assert!(matches!(
+                hub.set_notice(Some(" \n ".into())),
+                Err(Error::BadRequest(_))
+            ));
+            let long = "あ".repeat(MAX_NOTICE_CHARS + 1);
+            assert!(matches!(
+                hub.set_notice(Some(long)),
+                Err(Error::BadRequest(_))
+            ));
+            assert!(
+                hub.set_notice(Some("あ".repeat(MAX_NOTICE_CHARS)))
+                    .unwrap()
+                    .is_some()
+            );
+            hub.set_notice(Some("表彰式は 15 時から".into())).unwrap();
+        }
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(hub.notice().unwrap().text, "表彰式は 15 時から");
+        assert_eq!(hub.set_notice(None).unwrap(), None);
+        assert_eq!(hub.notice(), None);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

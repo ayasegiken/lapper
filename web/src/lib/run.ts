@@ -120,6 +120,13 @@ export function flagText(flag: ShownFlag, positions: number): string {
   }
 }
 
+/** 走行が通過したポジション（スタートを除く）と、スタートからのタイム。 */
+export function passedSplits(run: Run): { position: number; time: number }[] {
+  return run.passes.flatMap((slot, position) =>
+    position > 0 && slot.type === 'Passed' ? [{ position, time: slot.time - run.start_time }] : [],
+  )
+}
+
 /** 車ごとの、DNS（出走しなかった）にした本目。 */
 export function dnsByCar(dns: Dns[]): Map<number, Set<number>> {
   const cars = new Map<number, Set<number>>()

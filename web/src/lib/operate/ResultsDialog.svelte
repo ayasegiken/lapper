@@ -1,11 +1,15 @@
 <!--
-  リザルト（下の帯の「リザルト」）。表示しているセッションの結果を、ファイルとして保存させる。
-  今は結果の CSV（タイム表と順位）。計測中でも、そのときの結果で作れる。開いているセッションのものだけ（ほかのセッションは、開いてから）。
+  リザルト（下の帯の「リザルト」）。表示しているセッションの結果を、ファイルとして保存させるか、印刷する。
+  - 結果の CSV（タイム表と順位）。
+  - 印刷: CSV と同じ表を、ヘッダーとフッターの文で挟んで印刷の画面に送る（そこで PDF にも保存できる）。
+    ヘッダーとフッターの文は、この端末に覚える（初めてならヘッダーはセッションの名前）。
+  計測中でも、そのときの結果で作れる。開いているセッションのものだけ（ほかのセッションは、開いてから）。
 -->
 <script lang="ts">
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
-  import { fileName, runsCsv, saveText, standingsCsv } from '../csv'
+  import { fileName, runsCsv, runsTable, saveText, standingsCsv, standingsTable } from '../csv'
+  import { printTable } from '../print'
 
   let {
     open = $bindable(),
@@ -26,6 +30,42 @@
 
   function saveRuns() {
     saveText(`${fileName(session.name)}-タイム表.csv`, runsCsv(session, snapshot), 'text/csv')
+  }
+
+  // ---- 印刷
+
+  const PRINT_KEY = 'lapper.print'
+  let printWhat = $state<'runs' | 'standings'>('standings')
+  let header = $state('')
+  let footer = $state('')
+
+  // 開くたびに、この端末に覚えた文を読む（なければヘッダーはセッションの名前）
+  $effect(() => {
+    if (!open) return
+    let saved: { header?: string; footer?: string } = {}
+    try {
+      saved = JSON.parse(localStorage.getItem(PRINT_KEY) ?? '{}')
+    } catch {
+      // 覚えられない端末では、毎回入れる
+    }
+    header = saved.header ?? session.name
+    footer = saved.footer ?? ''
+  })
+
+  function print() {
+    try {
+      localStorage.setItem(PRINT_KEY, JSON.stringify({ header, footer }))
+    } catch {
+      // 覚えられなくても印刷はする
+    }
+    const runs = printWhat === 'runs'
+    printTable({
+      title: `${fileName(session.name)}-${runs ? 'タイム表' : '順位'}`,
+      header,
+      footer,
+      rows: runs ? runsTable(session, snapshot) : standingsTable(snapshot),
+      landscape: runs,
+    })
   }
 
   function saveStandings() {
@@ -56,6 +96,40 @@
     <div class="row">
       <button type="button" disabled={cars === 0} onclick={saveStandings}>順位の CSV</button>
       <span class="muted">1 行が 1 台（総合の順位の順。クラスがあればクラス順位も）。{cars} 台</span>
+    </div>
+  </section>
+
+  <section>
+    <h3>印刷</h3>
+    <p class="muted">
+      CSV と同じ表を、ヘッダーとフッターの文で挟んで印刷します。印刷の画面でプリンターの代わりに「PDF に保存」を選ぶと、PDF になります。
+      ヘッダーは表の上、フッターは表の下に入ります（文はこの端末に覚えます）。
+    </p>
+    <div class="row" role="radiogroup" aria-label="印刷する表">
+      <label class="choice">
+        <input type="radio" name="print-what" value="standings" bind:group={printWhat} />
+        順位（A4 縦）
+      </label>
+      <label class="choice">
+        <input type="radio" name="print-what" value="runs" bind:group={printWhat} />
+        タイム表（A4 横）
+      </label>
+    </div>
+    <label class="text">
+      <span>ヘッダー（表の上）</span>
+      <textarea bind:value={header} rows="3" placeholder="第 3 戦 公式結果"></textarea>
+    </label>
+    <label class="text">
+      <span>フッター（表の下）</span>
+      <textarea bind:value={footer} rows="3" placeholder="競技長"></textarea>
+    </label>
+    <div class="row">
+      <button
+        type="button"
+        class="primary"
+        disabled={printWhat === 'runs' ? snapshot.outcome.runs.length === 0 : cars === 0}
+        onclick={print}>印刷する</button
+      >
     </div>
   </section>
 </dialog>
@@ -123,5 +197,30 @@
   }
   .row button {
     min-width: 9rem;
+  }
+  .primary {
+    font-weight: bold;
+  }
+  .choice {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 2.75rem;
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin-bottom: 0.5rem;
+  }
+  .text span {
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+  textarea {
+    box-sizing: border-box;
+    width: 100%;
+    font: inherit;
+    resize: vertical;
   }
 </style>
