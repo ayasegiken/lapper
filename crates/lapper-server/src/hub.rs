@@ -1052,21 +1052,20 @@ impl Hub {
 
     /// 計測ボックスの時刻を、セッション `id` のコースの時計の時刻にする。
     ///
-    /// ボックスの時計は起動からの時間なので、セッションの途中でボックスを起動し直すと、時刻が前の通過より前に戻る。
-    /// そこで、送り手（ボックスと起動）ごとに足す時間を決める。決めるのは、そのセッションでその送り手から最初に届いたとき:
+    /// ボックスの時計は起動からの時間なので、ボックスごと・起動ごとに基準が違う。セッションの途中でボックスを起動し直すと
+    /// 時刻が前の通過より前に戻り、手動の通過だけで計っていたセッションにボックスを後からつなぐと、コースの時計が飛ぶ。
+    /// そこで、送り手（ボックスと起動）ごとに足す時間（負のこともある）を決める。決めるのは、サーバーを起動してから、
+    /// そのセッションでその送り手から最初に届いたとき。「今のコースの時刻」は、最後に分かったコースの時計の時刻を
+    /// サーバーの時計で進めたものと、届いているどのイベントよりも後の時刻の、遅いほう。
     ///
-    /// - そのボックスのほかの起動からのイベントがセッションにあるか、サーバーを起動してからほかの起動の時計がこのセッションに
-    ///   届いていれば（起動し直した。最初の通過の前に起動し直したときは時計だけ）、届いた時刻が今のコースの時刻
-    ///   （最後に分かったコースの時計の時刻をサーバーの時計で進めたものと、届いているどのイベントよりも後の時刻の、
-    ///   遅いほう）になるように足す。届いた時刻のほうが後なら足さない。
-    /// - そうでなくても、届いた時刻が今のコースの時刻より [`BEHIND_COURSE`] より前なら、起動し直したボックスとして
-    ///   同じように足す（コースの時刻は戻らない。サーバーも起動し直していて、前の起動の通過がなく、時計もメモリーにない
-    ///   ときに分かる手がかり）。
-    /// - どちらでもなければ足さない（そのボックスの時計を、そのままコースの時計にする）。
+    /// - その送り手のイベントがまだセッションにない（初めてつないだボックス、起動し直したボックス）なら、コースに時刻が
+    ///   あれば、届いた時刻が今のコースの時刻になるように足す（進んでいても遅れていても）。コースにまだ時刻がなければ
+    ///   足さない（そのボックスの時計を、そのままコースの時計にする）。
+    /// - その送り手のイベントがすでにある（サーバーだけを起動し直した）なら、足さない。ただし、届いた時刻が今のコースの
+    ///   時刻より [`BEHIND_COURSE`] より前なら、今のコースの時刻になるように足す（コースの時刻は戻らない）。
     ///
-    /// 足す時間は保存しない。サーバーを起動し直すと決め直す（起動し直したボックスなら、止まっていた間の分を詰めて、
-    /// 届いているどのイベントよりも後になる）。ボックスは接続したら、通過を送り直す前に時計を送る（最初に届くのが
-    /// 時計なら、通過が届くまでの遅れの分ずれない）。
+    /// 足す時間は保存しない。サーバーを起動し直すと決め直す。ボックスは接続したら、通過を送り直す前に時計を送る
+    /// （最初に届くのが時計なら、通過が届くまでの遅れの分ずれない）。
     pub fn box_time(&self, id: i64, box_id: &str, boot: &str, time: Micros) -> Result<Micros> {
         let session = self.get(id)?;
         let mut state = session.state.lock().unwrap();
@@ -1074,31 +1073,20 @@ impl Hub {
         if let Some(&offset) = state.box_offsets.get(&source) {
             return Ok(time + offset);
         }
-        // ほかの起動から、通過（ログ）か時計（メモリー。通過の前に起動し直したとき）が届いていれば、起動し直した
-        let prefix = box_source(box_id, "");
-        let other_boot = |s: &String| s.starts_with(&prefix) && *s != source;
-        let rebooted = state.box_offsets.keys().any(other_boot)
-            || self
-                .store
-                .lock()
-                .unwrap()
-                .sources(id)?
-                .iter()
-                .any(other_boot);
+        let seen = self.store.lock().unwrap().sources(id)?.contains(&source);
         // Option の比較では None < Some なので、片方しかなければそちらになる
         let now = state
             .clock
             .map(|clock| clock.running())
             .max(state.after_log());
-        let behind = now.is_some_and(|now| now - time > BEHIND_COURSE);
-        let offset = if rebooted || behind {
-            now.map_or(0, |now| (now - time).max(0))
-        } else {
-            0
+        let offset = match now {
+            Some(now) if !seen => now - time,
+            Some(now) if now - time > BEHIND_COURSE => now - time,
+            _ => 0,
         };
         if offset != 0 {
             println!(
-                "box {box_id}: restarted (boot {boot}); its clock is moved {offset} µs later in session {id}"
+                "box {box_id} (boot {boot}): its clock is moved by {offset} µs to the course clock of session {id}"
             );
         }
         state.box_offsets.insert(source, offset);
@@ -1230,7 +1218,7 @@ impl State {
     }
 }
 
-/// 初めて届いたボックスの時刻が、今のコースの時刻よりこれより前なら、起動し直したボックスと見なす
+/// サーバーを起動し直した後、ログにすでにある送り手の時刻が、今のコースの時刻よりこれより前なら、今のコースの時刻に合わせる
 /// （[`Hub::box_time`]。サーバーの時計で進めたコースの時刻と、ボックスの時計のずれは、これよりずっと小さい）。
 const BEHIND_COURSE: Micros = 10 * SECOND;
 
@@ -2260,9 +2248,58 @@ mod tests {
         let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
         let time = hub.box_time(id, "box-1", "b2", 5 * SECOND).unwrap();
         assert!(time > 500 * SECOND, "{time}");
-        // 起動し直していないボックス（時計がログの続き）は、そのまま
-        let same = hub.box_time(id, "box-2", "c1", 501 * SECOND).unwrap();
-        assert_eq!(same, 501 * SECOND);
+        // 初めてつないだボックスは、進んでいても今のコースの時刻（ログの 500 秒）に合わせる
+        let other = hub.box_time(id, "box-2", "c1", 900 * SECOND).unwrap();
+        assert!((500 * SECOND..501 * SECOND).contains(&other), "{other}");
+        drop(hub);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
+
+    #[test]
+    fn a_box_connected_after_manual_timing_follows_the_course_clock() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.set_open_session(Some(id)).unwrap();
+        // ボックスなしで操作した（コースの時計は 0 からサーバーの時計で進む）
+        let mut enqueue = numbered(
+            0,
+            vec![Event::Enqueue {
+                car: CarId(7),
+                at: 0,
+            }],
+        );
+        enqueue.events[0].at_now = true;
+        hub.append(id, enqueue).unwrap();
+        // 30 分前から起動していたボックスをつないだ。コースの時計は飛ばない
+        let time = hub.box_time(id, "box-1", "b1", 1800 * SECOND).unwrap();
+        assert!((0..SECOND).contains(&time), "{time}");
+        // その後の時刻は、同じだけ足した続き
+        let later = hub.box_time(id, "box-1", "b1", 1805 * SECOND).unwrap();
+        assert_eq!(later, time + 5 * SECOND);
+    }
+
+    #[test]
+    fn a_box_already_in_the_log_keeps_its_clock_after_a_server_restart() {
+        let path =
+            std::env::temp_dir().join(format!("lapper-hub-box-continue-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let id = {
+            let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+            let id = hub.create_session(new_session()).unwrap().id;
+            hub.set_open_session(Some(id)).unwrap();
+            let time = hub.box_time(id, "box-1", "b1", 500 * SECOND).unwrap();
+            assert_eq!(time, 500 * SECOND);
+            let mut append = numbered(0, vec![pass(0, S, time)]);
+            append.source = box_source("box-1", "b1");
+            hub.append(id, append).unwrap();
+            id
+        };
+        // サーバーだけを起動し直した。ボックスの時計はその続き（止まっていた間に打った通過の送り直しも、そのままの時刻）
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        let time = hub.box_time(id, "box-1", "b1", 495 * SECOND).unwrap();
+        assert_eq!(time, 495 * SECOND);
         drop(hub);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
