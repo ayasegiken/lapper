@@ -4,3 +4,4 @@
 # lapper-server の既定のデータベース
 /lapper.db
 /lapper.db-*
+/lapper-backups/

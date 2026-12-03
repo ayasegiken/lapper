@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use lapper_core::{Config, Micros, Mode, SECOND};
 use lapper_protocol::inputs::MAX_INTERMEDIATES;
 use lapper_server::types::{NewSession, SessionSetup};
-use lapper_server::{Hub, Store, api, feed, link, setup};
+use lapper_server::{Hub, Store, api, backup, feed, link, setup};
 use lapper_sim::{Faults, PRESETS, Scenario, generate};
 
 const USAGE: &str = "\
@@ -13,6 +14,10 @@ usage: lapper-server [options]
 
 options:
   --db PATH          SQLite database file (default: lapper.db)
+  --backup-every MIN back up the database every MIN minutes when it has
+                     changed, into <name>-backups/ next to it (default: 10;
+                     0: never). Upgrading an older database always backs
+                     it up first.
   --listen ADDR      address to listen on (default: 0.0.0.0:3000)
   --web DIR          built web pages to serve (default: web/dist)
   --reset-passcode   forget the operator passcode; the next operator
@@ -47,6 +52,7 @@ simulation (creates a new session and feeds it in real time):
 
 struct Args {
     db: PathBuf,
+    backup_every: u64,
     listen: String,
     web: PathBuf,
     box_addr: Option<String>,
@@ -68,6 +74,7 @@ struct Args {
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         db: "lapper.db".into(),
+        backup_every: 10,
         listen: "0.0.0.0:3000".into(),
         web: "web/dist".into(),
         box_addr: None,
@@ -90,6 +97,7 @@ fn parse_args() -> Result<Args, String> {
         let mut value = || it.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
             "--db" => args.db = value()?.into(),
+            "--backup-every" => args.backup_every = number(&value()?)?,
             "--listen" => args.listen = value()?,
             "--web" => args.web = value()?.into(),
             "--box" => args.box_addr = Some(value()?),
@@ -192,6 +200,12 @@ async fn run(args: Args) -> Result<(), String> {
         println!("forgot the operator passcode");
     }
     let hub = Arc::new(Hub::open(store).map_err(|e| e.to_string())?);
+    if args.backup_every > 0 {
+        tokio::spawn(back_up_periodically(
+            args.db.clone(),
+            Duration::from_secs(args.backup_every * 60),
+        ));
+    }
     if !hub.passcode_set() {
         println!(
             "the operator passcode is not set: the first operator screen opened (#operate) sets it; \
@@ -272,6 +286,22 @@ async fn run(args: Args) -> Result<(), String> {
         .map_err(|e| format!("cannot listen on {}: {e}", args.listen))?;
     println!("listening on http://{}", args.listen);
     axum::serve(listener, app).await.map_err(|e| e.to_string())
+}
+
+/// 決めた間隔ごとに、変わっていればデータベースの写しを作る（起動した直後にも 1 回）。失敗しても計測は続ける。
+async fn back_up_periodically(db: PathBuf, every: Duration) {
+    let mut ticks = tokio::time::interval(every);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticks.tick().await;
+        let path = db.clone();
+        match tokio::task::spawn_blocking(move || backup::periodic(&path)).await {
+            Ok(Ok(Some(copy))) => println!("backed up the database to {}", copy.display()),
+            Ok(Ok(None)) => {}
+            Ok(Err(e)) => eprintln!("could not back up the database: {e}"),
+            Err(e) => eprintln!("could not back up the database: {e}"),
+        }
+    }
 }
 
 /// `--new-session` で作るセッションの設定。画面から作るときと同じく、[`setup::config`] で作る。

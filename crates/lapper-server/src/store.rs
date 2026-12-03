@@ -11,6 +11,7 @@ use lapper_core::{CarId, Config, Event, GateId};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::autoqueue::AutoState;
+use crate::backup;
 use crate::error::{Error, Result};
 use crate::numbers::CarNumbers;
 use crate::passcode::Passcode;
@@ -147,15 +148,16 @@ impl Store {
         let conn = Connection::open(path)?;
         // 書き込み中に電源が落ちても、確定した追記は失われないようにする
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
-        Store::init(conn)
+        Store::init(conn, Some(path))
     }
 
     /// テスト用。メモリー上のデータベースを使う。
     pub fn open_in_memory() -> Result<Store> {
-        Store::init(Connection::open_in_memory()?)
+        Store::init(Connection::open_in_memory()?, None)
     }
 
-    fn init(conn: Connection) -> Result<Store> {
+    /// `db` はファイルのデータベースのパス。前の版から移すときは、移す前にその隣へ写しを作る（[`backup::before_upgrade`]）。
+    fn init(conn: Connection, db: Option<&Path>) -> Result<Store> {
         conn.pragma_update(None, "foreign_keys", true)?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version == 0 {
@@ -168,6 +170,18 @@ impl Store {
             conn.execute_batch(SCHEMA)?;
             conn.pragma_update(None, "user_version", VERSION)?;
         } else if (1..VERSION).contains(&version) {
+            // 移す前に写しを作る。作れなければ移さない（起動しない）
+            if let Some(db) = db {
+                let path = backup::before_upgrade(&conn, db, version, VERSION).map_err(|e| {
+                    Error::Internal(format!(
+                        "could not back up the database before upgrading it from version {version}: {e}"
+                    ))
+                })?;
+                println!(
+                    "upgrading the database from version {version} to {VERSION}; backed it up to {}",
+                    path.display()
+                );
+            }
             // 前の版からは、新しい表を足し、使わなくなった表を消すだけ
             conn.execute_batch(SCHEMA)?;
             conn.execute_batch("DROP TABLE IF EXISTS active_session")?;
@@ -785,13 +799,13 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE sessions (id INTEGER PRIMARY KEY)")
             .unwrap();
-        assert!(matches!(Store::init(conn), Err(Error::DbVersion(0))));
+        assert!(matches!(Store::init(conn, None), Err(Error::DbVersion(0))));
 
         // 新しい版
         let conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "user_version", VERSION + 1)
             .unwrap();
-        assert!(matches!(Store::init(conn), Err(Error::DbVersion(v)) if v == VERSION + 1));
+        assert!(matches!(Store::init(conn, None), Err(Error::DbVersion(v)) if v == VERSION + 1));
     }
 
     #[test]
@@ -806,7 +820,7 @@ mod tests {
              PRAGMA user_version = 1;",
         )
         .unwrap();
-        let mut store = Store::init(conn).unwrap();
+        let mut store = Store::init(conn, None).unwrap();
         let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
         let id = store
             .create_session("test", &config, &BTreeMap::new(), 0)
@@ -844,7 +858,7 @@ mod tests {
              PRAGMA user_version = 3;",
         )
         .unwrap();
-        let store = Store::init(conn).unwrap();
+        let store = Store::init(conn, None).unwrap();
         let tables: Vec<String> = store
             .conn
             .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -892,7 +906,7 @@ mod tests {
                PRAGMA user_version = 6;"#,
         )
         .unwrap();
-        let store = Store::init(conn).unwrap();
+        let store = Store::init(conn, None).unwrap();
         let events: Vec<Event> = store
             .conn
             .prepare("SELECT event FROM events ORDER BY seq")
@@ -927,7 +941,7 @@ mod tests {
         )
         .unwrap();
         conn.pragma_update(None, "user_version", 7).unwrap();
-        let store = Store::init(conn).unwrap();
+        let store = Store::init(conn, None).unwrap();
         assert_eq!(store.notice().unwrap(), None);
         let first = Notice {
             text: "大会は終了しました".into(),
@@ -957,7 +971,7 @@ mod tests {
         )
         .unwrap();
         conn.pragma_update(None, "user_version", 8).unwrap();
-        let store = Store::init(conn).unwrap();
+        let store = Store::init(conn, None).unwrap();
         assert_eq!(store.share_target().unwrap(), None);
         store
             .set_share_target(Some("https://script.google.com/macros/s/a/exec"))
@@ -974,6 +988,45 @@ mod tests {
     }
 
     #[test]
+    fn upgrading_a_database_file_backs_it_up_first() {
+        let dir =
+            std::env::temp_dir().join(format!("lapper-store-upgrade-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                SCHEMA
+                    .split("CREATE TABLE IF NOT EXISTS practice")
+                    .next()
+                    .unwrap(),
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 9).unwrap();
+        }
+        Store::open(&path).unwrap();
+        let backups: Vec<_> = std::fs::read_dir(dir.join("old-backups"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert!(backups[0].starts_with(&format!("old-before-v9-to-v{VERSION}-")));
+        let copy = Connection::open(dir.join("old-backups").join(&backups[0])).unwrap();
+        let version: i64 = copy
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 9);
+        // 今の版なら写しを作らない
+        Store::open(&path).unwrap();
+        assert_eq!(
+            std::fs::read_dir(dir.join("old-backups")).unwrap().count(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn version_9_databases_get_the_practice_tables() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
@@ -984,7 +1037,7 @@ mod tests {
         )
         .unwrap();
         conn.pragma_update(None, "user_version", 9).unwrap();
-        let store = Store::init(conn).unwrap();
+        let store = Store::init(conn, None).unwrap();
         let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
         let id = store
             .create_session("s", &config, &BTreeMap::new(), 0)

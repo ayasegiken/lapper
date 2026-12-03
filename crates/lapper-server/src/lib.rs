@@ -4,6 +4,7 @@
 //! 追記のたびに [`lapper_core::compute`] で結果を計算し直して、ブラウザーに SSE で配る。
 //!
 //! - [`store`] は SQLite への保存と読み込み
+//! - [`backup`] はデータベースの定期の写しと、版を上げる前の写し
 //! - [`autoqueue`] はエントリー順の自動の列入れ
 //! - [`numbers`] は文字列の車番と、計測ロジックの車の対応
 //! - [`practice`] は練習会の、参加者の自己登録とフルオート
@@ -16,6 +17,7 @@
 
 pub mod api;
 pub mod autoqueue;
+pub mod backup;
 pub mod error;
 pub mod feed;
 pub mod hub;
