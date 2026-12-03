@@ -14,3 +14,7 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/ayasegiken/lapper"
+
+# 運営パスコードの署名の鍵（PBKDF2）を、開発用のビルドでも速く作る
+[profile.dev.package.sha2]
+opt-level = 3

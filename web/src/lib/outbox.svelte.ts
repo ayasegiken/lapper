@@ -119,10 +119,8 @@ async function post({ session, body, createdAt }: Request): Promise<Result> {
   }
   let response: Response
   try {
-    response = await fetch(`/api/sessions/${session}/events`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...operator.headers() },
-      body: JSON.stringify(body),
+    response = await operator.fetch('POST', `/api/sessions/${session}/events`, JSON.stringify(body), {
+      'Content-Type': 'application/json',
     })
   } catch {
     // 通信できなかった（届いたかどうか分からない）

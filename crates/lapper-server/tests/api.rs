@@ -6,6 +6,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use lapper_core::*;
+use lapper_server::passcode::{hex, hmac_sha256, message, signing_key_for};
 use lapper_server::types::{Appended, Heartbeat, SessionInfo, Snapshot};
 use lapper_server::{Hub, Store, api};
 use serde_json::{Value, json};
@@ -366,7 +367,8 @@ async fn writes_need_the_operator_passcode() {
     );
     let status_of = async |passcode: Option<&str>| {
         let (_, body) = send_as(&app, "GET", "/api/operator", None, passcode).await;
-        serde_json::from_slice::<Value>(&body).unwrap()
+        let status = serde_json::from_slice::<Value>(&body).unwrap();
+        json!({ "passcode_set": status["passcode_set"], "authorized": status["authorized"] })
     };
     assert_eq!(
         status_of(None).await,
@@ -716,4 +718,164 @@ async fn participants_register_without_the_passcode() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// 署名した要求を送る（画面と同じ形）。
+async fn send_signed(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    key: &[u8; 32],
+    epoch: &str,
+    counter: u64,
+) -> (StatusCode, Vec<u8>) {
+    let text = body.map(|b| b.to_string()).unwrap_or_default();
+    let mac = hmac_sha256(
+        key,
+        &message(method, uri, epoch, "d1", counter, text.as_bytes()),
+    );
+    send_with(
+        app,
+        method,
+        uri,
+        text,
+        &format!("Lapper e={epoch},d=d1,c={counter},s={}", hex(&mac)),
+    )
+    .await
+}
+
+async fn send_with(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: String,
+    authorization: &str,
+) -> (StatusCode, Vec<u8>) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::AUTHORIZATION, authorization)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, bytes.to_vec())
+}
+
+#[tokio::test(start_paused = true)]
+async fn signed_requests_do_not_send_the_passcode() {
+    let app = app();
+    let (_, body) = send_as(&app, "GET", "/api/operator", None, None).await;
+    let status: Value = serde_json::from_slice(&body).unwrap();
+    let salt = status["salt"].as_str().unwrap().to_string();
+    let epoch = status["epoch"].as_str().unwrap().to_string();
+    assert_eq!(status["key_iterations"], 100_000);
+    let key = signing_key_for(&salt, PASSCODE);
+
+    // 署名が合えば、書き込める。状態を聞くと、合っていると分かる
+    let notice = json!({ "text": "hello" });
+    let (status, _) = send_signed(
+        &app,
+        "PUT",
+        "/api/notice",
+        Some(notice.clone()),
+        &key,
+        &epoch,
+        1,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = send_signed(&app, "GET", "/api/operator", None, &key, &epoch, 2).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["authorized"],
+        true
+    );
+
+    // 同じ署名の使い回しは断る
+    let text = notice.to_string();
+    let mac = hmac_sha256(
+        &key,
+        &message("PUT", "/api/notice", &epoch, "d1", 1, text.as_bytes()),
+    );
+    let header = format!("Lapper e={epoch},d=d1,c=1,s={}", hex(&mac));
+    let (status, body) = send_with(&app, "PUT", "/api/notice", text, &header).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(String::from_utf8(body).unwrap().contains("replayed"));
+    // 本文を変えたら合わない
+    let (status, body) = send_with(
+        &app,
+        "PUT",
+        "/api/notice",
+        json!({ "text": "evil" }).to_string(),
+        &header,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(
+        String::from_utf8(body)
+            .unwrap()
+            .contains("wrong operator passcode")
+    );
+    // ほかのパスコードの鍵では合わない
+    let wrong = signing_key_for(&salt, "wrong-1");
+    let (status, _) = send_signed(
+        &app,
+        "PUT",
+        "/api/notice",
+        Some(notice.clone()),
+        &wrong,
+        &epoch,
+        3,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // 起動し直す前の署名（epoch が違う）は、読み込みでも知らせる
+    let (status, body) = send_signed(&app, "GET", "/api/operator", None, &key, "00", 4).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(String::from_utf8(body).unwrap().contains("stale"));
+
+    // パスコードを変える。新しいパスコードは封をして送る
+    let counter = 5;
+    let stream: Vec<u8> = (0..2)
+        .flat_map(|i| hmac_sha256(&key, format!("lapper-seal\nd1\n{counter}\n{i}").as_bytes()))
+        .collect();
+    let sealed: Vec<u8> = b"second-2"
+        .iter()
+        .zip(stream.iter())
+        .map(|(a, b)| a ^ b)
+        .collect();
+    let (status, _) = send_signed(
+        &app,
+        "PUT",
+        "/api/operator/passcode",
+        Some(json!({ "sealed": hex(&sealed) })),
+        &key,
+        &epoch,
+        counter,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // 前の鍵では書き込めず、新しいパスコードの鍵なら書き込める
+    let (status, _) = send_signed(
+        &app,
+        "PUT",
+        "/api/notice",
+        Some(notice.clone()),
+        &key,
+        &epoch,
+        6,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (_, body) = send_as(&app, "GET", "/api/operator", None, None).await;
+    let salt = serde_json::from_slice::<Value>(&body).unwrap()["salt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let key = signing_key_for(&salt, "second-2");
+    let (status, _) = send_signed(&app, "PUT", "/api/notice", Some(notice), &key, &epoch, 7).await;
+    assert_eq!(status, StatusCode::OK);
 }

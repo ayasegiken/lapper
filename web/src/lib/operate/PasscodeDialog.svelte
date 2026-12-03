@@ -4,7 +4,7 @@
   「あとで」で閉じると、見ることはできるが操作は送れない（送れなかった操作は、パスコードを入れた後に送り直す）。
 -->
 <script lang="ts">
-  import { setPasscode } from '../api'
+  import { changePasscode, setPasscode } from '../api'
   import { normalizePasscode, operator } from '../operator.svelte'
 
   /** パスコードの長さ（サーバーの passcode::LEN と同じ）。 */
@@ -57,6 +57,8 @@
           error = 'パスコードが違います'
           return
         }
+      } else if (mode === 'change') {
+        await changePasscode(value)
       } else {
         await setPasscode(value)
       }

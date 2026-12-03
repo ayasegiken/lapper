@@ -22,7 +22,7 @@ use tokio::sync::watch;
 use crate::autoqueue::{self, AutoState, Picked};
 use crate::error::{Error, Result};
 use crate::numbers::{self, CarNumbers};
-use crate::passcode::Passcode;
+use crate::passcode::{KEY_ITERATIONS, Passcode, ReplayGuard, Signature, SigningKey, unseal};
 use crate::practice::{
     self, EditRegistration, NewRegistration, Numbering, Practice, PracticeSettings, PracticeState,
     Registered,
@@ -60,6 +60,13 @@ pub struct Hub {
     passcode: RwLock<Option<Passcode>>,
     /// 違うパスコードへの応答を 1 つずつ、間を空けて返すためのロック（総当たりを遅くする）。
     failed_passcodes: tokio::sync::Mutex<()>,
+    /// 署名の鍵（[`Passcode::signing_key`]）。作るのに時間がかかるので、最初に署名を確かめるときに作って覚える。
+    /// パスコードを変えたら忘れる。
+    signing_key: Mutex<Option<SigningKey>>,
+    /// 使った署名の番号（使い回しを断る）。パスコードを変えたら忘れる。
+    replay: Mutex<ReplayGuard>,
+    /// サーバーの起動ごとの乱数（16 進）。署名に入れるので、起動し直す前の署名は使えない。
+    epoch: String,
     /// 計測ボックスの接続の様子（ボックスの ID ごと）。サーバーを起動してからつながったことのあるもの。
     boxes: Mutex<BTreeMap<String, BoxLink>>,
     /// 計測ボックスの接続に付ける番号（同じボックスがつなぎ直したときに、古い接続と区別する）。
@@ -81,6 +88,14 @@ struct BoxLink {
 
 /// 違うパスコードへの応答を返すまでの時間。ほかの違うパスコードへの応答とは重ならない（合計で 1 秒に 1 回まで試せる）。
 const FAILED_PASSCODE_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// `bytes` バイトの乱数を 16 進にする。
+fn random_hex(bytes: usize) -> Result<String> {
+    let mut buf = vec![0u8; bytes];
+    getrandom::fill(&mut buf)
+        .map_err(|e| Error::Internal(format!("cannot make random bytes: {e}")))?;
+    Ok(crate::passcode::hex(&buf))
+}
 
 struct Session {
     id: i64,
@@ -156,6 +171,9 @@ impl Hub {
             ignored_passages: AtomicU64::new(0),
             passcode: RwLock::new(passcode),
             failed_passcodes: tokio::sync::Mutex::new(()),
+            signing_key: Mutex::new(None),
+            replay: Mutex::new(ReplayGuard::default()),
+            epoch: random_hex(16)?,
             boxes: Mutex::new(BTreeMap::new()),
             next_box_link: AtomicU64::new(1),
             notice: RwLock::new(notice),
@@ -613,6 +631,78 @@ impl Hub {
         Err(Error::Unauthorized("wrong operator passcode".into()))
     }
 
+    /// 署名の確かめに要るもの: salt（パスコードを決めていなければ `None`）、鍵を作る繰り返しの数、epoch。
+    pub fn signing_params(&self) -> (Option<String>, u32, String) {
+        let salt = self
+            .passcode
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|p| p.salt.clone());
+        (salt, KEY_ITERATIONS, self.epoch.clone())
+    }
+
+    /// 署名した要求を許すか確かめる（[`crate::passcode`]）。パスコードを決めていない、epoch が違う（サーバーを起動し直す前の署名）、
+    /// 署名が合わない、使った署名なら断る。合わないときは、違うパスコードと同じく間を空けてから返す。
+    pub async fn authorize_signed(
+        &self,
+        signature: &Signature,
+        method: &str,
+        path: &str,
+        body: &[u8],
+    ) -> Result<()> {
+        let Some(passcode) = self.passcode.read().unwrap().clone() else {
+            return Err(Error::Unauthorized(
+                "the operator passcode is not set".into(),
+            ));
+        };
+        if signature.epoch != self.epoch {
+            return Err(Error::Unauthorized("stale operator signature".into()));
+        }
+        let key = self.signing_key(&passcode).await?;
+        if !signature.verifies(&key, method, path, body) {
+            let _one_at_a_time = self.failed_passcodes.lock().await;
+            tokio::time::sleep(FAILED_PASSCODE_DELAY).await;
+            return Err(Error::Unauthorized("wrong operator passcode".into()));
+        }
+        if !self
+            .replay
+            .lock()
+            .unwrap()
+            .accept(&signature.device, signature.counter)
+        {
+            return Err(Error::Unauthorized("replayed operator signature".into()));
+        }
+        Ok(())
+    }
+
+    /// 署名の鍵。覚えていなければ作る（パスコードが変わっていれば作り直す）。
+    async fn signing_key(&self, passcode: &Passcode) -> Result<SigningKey> {
+        if let Some(key) = *self.signing_key.lock().unwrap() {
+            return Ok(key);
+        }
+        let for_key = passcode.clone();
+        let key = tokio::task::spawn_blocking(move || for_key.signing_key())
+            .await
+            .map_err(|e| Error::Internal(format!("cannot make the signing key: {e}")))?;
+        // 作っている間にパスコードが変わっていたら覚えない
+        if self.passcode.read().unwrap().as_ref() == Some(passcode) {
+            *self.signing_key.lock().unwrap() = Some(key);
+        }
+        Ok(key)
+    }
+
+    /// 封をした新しいパスコード（パスコードを変える要求）を、その要求の署名で開く（[`crate::passcode::unseal`]）。
+    pub async fn unseal_passcode(&self, signature: &Signature, sealed: &str) -> Result<String> {
+        let Some(passcode) = self.passcode.read().unwrap().clone() else {
+            return Err(Error::Unauthorized(
+                "the operator passcode is not set".into(),
+            ));
+        };
+        let key = self.signing_key(&passcode).await?;
+        unseal(&key, &signature.device, signature.counter, sealed)
+    }
+
     /// 運営パスコードを決める・変える。`was_set` は、呼ぶ側が確かめたときに決めてあったか
     /// （変えるときに今のパスコードを確かめるのは呼ぶ側。ここでは、その後にほかの端末が先に決めていないかを見る）。
     pub fn set_passcode(&self, new: &str, was_set: bool) -> Result<()> {
@@ -625,6 +715,8 @@ impl Hub {
         }
         self.store.lock().unwrap().set_passcode(&passcode)?;
         *current = Some(passcode);
+        *self.signing_key.lock().unwrap() = None;
+        *self.replay.lock().unwrap() = ReplayGuard::default();
         Ok(())
     }
 

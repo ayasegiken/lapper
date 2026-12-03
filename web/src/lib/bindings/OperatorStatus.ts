@@ -9,6 +9,18 @@ export type OperatorStatus = {
  */
 passcode_set: boolean, 
 /**
- * 要求に付いていたパスコードが合っているか。
+ * 要求に付いていた署名かパスコードが合っているか。
  */
-authorized: boolean, };
+authorized: boolean, 
+/**
+ * 署名の鍵を作る salt（[`crate::passcode::Passcode::signing_key`]）。パスコードを決めていなければ `null`。
+ */
+salt: string | null, 
+/**
+ * 署名の鍵を作る PBKDF2 の繰り返しの数。
+ */
+key_iterations: number, 
+/**
+ * サーバーの起動ごとの値。署名に入れる。
+ */
+epoch: string, };

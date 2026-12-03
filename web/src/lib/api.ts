@@ -112,11 +112,7 @@ export async function fetchExport(session: number): Promise<Blob> {
 
 /** 書き出したセッションを、新しいセッションとして読み込む（ID は新しく付く）。 */
 export async function importSession(json: string): Promise<SessionInfo> {
-  const response = await fetch('/api/sessions/import', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...operator.headers() },
-    body: json,
-  })
+  const response = await operator.fetch('POST', '/api/sessions/import', json, { 'content-type': 'application/json' })
   if (!response.ok) {
     const text = await response.text().catch(() => '')
     if (response.status === 401) operator.rejected(text)
@@ -168,24 +164,43 @@ export async function setShareTarget(url: string | null): Promise<ShareTarget> {
   return request('PUT', '/api/share', { url })
 }
 
-/** 運営パスコードを決める・変える（変えるときは、端末に覚えた今のパスコードを付ける）。 */
+/**
+ * 運営パスコードを最初に決める（まだ決まっていないとき）。パスコードがそのまま流れるのは、このときだけ。
+ * 変えるときは `changePasscode`（今のパスコードで封をして送る）。
+ */
 export async function setPasscode(passcode: string): Promise<void> {
-  await request('PUT', '/api/operator/passcode', { passcode })
+  const response = await fetch('/api/operator/passcode', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ passcode }),
+  })
+  await expectOk(response, 'PUT', '/api/operator/passcode')
+}
+
+/** 運営パスコードを変える（設定から）。新しいパスコードは、今のパスコードで封をして送る。 */
+export async function changePasscode(passcode: string): Promise<void> {
+  const response = await operator.changePasscode(passcode)
+  await expectOk(response, 'PUT', '/api/operator/passcode')
+}
+
+async function expectOk(response: Response, method: string, path: string): Promise<void> {
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    throw new Error(text ? describeError(text) : `${method} ${path}: ${response.status}`)
+  }
 }
 
 /**
- * JSON の要求を送る。書き込み（と、`operatorOnly` の読み込み）には端末に覚えた運営パスコードを付ける。うまくいかなければ、サーバーが返した理由を付けて投げる
+ * JSON の要求を送る。書き込み（と、`operatorOnly` の読み込み）は、端末に覚えた運営パスコードで署名する。うまくいかなければ、サーバーが返した理由を付けて投げる
  * （パスコードがない・違うと断られたら、運営の画面がパスコードの画面を出す）。
  */
 async function request<T>(method: string, path: string, body?: unknown, operatorOnly = false): Promise<T> {
-  const response = await fetch(path, {
-    method,
-    headers: {
-      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-      ...(method === 'GET' && !operatorOnly ? {} : operator.headers()),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
+  const headers: Record<string, string> = body === undefined ? {} : { 'content-type': 'application/json' }
+  const text = body === undefined ? undefined : JSON.stringify(body)
+  const response =
+    method === 'GET' && !operatorOnly
+      ? await fetch(path, { method, headers, body: text })
+      : await operator.fetch(method, path, text, headers)
   if (!response.ok) {
     const text = await response.text().catch(() => '')
     if (response.status === 401 && !path.endsWith('/operator/passcode')) operator.rejected(text)

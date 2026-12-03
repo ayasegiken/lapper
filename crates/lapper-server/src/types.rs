@@ -257,21 +257,34 @@ pub struct SetOpenSession {
 }
 
 /// 運営パスコードの状態（[`crate::passcode`]）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct OperatorStatus {
     /// パスコードを決めてあるか。決めるまでは、書き込みをすべて断る。
     pub passcode_set: bool,
-    /// 要求に付いていたパスコードが合っているか。
+    /// 要求に付いていた署名かパスコードが合っているか。
     pub authorized: bool,
+    /// 署名の鍵を作る salt（[`crate::passcode::Passcode::signing_key`]）。パスコードを決めていなければ `null`。
+    pub salt: Option<String>,
+    /// 署名の鍵を作る PBKDF2 の繰り返しの数。
+    pub key_iterations: u32,
+    /// サーバーの起動ごとの値。署名に入れる。
+    pub epoch: String,
 }
 
-/// 運営パスコードを決める・変える要求。変えるときは、今のパスコードを `Authorization` に付ける。
+/// 運営パスコードを決める・変える要求。`passcode` と `sealed` のどちらか 1 つを付ける。
+/// 変えるときは、今のパスコードで署名する（か、今のパスコードを `Authorization: Bearer` に付ける）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SetPasscode {
-    /// 新しいパスコード（半角の英数字と記号、4〜64 文字）。
-    pub passcode: String,
+    /// 新しいパスコード（半角の英数字と記号、4〜64 文字）。そのまま流れるので、画面は最初に決めるときだけ使う。
+    #[serde(default)]
+    #[ts(optional)]
+    pub passcode: Option<String>,
+    /// 封をした新しいパスコード（[`crate::passcode::unseal`]。16 進）。画面は変えるときに使う。署名した要求でだけ使える。
+    #[serde(default)]
+    #[ts(optional)]
+    pub sealed: Option<String>,
 }
 
 /// あるセッションの、ある時点の計算結果。結果が変わるたびに SSE で配る。

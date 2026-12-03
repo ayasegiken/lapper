@@ -1,13 +1,14 @@
 //! HTTP の API と、画面のファイルの配信。
 //!
-//! 書き込み（GET 以外）には、運営パスコードを `Authorization: Bearer <パスコード>` で付ける（[`crate::passcode`]）。
+//! 書き込み（GET 以外）には、運営パスコードで作った署名を `Authorization: Lapper …` で付けるか、運営パスコードを
+//! `Authorization: Bearer <パスコード>` で付ける（[`crate::passcode`]）。署名は本文も含めて確かめる。
 //! パスコードを決めるまでは、決める要求のほかはすべて 401 で断る。
 //! 参加者の自己登録（`/registrations`）だけは、パスコードなしで受け付ける（[`crate::practice`]）。
 //!
 //! | メソッド | パス | 内容 |
 //! |---|---|---|
-//! | GET | `/api/operator` | 運営パスコードの状態（[`OperatorStatus`]） |
-//! | PUT | `/api/operator/passcode` | 運営パスコードを決める・変える（[`SetPasscode`]）。変えるときは今のパスコードを付ける |
+//! | GET | `/api/operator` | 運営パスコードの状態と、署名に要るもの（[`OperatorStatus`]） |
+//! | PUT | `/api/operator/passcode` | 運営パスコードを決める・変える（[`SetPasscode`]）。変えるときは今のパスコードで署名する |
 //! | GET | `/api/sessions` | セッションの一覧（新しい順） |
 //! | POST | `/api/sessions` | セッションを作る（[`NewSession`]） |
 //! | POST | `/api/sessions/setup` | セッションを作る（[`SessionSetup`]。コースは標準の入力端子の割り当て） |
@@ -38,13 +39,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{DefaultBodyLimit, Path as UrlPath, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, OriginalUri, Path as UrlPath, Request, State};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::{IntervalStream, WatchStream};
 use tower_http::services::{ServeDir, ServeFile};
@@ -52,6 +54,7 @@ use tower_http::set_header::SetResponseHeader;
 
 use crate::error::{Error, Result};
 use crate::hub::Hub;
+use crate::passcode::Signature;
 use crate::practice::{EditRegistration, NewRegistration, Practice, PracticeSettings, Registered};
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry, Heartbeat,
@@ -65,6 +68,16 @@ pub const HEARTBEAT: Duration = Duration::from_secs(2);
 
 /// 読み込むセッションの書き出しの大きさの上限（バイト）。ほかの要求は axum の既定（2 MB）まで。
 pub const MAX_IMPORT_BYTES: usize = 64 * 1024 * 1024;
+
+/// 署名を確かめるために読む本文の大きさの上限（バイト。読み込み（`/sessions/import`）のほか）。axum の既定と同じ。
+const MAX_SIGNED_BYTES: usize = 2 * 1024 * 1024;
+
+/// 運営の要求だと確かめた印。ハンドラーは `Option<Extension<Operator>>` で受け取る。
+#[derive(Debug, Clone)]
+pub struct Operator {
+    /// 署名で確かめたなら、その署名（パスコードを変える要求の封を開くのに使う）。`Bearer` なら `None`。
+    pub signature: Option<Signature>,
+}
 
 /// API のルーター。`web_dir` を渡すと、それ以外のパスでは画面のファイルを配る。
 pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
@@ -114,29 +127,84 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
     }
 }
 
-/// 要求に付いている運営パスコード（`Authorization: Bearer <パスコード>`）。
-fn passcode_of(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-}
-
-/// 書き込み（GET 以外）を、運営パスコードで守る。パスコードを決める要求は、ハンドラーの中で確かめる。
-/// 参加者の自己登録は守らない（登録を受け付けているかと、直すときの合言葉は、ハンドラーの中で確かめる）。
+/// 運営の要求か確かめる。署名（`Authorization: Lapper …`）か運営パスコード（`Authorization: Bearer …`）が合えば、
+/// [`Operator`] の印を付けて通す。
+///
+/// - 書き込み（GET 以外）は、確かめられなければ断る。ただし、参加者の自己登録（登録を受け付けているかと、直すときの合言葉は、
+///   ハンドラーの中で確かめる）と、パスコードを決めていないときのパスコードを決める要求は通す。
+/// - 読み込みは、確かめられなくても通す（運営だけが読めるものは、ハンドラーが印を見る）。起動し直す前の署名だけは知らせる
+///   （画面が epoch を取り直して送り直すため）。
 async fn require_operator(State(hub): State<Arc<Hub>>, request: Request, next: Next) -> Response {
     let reads = request.method() == Method::GET || request.method() == Method::HEAD;
-    if reads
-        || request.uri().path().ends_with("/operator/passcode")
-        || is_registration(request.uri().path())
-    {
-        return next.run(request).await;
+    let uri = request
+        .extensions()
+        .get::<OriginalUri>()
+        .map(|uri| uri.0.clone())
+        .unwrap_or_else(|| request.uri().clone());
+    let path = uri.path().to_string();
+    let path_and_query = uri
+        .path_and_query()
+        .map_or(path.clone(), |pq| pq.as_str().to_string());
+    let authorization = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+
+    let (parts, body) = request.into_parts();
+    let mut body = body;
+    let checked: Result<Option<Operator>> = match authorization.as_deref() {
+        None => Ok(None),
+        Some(value) => match Signature::parse(value) {
+            Some(Ok(signature)) => {
+                let limit = if path.ends_with("/sessions/import") {
+                    MAX_IMPORT_BYTES
+                } else {
+                    MAX_SIGNED_BYTES
+                };
+                let Ok(bytes) = axum::body::to_bytes(body, limit).await else {
+                    return (StatusCode::PAYLOAD_TOO_LARGE, "request body is too large")
+                        .into_response();
+                };
+                let checked = hub
+                    .authorize_signed(&signature, parts.method.as_str(), &path_and_query, &bytes)
+                    .await;
+                body = Body::from(bytes);
+                checked.map(|()| {
+                    Some(Operator {
+                        signature: Some(signature),
+                    })
+                })
+            }
+            Some(Err(e)) => Err(e),
+            None => match value.strip_prefix("Bearer ") {
+                Some(passcode) => hub
+                    .authorize(Some(passcode))
+                    .await
+                    .map(|()| Some(Operator { signature: None })),
+                None => Ok(None),
+            },
+        },
+    };
+    let operator = match checked {
+        Ok(operator) => operator,
+        Err(Error::Unauthorized(message)) if reads && !message.contains("stale") => None,
+        Err(e) => return e.into_response(),
+    };
+    let exempt = reads
+        || is_registration(&path)
+        || (path.ends_with("/operator/passcode") && !hub.passcode_set());
+    if operator.is_none() && !exempt {
+        // 決めていない・付いていない、の理由を返す
+        if let Err(e) = hub.authorize(None).await {
+            return e.into_response();
+        }
     }
-    match hub.authorize(passcode_of(request.headers())).await {
-        Ok(()) => next.run(request).await,
-        Err(e) => e.into_response(),
+    let mut request = Request::from_parts(parts, body);
+    if let Some(operator) = operator {
+        request.extensions_mut().insert(operator);
     }
+    next.run(request).await
 }
 
 /// 参加者の自己登録のパス（`/sessions/{id}/registrations` と、その下の 1 つ）か。
@@ -152,26 +220,47 @@ fn is_registration(path: &str) -> bool {
     )
 }
 
-async fn operator_status(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Json<OperatorStatus> {
-    let passcode = passcode_of(&headers);
-    // 違うパスコードを試すのにも使えるので、書き込みと同じく間を空けて答える
-    let authorized = passcode.is_some() && hub.authorize(passcode).await.is_ok();
+async fn operator_status(
+    State(hub): State<Arc<Hub>>,
+    operator: Option<Extension<Operator>>,
+) -> Json<OperatorStatus> {
+    let (salt, key_iterations, epoch) = hub.signing_params();
     Json(OperatorStatus {
         passcode_set: hub.passcode_set(),
-        authorized,
+        authorized: operator.is_some(),
+        salt,
+        key_iterations,
+        epoch,
     })
 }
 
 async fn set_passcode(
     State(hub): State<Arc<Hub>>,
-    headers: HeaderMap,
+    operator: Option<Extension<Operator>>,
     Json(body): Json<SetPasscode>,
 ) -> Result<StatusCode> {
     let was_set = hub.passcode_set();
-    if was_set {
-        hub.authorize(passcode_of(&headers)).await?;
+    if was_set && operator.is_none() {
+        // 確かめたときは決めていなかったのに、その後でほかの端末が決めた
+        return Err(Error::Conflict(
+            "the operator passcode was changed by someone else".into(),
+        ));
     }
-    hub.set_passcode(&body.passcode, was_set)?;
+    let new = match (body.passcode, body.sealed) {
+        (Some(passcode), None) => passcode,
+        (None, Some(sealed)) => {
+            let Some(signature) = operator.as_ref().and_then(|o| o.signature.as_ref()) else {
+                return Err(Error::BadRequest(
+                    "a sealed passcode needs a signed request".into(),
+                ));
+            };
+            hub.unseal_passcode(signature, &sealed).await?
+        }
+        _ => {
+            return Err(Error::BadRequest("give either passcode or sealed".into()));
+        }
+    };
+    hub.set_passcode(&new, was_set)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -321,10 +410,12 @@ async fn set_notice(
 
 async fn get_share_target(
     State(hub): State<Arc<Hub>>,
-    headers: HeaderMap,
+    operator: Option<Extension<Operator>>,
 ) -> Result<Json<ShareTarget>> {
     // GET は運営パスコードなしで読めるが、共有先の URL は書き込みの鍵と同じなので、運営にだけ見せる
-    hub.authorize(passcode_of(&headers)).await?;
+    if operator.is_none() {
+        hub.authorize(None).await?;
+    }
     Ok(Json(ShareTarget {
         url: hub.share_target(),
     }))
