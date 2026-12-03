@@ -2,6 +2,7 @@
   運営の画面の「エントリーリスト」。自動の列入れの状態（何本目か、次に入れる車）と、エントリーの一覧。
   一覧の中の「ここから列に入れる」の棒が、自動の列入れで次に見る位置。自動で列に入れると 1 つずつ下がり、
   取っ手をつかんで上下に動かすと、どこから入れるかを手で変えられる。一覧から車を手で列に入れることもできる。
+  棒が下がると、欄をスクロールしてついていく（運営が欄をスクロールして別のところを見ているときは除く。下の「ついていく」）。
   「DNS」で、その車の次の本目を DNS（出走しない）にする（列にいれば外す）。中断で止まって再出走を待っている車なら、
   その本目を DNS にする（再出走を決める前はできない）。DNS にした本目の印を押すと取り消せる。
   練習会で本人の申告を受け付けていれば、本人が知らせた列と DNS に「本人」と付ける。今日はもう走らない車には
@@ -9,6 +10,7 @@
   自動の列入れの切り替えとエントリーリストの編集は、設定（AutoQueueSettings、EntriesDialog）で行う。
 -->
 <script lang="ts">
+  import { tick } from 'svelte'
   import { changeAutoQueue, setWithdrawn } from '../api'
   import type { AutoQueue } from '../bindings/AutoQueue'
   import type { AutoQueueChange } from '../bindings/AutoQueueChange'
@@ -216,6 +218,58 @@
     event.stopPropagation()
     const clamped = Math.max(0, Math.min(entries.length, to))
     if (clamped !== cursor) setCursor(clamped)
+  }
+
+  // ---- 棒が下がったら、欄をスクロールしてついていく
+  //
+  // 下がる前の棒が欄に見えていれば、下がった棒と、その下の数行が見えるようにスクロールする。
+  // 下がる前の棒が欄の外にあれば、運営がほかのところを見ているかもしれないので、次のときだけついていく:
+  // マウスのある端末で、ポインタがカードの上にない（ほかの欄を操作していて、棒が下がって見えなくなった）。
+  // タッチの端末はポインタの位置が分からないので、棒が欄の外にあればついていかない（自分でスクロールして戻す）。
+  // 欄が画面ごとスクロールする並べ方（狭い画面）では、ほかの欄まで動かしてしまうので、ついていかない。
+
+  /** 棒の下に見せておく行の数。 */
+  const FOLLOW_ROWS = 2
+  /** 前に画面に出した棒の位置（下がったかを比べる。描画とは関係ないので `$state` にしない）。 */
+  let shownCursor = -1
+
+  $effect.pre(() => {
+    const now = cursor
+    const before = shownCursor
+    shownCursor = now
+    // つかんで動かしている間は、端の近くのスクロールに任せる
+    if (before < 0 || now <= before || drag || !list || !bar) return
+    const card = list.closest('section')
+    const scroller = scrollParent(list)
+    if (!card || scroller === card || !card.contains(scroller)) return
+    // DOM が変わる前（棒が下がる前）の位置で決める
+    if (!inView(bar, scroller)) {
+      const hover = matchMedia('(hover: hover)').matches
+      if (!hover || card.matches(':hover')) return
+    }
+    void tick().then(() => {
+      if (bar && list) reveal(bar, scroller, list)
+    })
+  })
+
+  /** `element` の一部でも `scroller` の見えている範囲にあるか。 */
+  function inView(element: HTMLElement, scroller: HTMLElement): boolean {
+    const r = element.getBoundingClientRect()
+    const view = scroller.getBoundingClientRect()
+    return r.bottom > view.top && r.top < view.bottom
+  }
+
+  /** 棒と、その下の `FOLLOW_ROWS` 行が見えるように、`scroller` だけをスクロールする（ページは動かさない）。 */
+  function reveal(element: HTMLElement, scroller: HTMLElement, rows: HTMLElement) {
+    const r = element.getBoundingClientRect()
+    const view = scroller.getBoundingClientRect()
+    const row = rows.querySelector<HTMLElement>(':scope > li.entry')?.getBoundingClientRect().height ?? 0
+    const gap = parseFloat(getComputedStyle(rows).rowGap) || 0
+    // 欄が低くても、棒そのものは見えるように
+    const below = Math.min(FOLLOW_ROWS * (row + gap), Math.max(0, view.height - r.height) / 2)
+    const by =
+      r.bottom + below > view.bottom ? r.bottom + below - view.bottom : r.top < view.top ? r.top - view.top : 0
+    if (by !== 0) scroller.scrollBy({ top: by, behavior: 'smooth' })
   }
 
   /** 棒の説明（画面の読み上げ用）。 */
