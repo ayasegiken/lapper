@@ -1,0 +1,16 @@
+[package]
+name = "lapper-load"
+description = "Load test for lapper-server: SSE viewers, participant writes and timing box passages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+futures-util = { version = "0.3.34", default-features = false }
+lapper-core = { path = "../lapper-core" }
+lapper-protocol = { path = "../lapper-protocol" }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }

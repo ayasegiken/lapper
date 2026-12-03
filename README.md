@@ -13,6 +13,7 @@ A lap timing system for time trial motorsports such as dirt trial and gymkhana (
 | [`lapper-server`](crates/lapper-server) | Web サーバー: イベントのログを SQLite に保存し、計算結果をブラウザーに SSE で配る。計測ボックスからの入力を TCP で受ける |
 | [`lapper-protocol`](crates/lapper-protocol) | 計測ボックスとサーバーのやり取りの形式 |
 | [`lapper-vbox`](crates/lapper-vbox) | 仮想の計測ボックス: キーボードの数字キーを光電管の入力に見立てて、本物と同じ形式でサーバーに送る |
+| [`lapper-load`](crates/lapper-load) | 負荷試験: 動いているサーバーに、見る人の SSE、参加者の書き込み、計測ボックスの通過を同時に送り、応答の速さを測る |
 
 画面（Svelte + TypeScript）は [`web/`](web) にあります。
 
@@ -99,6 +100,34 @@ cargo run --release -p lapper-server -- --box 127.0.0.1:4000 --new-session 大�
 | `--strict` | 大会モード（推定をせず、そのまま記録する）。付けなければ練習会モード（自動で推定する） |
 | `--min-segment S[,S...]` | 最小区間タイム（秒）。1 つなら全区間に、区間の数だけ書けば区間ごとに（目安は区間ごとの最速の区間タイムの 7 割。作った後も運営の画面の設定で変えられる） |
 | `--max-on-course N` / `--max-run-time S` | 同時走行の上限 / 最大走行時間（秒） |
+
+### 負荷試験
+
+動いているサーバーに、見る人（結果の SSE）を段ごとに増やしながら、参加者の書き込み（エントリー名の直し、本人の申告）と
+計測ボックスの通過を送り、段ごとに応答の速さ（中央値、95 パーセンタイル、最大）を出します。サーバーは `--box` を付けて起動し、
+運営パスコードを決めておきます。試験は練習会のセッション「load test」を作って開き、終わったら閉じます（ほかのセッションが
+開いていれば始めません）。本番で使うデータベースではなく、試験用のデータベース（`--db`）で起動したサーバーに向けてください。
+
+```bash
+cargo run --release -p lapper-server -- --db load.db --box 127.0.0.1:4000
+```
+
+```bash
+cargo run --release -p lapper-load -- --passcode <運営パスコード> --viewers 50,100,200
+```
+
+| オプション | 内容 |
+|---|---|
+| `--server URL` / `--box ADDR` | サーバー（既定は `http://127.0.0.1:3000`）/ その計測ボックスの入力（既定は `127.0.0.1:4000`） |
+| `--viewers N,N,…` / `--step S` | 段ごとの見る人の数（既定は 50,100,200）/ 1 段の秒数（既定は 30） |
+| `--writes R` | 参加者の書き込みの 1 秒あたりの回数（既定は 2） |
+| `--cars N` / `--start-every S` / `--run-time S` | 参加者の数（既定は 30）/ スタートの間隔（既定は 5 秒）/ スタートからゴールまで（既定は 30 秒） |
+
+出す値は次のとおりです。
+
+- 配る遅れ（delivery spread）: 新しい結果が、最初に届いた見る人から何ミリ秒遅れて各人に届いたか。
+- 参加者の書き込み（participant writes）: 応答までの時間。断られた（409。列にもう並んでいるなど）数と、失敗した数も出します。
+- ボックスの通過（box passages）: 通過を送ってから、サーバーの受け取り（Ack）が届くまでの時間。
 
 ## ライセンス
 

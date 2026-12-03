@@ -4,6 +4,7 @@ members = [
     "crates/lapper-core",
     "crates/lapper-protocol",
     "crates/lapper-server",
+    "crates/lapper-load",
     "crates/lapper-sim",
     "crates/lapper-vbox",
 ]
