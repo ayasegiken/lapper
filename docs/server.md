@@ -31,7 +31,7 @@ cargo run --release -p lapper-server -- [options]
 | `--db PATH` | SQLite のファイル | `lapper.db` |
 | `--backup-every MIN` | データベースの写しを作る間隔（分）。変わっていなければ作らない。`0` で作らない（「データベースの写し」） | `10` |
 | `--listen ADDR` | 待ち受けるアドレス | `0.0.0.0:3000` |
-| `--web DIR` | 画面のビルド結果。なければ API だけを提供する | `web/dist` |
+| `--web DIR` | 画面のビルド結果のフォルダー。なければ API だけを提供する | 埋め込んだ画面（下の「画面の埋め込みとラズパイ向けのビルド」）。埋め込んでいなければ `web/dist` |
 | `--reset-passcode` | 運営パスコードを忘れる（次に運営の画面を開いた人が決め直す。「書き込みの保護」） | なし |
 | `--box ADDR` | 計測ボックスからの接続を TCP で待ち受ける（例: `0.0.0.0:4000`）。通過は開いているセッション（「開いているセッション」）に入り、どれも開いていない間は捨てる（[box-protocol.md](box-protocol.md)） | なし |
 | `--simulate NAME` | 新しいセッションを作り、シミュレーターで生成したイベントを流し込む。どのセッションも開いていなければ、作ったセッションを開く。想定は `busy` / `single` / `long`（README の lapper-sim の `--preset`） | なし |
@@ -40,6 +40,22 @@ cargo run --release -p lapper-server -- [options]
 | `--speed X` | シミュレーションの再生速度（倍） | `1` |
 
 シミュレーションは、各イベントが届いた時刻になったら追記し、コースの時計を 0.1 秒ごとに知らせる。
+
+### 画面の埋め込みとラズパイ向けのビルド
+
+機能 `embed-web` を入れてビルドすると、画面のファイル（`web/dist`）を実行ファイルに埋め込む（先に `web/` で `pnpm build` しておく）。
+置くのは実行ファイル 1 つで済む。埋め込んだ画面は `--web` を付けなければ使う（`--web` を付ければ、そのフォルダーから配る）。
+どちらでも `Cache-Control: no-cache` を付け、ETag が合えば 304 を返す。知らないパスには `index.html` を返す。
+
+```bash
+cd web && pnpm build && cd ..
+cargo build --release -p lapper-server --features embed-web
+```
+
+ラズパイ（64 ビットの Raspberry Pi OS など、aarch64 の Linux）向けには、`scripts/build-aarch64.sh` が画面をビルドし、
+Docker の aarch64 の Linux（`rust:…-alpine`）の中で、画面を埋め込み musl で静的にリンクした実行ファイルを作る
+（`target/aarch64-linux-musl/release/lapper-server`。共有ライブラリに頼らないので、OS の版によらず動く）。
+Apple シリコンの Mac や aarch64 の Linux では速い（2 分ほど）。x86_64 の PC では Docker のエミュレーションで動くので遅い。
 
 ### 新しいセッション
 

@@ -26,3 +26,7 @@ ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
 tokio = { version = "1.54.1", features = ["test-util"] }
 http-body-util = "0.1.5"
 tower = { version = "0.5.3", features = ["util"] }
+
+[features]
+# 画面のファイル（web/dist）を実行ファイルに埋め込む。先に web/ で `pnpm build` しておく
+embed-web = []

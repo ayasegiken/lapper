@@ -11,7 +11,8 @@
 //! - [`passcode`] は書き込みの API を守る運営パスコード
 //! - [`setup`] は画面やコマンドで決めるセッションの設定から、計測ロジックの設定を作る
 //! - [`hub`] はメモリー上のセッションと、結果の計算・配信
-//! - [`api`] は HTTP の API と、画面のファイルの配信
+//! - [`api`] は HTTP の API
+//! - [`web`] は画面のファイルの配信（実行ファイルへの埋め込みも）
 //! - [`feed`] はシミュレーターで生成したセッションを、実際の時間の流れで流し込む
 //! - [`link`] は計測ボックスからの入力（TCP）
 
@@ -28,6 +29,7 @@ pub mod practice;
 pub mod setup;
 pub mod store;
 pub mod types;
+pub mod web;
 
 pub use error::{Error, Result};
 pub use hub::Hub;

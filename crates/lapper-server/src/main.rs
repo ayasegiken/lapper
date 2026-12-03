@@ -6,6 +6,7 @@ use std::time::Duration;
 use lapper_core::{Config, Micros, Mode, SECOND};
 use lapper_protocol::inputs::MAX_INTERMEDIATES;
 use lapper_server::types::{NewSession, SessionSetup};
+use lapper_server::web::WebFiles;
 use lapper_server::{Hub, Store, api, backup, feed, link, setup};
 use lapper_sim::{Faults, PRESETS, Scenario, generate};
 
@@ -19,7 +20,8 @@ options:
                      0: never). Upgrading an older database always backs
                      it up first.
   --listen ADDR      address to listen on (default: 0.0.0.0:3000)
-  --web DIR          built web pages to serve (default: web/dist)
+  --web DIR          built web pages to serve (default: the pages built
+                     into this program, or web/dist if none are)
   --reset-passcode   forget the operator passcode; the next operator
                      screen opened sets a new one
   --box ADDR         accept timing boxes over TCP (e.g. 0.0.0.0:4000);
@@ -54,7 +56,7 @@ struct Args {
     db: PathBuf,
     backup_every: u64,
     listen: String,
-    web: PathBuf,
+    web: Option<PathBuf>,
     box_addr: Option<String>,
     reset_passcode: bool,
     new_session: Option<String>,
@@ -76,7 +78,7 @@ fn parse_args() -> Result<Args, String> {
         db: "lapper.db".into(),
         backup_every: 10,
         listen: "0.0.0.0:3000".into(),
-        web: "web/dist".into(),
+        web: None,
         box_addr: None,
         reset_passcode: false,
         new_session: None,
@@ -99,7 +101,7 @@ fn parse_args() -> Result<Args, String> {
             "--db" => args.db = value()?.into(),
             "--backup-every" => args.backup_every = number(&value()?)?,
             "--listen" => args.listen = value()?,
-            "--web" => args.web = value()?.into(),
+            "--web" => args.web = Some(value()?.into()),
             "--box" => args.box_addr = Some(value()?),
             "--reset-passcode" => args.reset_passcode = true,
             "--new-session" => args.new_session = Some(value()?),
@@ -273,14 +275,23 @@ async fn run(args: Args) -> Result<(), String> {
         });
     }
 
-    let web = args.web.is_dir().then_some(args.web.as_path());
-    if web.is_none() {
-        eprintln!(
-            "note: {} not found; serving the API only (build the pages with `pnpm build` in web/)",
-            args.web.display()
-        );
-    }
-    let app = api::router(hub, web);
+    // --web がなければ、埋め込んだ画面（embed-web でビルドしたとき）か、web/dist
+    let web = match (args.web, WebFiles::embedded()) {
+        (None, Some(embedded)) => Some(embedded),
+        (dir, _) => {
+            let dir = dir.unwrap_or_else(|| "web/dist".into());
+            if dir.is_dir() {
+                Some(WebFiles::Dir(dir))
+            } else {
+                eprintln!(
+                    "note: {} not found; serving the API only (build the pages with `pnpm build` in web/)",
+                    dir.display()
+                );
+                None
+            }
+        }
+    };
+    let app = api::router(hub, web.as_ref());
     let listener = tokio::net::TcpListener::bind(&args.listen)
         .await
         .map_err(|e| format!("cannot listen on {}: {e}", args.listen))?;

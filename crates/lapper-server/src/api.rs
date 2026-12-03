@@ -37,7 +37,6 @@
 //! | GET | `/api/sessions/{id}/stream` | 計算結果の SSE。接続時と、結果が変わるたびに `snapshot` イベントを、[`HEARTBEAT`] ごとに `heartbeat` イベントを送る |
 
 use std::convert::Infallible;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,8 +50,6 @@ use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::{IntervalStream, WatchStream};
-use tower_http::services::{ServeDir, ServeFile};
-use tower_http::set_header::SetResponseHeader;
 
 use crate::error::{Error, Result};
 use crate::hub::Hub;
@@ -67,6 +64,7 @@ use crate::types::{
     SessionSetup, SetEntries, SetHidden, SetMinSegment, SetNotice, SetOpenSession, SetPasscode,
     ShareTarget, Snapshot,
 };
+use crate::web::WebFiles;
 
 /// SSE の `heartbeat` イベントの間隔。画面は、これの数回分届かなければサーバーとつながっていないとみなす。
 pub const HEARTBEAT: Duration = Duration::from_secs(2);
@@ -84,8 +82,8 @@ pub struct Operator {
     pub signature: Option<Signature>,
 }
 
-/// API のルーター。`web_dir` を渡すと、それ以外のパスでは画面のファイルを配る。
-pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
+/// API のルーター。`web` を渡すと、それ以外のパスでは画面のファイルを配る。
+pub fn router(hub: Arc<Hub>, web: Option<&WebFiles>) -> Router {
     let api = Router::new()
         .route("/operator", get(operator_status))
         .route("/operator/passcode", put(set_passcode))
@@ -119,17 +117,8 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
             require_operator,
         ));
     let app = Router::new().nest("/api", api).with_state(hub);
-    match web_dir {
-        Some(dir) => {
-            let files = ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html")));
-            // サーバーを更新したときに古い画面が残らないよう、ブラウザーに毎回確認させる（変わっていなければ 304）
-            let files = SetResponseHeader::overriding(
-                files,
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("no-cache"),
-            );
-            app.fallback_service(files)
-        }
+    match web {
+        Some(web) => web.serve(app),
         None => app,
     }
 }

@@ -56,6 +56,7 @@ cargo run --release -p lapper-server -- --simulate busy --speed 5
 ```
 
 ブラウザーで http://localhost:3000 を開きます（運営の画面は http://localhost:3000/#operate）。詳しくは [docs/server.md](docs/server.md) を参照してください。
+画面を実行ファイルに埋め込む方法と、ラズパイ（aarch64 の Linux）向けのビルド（`scripts/build-aarch64.sh`）も、そこにあります。
 保存するたびに反映させながら開発するときの手順は、[docs/server.md](docs/server.md) の「開発」にあります。
 
 ### 仮想の計測ボックス
