@@ -13,6 +13,7 @@
   import CourseView from './lib/CourseView.svelte'
   import { carNumbers } from './lib/car.svelte'
   import RegisterView from './lib/RegisterView.svelte'
+  import BoardView from './lib/BoardView.svelte'
   import { registrations } from './lib/registrations.svelte'
 
   // 見る人向けの画面のタブ。運営の画面は `#operate`（見る人向けの画面からはリンクしない）
@@ -23,6 +24,8 @@
     { hash: '#standings', label: '順位' },
   ]
   const OPERATE = '#operate'
+  /** 会場の大きな画面（スタート用とゴール用）。タブや見出しは出さない（見る人向けの画面からはリンクしない）。 */
+  const BOARDS: Record<string, 'start' | 'goal'> = { '#board-start': 'start', '#board-goal': 'goal' }
   /**
    * 参加者の自己登録と本人の申告（練習会で受け付けている間か、この端末に自分の車があればタブを出す。貼り出す QR コードはここを開く）。
    * 自分の車があれば（本人の申告だけを受け付けていても）「自分の車」、なければ「参加登録」と出す。
@@ -169,6 +172,14 @@
     {notice}
     onSessionsChanged={loadSessions}
   />
+{:else if BOARDS[hash]}
+  {#if snapshot}
+    <BoardView {snapshot} kind={BOARDS[hash]} connected={connection === 'open'} />
+  {:else}
+    <p class="message board-message">
+      {loadError ? 'サーバーに接続できません' : open === null ? '表示できるセッションはありません' : '読み込んでいます…'}
+    </p>
+  {/if}
 {:else}
   <header>
     <h1>lapper</h1>
@@ -311,5 +322,11 @@
   }
   .message {
     color: var(--muted);
+  }
+  .board-message {
+    margin: 0;
+    padding: 10vh 4vw;
+    font-size: min(5vw, 8vh);
+    text-align: center;
   }
 </style>

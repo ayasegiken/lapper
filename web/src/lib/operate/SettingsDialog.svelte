@@ -460,6 +460,12 @@
       <section>
         <h3>ほかの画面を見る</h3>
         <p><a href="#queue" target="_blank" rel="noopener">見る人向けの画面（出走待ち、タイム表）</a>（新しいタブで開きます）</p>
+        <p>
+          会場の大きな画面:
+          <a href="#board-start" target="_blank" rel="noopener">スタート用</a>（直近の結果と、次に走る 3 台）、
+          <a href="#board-goal" target="_blank" rel="noopener">ゴール用</a>（直近の結果を大きく）。
+          テレビやモニターにつないだ端末で開き、ブラウザーを全画面にしてください。
+        </p>
       </section>
     </div>
   {/if}
