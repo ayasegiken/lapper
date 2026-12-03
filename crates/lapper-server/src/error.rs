@@ -10,6 +10,8 @@ pub enum Error {
     Conflict(String),
     /// 運営パスコードがない、または違う。
     Unauthorized(String),
+    /// 外のサービス（Cloudflare）が断った、またはつながらない。理由は運営の画面に出す。
+    Upstream(String),
     /// サーバーの中の問題（乱数が作れないなど）。
     Internal(String),
     /// データベースの形式の版が、このサーバーと合わない。
@@ -27,6 +29,7 @@ impl fmt::Display for Error {
             Error::BadRequest(message) => write!(f, "bad request: {message}"),
             Error::Conflict(message) => write!(f, "conflict: {message}"),
             Error::Unauthorized(message) => write!(f, "unauthorized: {message}"),
+            Error::Upstream(message) => write!(f, "upstream: {message}"),
             Error::Internal(message) => write!(f, "internal error: {message}"),
             Error::DbVersion(version) => write!(
                 f,

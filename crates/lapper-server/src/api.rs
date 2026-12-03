@@ -34,6 +34,12 @@
 //! | GET | `/api/share` | 結果の共有先（[`ShareTarget`]）。読むのにも運営パスコードが要る（共有先の URL を知った人は、そこに書き込めるため） |
 //! | PUT | `/api/share` | 結果の共有先を決める・なくす（[`ShareTarget`] → [`ShareTarget`]） |
 //! | PUT | `/api/notice` | 見る人向けの画面へのお知らせを出す・消す（[`SetNotice`] → [`Notice`] か `null`）。1 つまでで、出すと前のものを上書きする |
+//! | GET | `/api/relay` | インターネットの中継の様子（[`RelayStatus`]）。読むのにも運営パスコードが要る |
+//! | PUT | `/api/relay` | 中継につなぐか、会場の Wi-Fi の案内を変える（[`SetRelay`] → [`RelayStatus`]）。置く前につなぐのは 400 |
+//! | DELETE | `/api/relay` | 中継の設定（トークンを含む）をすべて忘れる。置いた Worker は Cloudflare に残る |
+//! | PUT | `/api/relay/token` | Cloudflare の API トークンを覚える・忘れる（[`SetRelayToken`] → [`Account`] の配列）。覚える前に使えるか確かめる |
+//! | GET | `/api/relay/accounts` | 覚えたトークンで使えるアカウント（[`Account`] の配列）。運営パスコードが要る |
+//! | POST | `/api/relay/deploy` | 中継を置く・置き直す（[`DeployRelay`] → [`RelayStatus`]）。置いたら中継につなぐ。Cloudflare が断ったら 502 か 400 |
 //! | GET | `/api/sessions/{id}/stream` | 計算結果の SSE。接続時と、結果が変わるたびに `snapshot` イベントを、[`HEARTBEAT`] ごとに `heartbeat` イベントを送る |
 
 use std::convert::Infallible;
@@ -51,6 +57,7 @@ use axum::{Extension, Json, Router};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::{IntervalStream, WatchStream};
 
+use crate::cloudflare::{self, Account, Cloudflare};
 use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::passcode::Signature;
@@ -58,6 +65,7 @@ use crate::practice::{
     EditRegistration, NewRegistration, Practice, PracticeSettings, Registered, SelfReport,
     SetWithdrawn,
 };
+use crate::relay::{self, DeployRelay, RelayStatus, SetRelay, SetRelayToken};
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry, Heartbeat,
     NewCarNumber, NewSession, Notice, OpenSession, OperatorStatus, SessionExport, SessionInfo,
@@ -105,6 +113,10 @@ pub fn router(hub: Arc<Hub>, web: Option<&WebFiles>) -> Router {
         .route("/open-session", get(get_open_session).put(set_open_session))
         .route("/notice", put(set_notice))
         .route("/share", get(get_share_target).put(set_share_target))
+        .route("/relay", get(get_relay).put(set_relay).delete(forget_relay))
+        .route("/relay/token", put(set_relay_token))
+        .route("/relay/accounts", get(relay_accounts))
+        .route("/relay/deploy", post(deploy_relay))
         .route("/sessions/{id}/events", post(append_events))
         .route("/sessions/{id}/clock", post(set_clock))
         .route("/sessions/{id}/entries", put(set_entries))
@@ -116,7 +128,10 @@ pub fn router(hub: Arc<Hub>, web: Option<&WebFiles>) -> Router {
             hub.clone(),
             require_operator,
         ));
-    let app = Router::new().nest("/api", api).with_state(hub);
+    let app = Router::new()
+        .nest("/api", api)
+        .layer(Extension(Pages(web.cloned())))
+        .with_state(hub);
     match web {
         Some(web) => web.serve(app),
         None => app,
@@ -204,7 +219,8 @@ async fn require_operator(State(hub): State<Arc<Hub>>, request: Request, next: N
 }
 
 /// 参加者の自己登録のパス（`/sessions/{id}/registrations` と、その下の 1 つ）か、本人の申告のパスか。
-fn is_participant(path: &str) -> bool {
+/// 中継（[`crate::relay`]）が通すのも、これだけ。
+pub(crate) fn is_participant(path: &str) -> bool {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let parts = match parts.first() {
         Some(&"api") => &parts[1..],
@@ -444,6 +460,171 @@ async fn set_share_target(
     }))
 }
 
+/// 配る画面のファイル（中継に置くもの）。
+#[derive(Clone)]
+struct Pages(Option<WebFiles>);
+
+/// 中継を置いている途中（同時に 2 回置かない）。
+static DEPLOYING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// 運営の要求でなければ断る（読むのにも運営パスコードが要るもの）。
+async fn operator_only(hub: &Hub, operator: &Option<Extension<Operator>>) -> Result<()> {
+    if operator.is_none() {
+        hub.authorize(None).await?;
+    }
+    Ok(())
+}
+
+/// 置く画面のファイル（中継のプログラムを含む）。
+fn page_files(pages: &Pages) -> Result<Vec<(String, std::borrow::Cow<'static, [u8]>)>> {
+    let Some(web) = &pages.0 else {
+        return Err(Error::BadRequest(
+            "the web pages are not built; build them with `pnpm build` in web/".into(),
+        ));
+    };
+    web.files()
+        .map_err(|e| Error::Internal(format!("cannot read the web pages: {e}")))
+}
+
+fn relay_status(hub: &Hub, pages: &Pages) -> RelayStatus {
+    let settings = hub.relay_settings();
+    let build = page_files(pages).ok().map(|files| relay::build_id(&files));
+    RelayStatus {
+        token_set: settings.token.is_some(),
+        account_id: settings.account_id,
+        url: settings.url,
+        deployed_at: settings.deployed_at,
+        outdated: settings.deployed_build.is_some()
+            && build.is_some()
+            && settings.deployed_build != build,
+        enabled: settings.enabled,
+        venue: settings.venue,
+        link: hub.relay_link(),
+    }
+}
+
+async fn get_relay(
+    State(hub): State<Arc<Hub>>,
+    Extension(pages): Extension<Pages>,
+    operator: Option<Extension<Operator>>,
+) -> Result<Json<RelayStatus>> {
+    operator_only(&hub, &operator).await?;
+    Ok(Json(relay_status(&hub, &pages)))
+}
+
+async fn set_relay(
+    State(hub): State<Arc<Hub>>,
+    Extension(pages): Extension<Pages>,
+    Json(body): Json<SetRelay>,
+) -> Result<Json<RelayStatus>> {
+    let venue = relay::clean_venue(body.venue)?;
+    hub.update_relay(|settings| {
+        if body.enabled && settings.url.is_none() {
+            return Err(Error::BadRequest("the relay is not deployed".into()));
+        }
+        settings.enabled = body.enabled;
+        settings.venue = venue;
+        Ok(())
+    })?;
+    Ok(Json(relay_status(&hub, &pages)))
+}
+
+async fn forget_relay(State(hub): State<Arc<Hub>>) -> Result<StatusCode> {
+    hub.update_relay(|settings| {
+        *settings = Default::default();
+        Ok(())
+    })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_relay_token(
+    State(hub): State<Arc<Hub>>,
+    Json(body): Json<SetRelayToken>,
+) -> Result<Json<Vec<Account>>> {
+    let Some(token) = body.token else {
+        hub.update_relay(|settings| {
+            settings.token = None;
+            Ok(())
+        })?;
+        return Ok(Json(Vec::new()));
+    };
+    let token = relay::clean_token(&token)?;
+    let accounts = Cloudflare::new(&token)?.accounts().await?;
+    hub.update_relay(|settings| {
+        settings.token = Some(token);
+        Ok(())
+    })?;
+    Ok(Json(accounts))
+}
+
+async fn relay_accounts(
+    State(hub): State<Arc<Hub>>,
+    operator: Option<Extension<Operator>>,
+) -> Result<Json<Vec<Account>>> {
+    operator_only(&hub, &operator).await?;
+    let Some(token) = hub.relay_settings().token else {
+        return Err(Error::BadRequest("no Cloudflare token".into()));
+    };
+    Ok(Json(Cloudflare::new(&token)?.accounts().await?))
+}
+
+async fn deploy_relay(
+    State(hub): State<Arc<Hub>>,
+    Extension(pages): Extension<Pages>,
+    Json(body): Json<DeployRelay>,
+) -> Result<Json<RelayStatus>> {
+    let Ok(_deploying) = DEPLOYING.try_lock() else {
+        return Err(Error::Conflict("the relay is being deployed".into()));
+    };
+    let settings = hub.relay_settings();
+    let Some(token) = settings.token else {
+        return Err(Error::BadRequest("no Cloudflare token".into()));
+    };
+    if body.account_id.is_empty() || !body.account_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(Error::BadRequest("bad account ID".into()));
+    }
+    let files = page_files(&pages)?;
+    let Some(worker) = files
+        .iter()
+        .find(|(path, _)| path == cloudflare::WORKER_PATH)
+        .map(|(_, bytes)| bytes.as_ref())
+    else {
+        return Err(Error::BadRequest(
+            "the relay program is not built; build the pages with `pnpm build` in web/".into(),
+        ));
+    };
+    let assets: Vec<(String, &[u8])> = files
+        .iter()
+        .filter(|(path, _)| path != cloudflare::WORKER_PATH)
+        .map(|(path, bytes)| (path.clone(), bytes.as_ref()))
+        .collect();
+    // 同じアカウントに置き直すなら、合言葉はそのまま（つながっている lapper を切らない）
+    let secret = match (&settings.secret, &settings.account_id) {
+        (Some(secret), Some(account)) if *account == body.account_id => secret.clone(),
+        _ => crate::hub::random_hex(32)?,
+    };
+    let url = Cloudflare::new(&token)?
+        .deploy(&cloudflare::Deployment {
+            account: &body.account_id,
+            script: relay::SCRIPT,
+            assets: &assets,
+            worker,
+            secret: &secret,
+        })
+        .await?;
+    let build = relay::build_id(&files);
+    hub.update_relay(|settings| {
+        settings.account_id = Some(body.account_id.clone());
+        settings.url = Some(url);
+        settings.secret = Some(secret);
+        settings.deployed_at = Some(crate::hub::unix_millis());
+        settings.deployed_build = Some(build);
+        settings.enabled = true;
+        Ok(())
+    })?;
+    Ok(Json(relay_status(&hub, &pages)))
+}
+
 async fn append_events(
     State(hub): State<Arc<Hub>>,
     UrlPath(id): UrlPath<i64>,
@@ -531,6 +712,7 @@ impl IntoResponse for Error {
             Error::BadRequest(_) => StatusCode::BAD_REQUEST,
             Error::Conflict(_) => StatusCode::CONFLICT,
             Error::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            Error::Upstream(_) => StatusCode::BAD_GATEWAY,
             Error::DbVersion(_) | Error::Db(_) | Error::Json(_) | Error::Internal(_) => {
                 // 内部の詳細（データベースや JSON のエラー）は応答に入れず、サーバーのログにだけ出す
                 eprintln!("internal error: {self}");

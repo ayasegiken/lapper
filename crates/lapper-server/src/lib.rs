@@ -13,12 +13,14 @@
 //! - [`hub`] はメモリー上のセッションと、結果の計算・配信
 //! - [`api`] は HTTP の API
 //! - [`web`] は画面のファイルの配信（実行ファイルへの埋め込みも）
+//! - [`relay`] はインターネットの中継（Cloudflare Workers）とのつながり、[`cloudflare`] は中継を置く API
 //! - [`feed`] はシミュレーターで生成したセッションを、実際の時間の流れで流し込む
 //! - [`link`] は計測ボックスからの入力（TCP）
 
 pub mod api;
 pub mod autoqueue;
 pub mod backup;
+pub mod cloudflare;
 pub mod error;
 pub mod feed;
 pub mod hub;
@@ -26,6 +28,7 @@ pub mod link;
 pub mod numbers;
 pub mod passcode;
 pub mod practice;
+pub mod relay;
 pub mod setup;
 pub mod store;
 pub mod types;

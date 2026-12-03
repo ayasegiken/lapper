@@ -16,6 +16,7 @@ use crate::error::{Error, Result};
 use crate::numbers::CarNumbers;
 use crate::passcode::Passcode;
 use crate::practice::{PracticeState, SELF_SOURCE, Withdrawn};
+use crate::relay::RelaySettings;
 use crate::types::{
     EXPORT_FORMAT, EXPORT_VERSION, Entry, ExportedEvent, Notice, NumberedEvent, SessionExport,
     SessionInfo,
@@ -48,7 +49,7 @@ pub struct Loaded {
 /// - 9: 消したセッションの ID と、結果の共有先を足した（1〜8 からは、7 への移り方に表を足すだけ）
 /// - 10: 練習会の設定（自己登録とフルオート）と、自己登録した車を足した（1〜9 からは、7 への移り方に表を足すだけ）
 /// - 11: 今日はもう走らない車を足した（1〜10 からは、7 への移り方に表を足すだけ）
-pub const VERSION: i64 = 11;
+pub const VERSION: i64 = 12;
 
 /// 版 7 でなくしたイベント（セッションの終了と開き直し）を置き換える SQL の条件と式。ログの位置（連番）と送り手の番号を
 /// 変えないよう、消さずに同じ時刻の `Resume` にする（中断していなければ何もしない。中断していれば、終了と同じく中断を
@@ -139,6 +140,10 @@ CREATE TABLE IF NOT EXISTS registrations (
     car        INTEGER NOT NULL, -- 参加者が自己登録した車
     token_hash TEXT    NOT NULL, -- 登録した端末に渡した合言葉の SHA-256（16 進）
     PRIMARY KEY (session_id, car)
+);
+CREATE TABLE IF NOT EXISTS relay (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), -- 1 行だけ（決めていなければ行がない）
+    settings  TEXT    NOT NULL -- crate::relay::RelaySettings の JSON（Cloudflare の API トークンを含む）
 );
 CREATE TABLE IF NOT EXISTS withdrawn (
     session_id    INTEGER NOT NULL REFERENCES sessions (id),
@@ -606,6 +611,28 @@ impl Store {
             )?,
             None => self.conn.execute("DELETE FROM share_target", [])?,
         };
+        Ok(())
+    }
+
+    /// インターネットの中継の設定。決めていなければ既定のもの。
+    pub fn relay(&self) -> Result<RelaySettings> {
+        let json: Option<String> = self
+            .conn
+            .query_row("SELECT settings FROM relay", [], |row| row.get(0))
+            .optional()?;
+        Ok(match json {
+            Some(json) => serde_json::from_str(&json)?,
+            None => RelaySettings::default(),
+        })
+    }
+
+    /// インターネットの中継の設定を保存する。
+    pub fn set_relay(&self, settings: &RelaySettings) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO relay (singleton, settings) VALUES (1, ?1)
+             ON CONFLICT (singleton) DO UPDATE SET settings = excluded.settings",
+            [serde_json::to_string(settings)?],
+        )?;
         Ok(())
     }
 

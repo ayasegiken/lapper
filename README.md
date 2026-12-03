@@ -19,6 +19,7 @@ A lap timing system for time trial motorsports such as dirt trial and gymkhana (
 計測ロジックの詳細は [docs/timing-logic.md](docs/timing-logic.md)、サーバーと画面は [docs/server.md](docs/server.md)、
 計測ボックスとのやり取りは [docs/box-protocol.md](docs/box-protocol.md) を参照してください。
 結果を Google スプレッドシートで共有する手順は [docs/share-google-sheets.md](docs/share-google-sheets.md) にあります。
+会場の外やモバイル回線の人にも見てもらうためのインターネットの中継（Cloudflare Workers）は [docs/relay.md](docs/relay.md) にあります。
 
 ## 使い方
 

@@ -1,6 +1,22 @@
 // サーバーが断った理由（英語）を、画面に出す日本語にする。知らない理由は、そのまま出す。
 
 const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
+  [/^relay: the venue is not connected$/, () => '会場とつながっていません。少し待ってから、もう一度押してください'],
+  [/^relay: the venue did not answer$/, () => '会場から返事がありません。少し待ってから、もう一度押してください'],
+  [/^relay: too many requests$/, () => '短い間に送りすぎました。少し待ってから、もう一度押してください'],
+  [/^relay: not available through the relay$/, () => 'インターネットの中継からはできません'],
+  [/the Cloudflare token looks wrong/, () => 'トークンの形が違います（コピーしたときに欠けていないか確かめてください）'],
+  [/Cloudflare refused the token: (.+)$/, (why) => `Cloudflare がトークンを受け付けませんでした（${why}）`],
+  [/the Cloudflare token cannot see any account/, () => 'このトークンで使えるアカウントがありません'],
+  [/^upstream: cannot reach Cloudflare: (.+)$/, (why) => `Cloudflare につながりません。このサーバーがインターネットにつながっているか確かめてください（${why}）`],
+  [/^upstream: Cloudflare: (.+)$/, (why) => `Cloudflare が断りました（${why}）`],
+  [/^upstream: (.+)$/, (why) => `Cloudflare とのやり取りがうまくいきませんでした（${why}）`],
+  [/no Cloudflare token/, () => '先に Cloudflare の API トークンを入れてください'],
+  [/the relay is not deployed/, () => '先に中継を置いてください'],
+  [/the relay is being deployed/, () => 'ほかの端末が中継を置いています。終わってからもう一度押してください'],
+  [/the relay program is not built|the web pages are not built/, () => '画面のファイルがないので置けません（web/ で pnpm build をしてください）'],
+  [/the Wi-Fi guide must be at most (\d+) characters/, (max) => `Wi-Fi の案内は、それぞれ ${max} 文字までです`],
+  [/the LAN URL must start with http:\/\//, () => '会場の Wi-Fi での住所は http:// で始まる形で入れてください'],
   [
     /^conflict: cars stopped by the suspension have not been requeued or reported off: (.+)$/,
     (cars) => `中断で止まった車（${cars}）の再出走の処理が終わっていません`,

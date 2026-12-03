@@ -8,6 +8,7 @@
     セッションは明示的に開いたときだけ開く（作っただけでは開かない）。
   - お知らせ: 見る人向けの画面へのお知らせ（1 つまで。出すと前のものを上書きする）。
   - 練習会の設定: 参加者の自己登録、フルオート、最小区間タイム。練習会モードのセッションを開いているときだけタブを出す。
+  - インターネット中継: Cloudflare Workers に中継を置き、つなぐ・止める。会場の Wi-Fi の案内（[`RelayPanel`]）。
   - セキュリティ: 運営パスコード（覚えている端末では表示できる。変える、この端末で忘れる）。
   - 画面の設定: 列の配置（列の数、各列の行の数と出すもの、幅の比。この端末に覚える）、ほかの画面へのリンク。
 -->
@@ -22,6 +23,7 @@
   import MinSegmentSettings from './MinSegmentSettings.svelte'
   import SelfRegisterSettings from './SelfRegisterSettings.svelte'
   import SelfReportSettings from './SelfReportSettings.svelte'
+  import RelayPanel from './RelayPanel.svelte'
   import { closeBlocker, closeSession, openSession } from './opening'
   import SessionList from './SessionList.svelte'
   import { importSessionFile, saveSessionFile } from './sessionFile'
@@ -53,7 +55,7 @@
   } = $props()
 
   let dialog: HTMLDialogElement
-  let tab = $state<'session' | 'practice' | 'notice' | 'security' | 'screen'>('session')
+  let tab = $state<'session' | 'practice' | 'notice' | 'relay' | 'security' | 'screen'>('session')
   /** 練習会モードのセッションを開いているか（「練習会の設定」のタブを出す）。 */
   let practice = $derived(session !== null && snapshot !== null && session.config.mode === 'Auto')
   // 開いている間にセッションを閉じた（または大会モードのセッションに変わった）ら、出せなくなったタブから戻す
@@ -213,6 +215,14 @@
     <button
       type="button"
       role="tab"
+      aria-selected={tab === 'relay'}
+      aria-controls="settings-relay"
+      class:active={tab === 'relay'}
+      onclick={() => (tab = 'relay')}>インターネット中継</button
+    >
+    <button
+      type="button"
+      role="tab"
       aria-selected={tab === 'security'}
       aria-controls="settings-security"
       class:active={tab === 'security'}
@@ -323,6 +333,10 @@
         <h3>最小区間タイム</h3>
         <MinSegmentSettings {session} onChanged={onSessionsChanged} />
       </section>
+    </div>
+  {:else if tab === 'relay'}
+    <div id="settings-relay" role="tabpanel">
+      <RelayPanel active={open && tab === 'relay'} />
     </div>
   {:else if tab === 'security'}
     <div id="settings-security" role="tabpanel">

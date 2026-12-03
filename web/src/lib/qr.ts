@@ -1,4 +1,6 @@
 // 会場に貼る QR コードの画像（リザルトの「共有」）。見る人向けの画面の URL と、会場の Wi-Fi に入るための QR を 1 枚にする。
+// インターネットの中継があれば、中継の住所の QR（スマートフォンの回線で見る）を上に大きく、会場の Wi-Fi で見るための
+// 2 つ（Wi-Fi と、会場の Wi-Fi での住所）を下に並べる。
 //
 // - QR コードの中の文字は UTF-8（Wi-Fi の名前に日本語が入っていても読めるように）。
 // - Wi-Fi の QR は、スマートフォンのカメラで読むとそのまま接続できる形式（`WIFI:T:WPA;S:名前;P:パスワード;;`）。
@@ -59,6 +61,14 @@ export interface Poster {
   wifi: Wifi | null
   /** URL が参加登録のページ（練習会で自己登録を受け付けている間）なら `true`。見出しをそれに合わせる。 */
   register?: boolean
+  /** インターネットの中継の住所（`url` と同じページ。なければ `null`）。 */
+  relayUrl?: string | null
+}
+
+/** 画像の 1 段（見出しと、横に並べる 1〜2 個の QR）。 */
+interface Step {
+  label: string
+  codes: { qr: string; lines: string[] }[]
 }
 
 /** 貼り出す画像を描く。 */
@@ -77,43 +87,65 @@ export function drawPoster(poster: Poster): HTMLCanvasElement {
   y = text(ctx, poster.title || (poster.register ? '参加登録はこちら' : 'タイムはこちら'), 64, 'bold', y, WIDTH - 160) + 24
   y = text(ctx, 'スマートフォンのカメラで読み取ってください', 36, 'normal', y, WIDTH - 160) + 50
 
-  const steps: { label: string; qr: string; lines: string[] }[] = []
-  if (poster.wifi) {
-    const lines = [`Wi-Fi: ${poster.wifi.ssid}`]
-    if (poster.wifi.security !== 'nopass') lines.push(`パスワード: ${poster.wifi.password}`)
-    steps.push({ label: '① 会場の Wi-Fi につなぐ', qr: wifiText(poster.wifi), lines })
+  const what = poster.register ? '参加登録をする（タイムと順位も見られます）' : 'タイムと順位を見る'
+  const wifiCode = poster.wifi && {
+    qr: wifiText(poster.wifi),
+    lines: [
+      `Wi-Fi: ${poster.wifi.ssid}`,
+      ...(poster.wifi.security !== 'nopass' ? [`パスワード: ${poster.wifi.password}`] : []),
+    ],
   }
-  steps.push({
-    label: `${poster.wifi ? '② ' : ''}${poster.register ? '参加登録をする（タイムと順位も見られます）' : 'タイムと順位を見る'}`,
-    qr: poster.url,
-    lines: [poster.url],
-  })
+  const steps: Step[] = []
+  if (poster.relayUrl) {
+    steps.push({ label: what, codes: [{ qr: poster.relayUrl, lines: [poster.relayUrl] }] })
+    steps.push({
+      label: '会場の Wi-Fi で見る（電波が弱いとき）',
+      codes: [...(wifiCode ? [{ ...wifiCode, lines: ['① つなぐ', ...wifiCode.lines] }] : []), { qr: poster.url, lines: [wifiCode ? '② 開く' : '', poster.url].filter(Boolean) }],
+    })
+  } else {
+    if (wifiCode) steps.push({ label: '① 会場の Wi-Fi につなぐ', codes: [wifiCode] })
+    steps.push({ label: `${wifiCode ? '② ' : ''}${what}`, codes: [{ qr: poster.url, lines: [poster.url] }] })
+  }
 
-  // QR の大きさは、残りの高さを段の数で分け、見出しと下の文と段の間の余白を除いて決める（1 つなら大きく）
+  // QR の大きさは、残りの高さを段の数で分け、見出しと下の文と段の間の余白を除いて決める（1 つなら大きく）。
+  // 横に 2 つ並べる段は、幅を半分ずつにする
   const room = HEIGHT - y - 40
   const per = room / steps.length
-  const lines = Math.max(...steps.map((step) => step.lines.length))
-  const around = LABEL * 1.3 + 20 + 16 + lines * (NOTE * 1.3 + 6) + 60
-  const size = Math.min(steps.length === 1 ? 900 : 560, per - around)
   for (const step of steps) {
-    let top = text(ctx, step.label, LABEL, 'bold', y, WIDTH - 160) + 20
-    drawQr(ctx, qrModules(step.qr), (WIDTH - size) / 2, top, size)
-    top += size + 16
-    for (const line of step.lines) top = text(ctx, line, NOTE, 'normal', top, WIDTH - 120) + 6
+    const lines = Math.max(...step.codes.map((code) => code.lines.length))
+    const around = LABEL * 1.3 + 20 + 16 + lines * (NOTE * 1.3 + 6) + 60
+    const across = step.codes.length
+    const width = (WIDTH - 160 - (across - 1) * 60) / across
+    const size = Math.min(steps.length === 1 ? 900 : 560, per - around, width)
+    const top = text(ctx, step.label, LABEL, 'bold', y, WIDTH - 160) + 20
+    step.codes.forEach((code, i) => {
+      const center = across === 1 ? WIDTH / 2 : 80 + width / 2 + i * (width + 60)
+      drawQr(ctx, qrModules(code.qr), center - size / 2, top, size)
+      let line = top + size + 16
+      for (const s of code.lines) line = text(ctx, s, NOTE, 'normal', line, across === 1 ? WIDTH - 120 : width, center) + 6
+    })
     y += per
   }
   return canvas
 }
 
-/** 文を中央に書き（幅に収まらなければ縮める）、書いた下端の y を返す。 */
-function text(ctx: CanvasRenderingContext2D, s: string, size: number, weight: string, y: number, max: number): number {
+/** 文を `center` を中心に書き（幅に収まらなければ縮める）、書いた下端の y を返す。 */
+function text(
+  ctx: CanvasRenderingContext2D,
+  s: string,
+  size: number,
+  weight: string,
+  y: number,
+  max: number,
+  center = WIDTH / 2,
+): number {
   let px = size
   ctx.font = `${weight} ${px}px ${FONT}`
   while (ctx.measureText(s).width > max && px > 16) {
     px -= 2
     ctx.font = `${weight} ${px}px ${FONT}`
   }
-  ctx.fillText(s, WIDTH / 2, y)
+  ctx.fillText(s, center, y)
   return y + px * 1.3
 }
 

@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { fetchOpenSession, fetchSessions, subscribe, type ConnectionState } from './lib/api'
+  import { fetchOpenSession, fetchSessions, subscribe, subscribeRelay, type ConnectionState } from './lib/api'
+  import type { Venue } from './lib/bindings/Venue'
+  import { RELAY_META } from './lib/relay'
+  import VenueGuide from './lib/VenueGuide.svelte'
   import type { BoxStatus } from './lib/bindings/BoxStatus'
   import type { Notice } from './lib/bindings/Notice'
   import type { SessionInfo } from './lib/bindings/SessionInfo'
@@ -31,6 +34,13 @@
    * 自分の車があれば（本人の申告だけを受け付けていても）「自分の車」、なければ「参加登録」と出す。
    */
   const REGISTER_HASH = '#register'
+  /**
+   * インターネットの中継（Cloudflare Workers）を通して開いているか（中継が画面に印を入れる）。中継では、結果などを中継の SSE
+   * だけから受け取り（lapper に直接は読みに行かない）、運営の画面は開かない。
+   */
+  const RELAYED = document.querySelector(`meta[name="${RELAY_META}"]`) !== null
+  /** 中継が会場とつながらなくなってから、会場の Wi-Fi の案内を出すまでの時間（ミリ秒）。 */
+  const VENUE_GUIDE_DELAY = 20_000
 
   let sessions = $state<SessionInfo[]>([])
   /**
@@ -66,6 +76,18 @@
   let boxes = $state.raw<BoxStatus[]>([])
   /** 見る人向けの画面へのお知らせ（セッションによらない。なければ `null`）。 */
   let notice = $state.raw<Notice | null>(null)
+  /** 中継: 会場の Wi-Fi の案内（なければ `null`）。 */
+  let venue = $state.raw<Venue | null>(null)
+  /** 中継: 中継が会場とつながらなくなった時刻。つながっていれば `null`。 */
+  let venueLostAt = $state<Date | null>(null)
+  /** 中継: 会場の Wi-Fi の案内を出すか（会場とつながらない時間が続いたら出す。閉じたら、つながり直すまで出さない）。 */
+  let guide = $state(false)
+  let guideClosed = false
+  $effect(() => {
+    if (!venueLostAt || guideClosed) return
+    const timer = setTimeout(() => (guide = true), Math.max(0, venueLostAt.getTime() + VENUE_GUIDE_DELAY - Date.now()))
+    return () => clearTimeout(timer)
+  })
 
   /**
    * 開いているセッションを知る順番。読み直しは送った時、合図は届いた時に番号を取り、使った番号より古い番号の知らせは使わない
@@ -109,6 +131,7 @@
   // 起動時と、その後 5 秒ごとにセッションの一覧と開いているセッションを読み直す
   // （どれも開いていない間は購読がなく、合図が届かないので、開いたことにはこれで気付く）
   $effect(() => {
+    if (RELAYED) return
     loadSessions()
     const timer = setInterval(loadSessions, 5_000)
     return () => clearInterval(timer)
@@ -116,6 +139,7 @@
 
   // 開いているセッションの結果を購読する。ほかのセッションが開くと、前の購読をやめてから新しく購読する
   $effect(() => {
+    if (RELAYED) return
     const id = open
     snapshot = null
     carNumbers.set([])
@@ -153,11 +177,57 @@
       courseClock.reset()
     }
   })
+
+  // 中継: 開いているセッションと結果、お知らせを、中継の SSE だけから受け取る
+  $effect(() => {
+    if (!RELAYED) return
+    let wasOpen = false
+    const unsubscribe = subscribeRelay(
+      (state) => {
+        sessions = state.info ? [state.info] : []
+        open = state.open
+        restartedAt = state.restarted_at
+        notice = state.notice
+        venue = state.venue
+        carNumbers.set(state.snapshot?.numbers ?? [])
+        snapshot = state.snapshot
+        loadError = null
+      },
+      (state) => {
+        if (state === 'open') {
+          lostAt = null
+          wasOpen = true
+        } else if (state === 'reconnecting' && wasOpen) {
+          lostAt = new Date()
+          wasOpen = false
+        }
+        connection = state
+      },
+      (heartbeat) => {
+        courseClock.set(heartbeat.clock)
+        if (heartbeat.venue) {
+          venueLostAt = null
+          guide = false
+          guideClosed = false
+        } else if (!venueLostAt) {
+          venueLostAt = new Date()
+        }
+      },
+    )
+    return () => {
+      unsubscribe()
+      courseClock.reset()
+    }
+  })
 </script>
 
 <svelte:window onhashchange={() => (hash = location.hash || '#queue')} />
 
-{#if hash === OPERATE}
+{#if hash === OPERATE && RELAYED}
+  <p class="message board-message">
+    運営の画面は、インターネットの中継からは開けません。会場の Wi-Fi で、lapper の住所を直接開いてください。
+  </p>
+{:else if hash === OPERATE}
   <OperatorScreen
     {sessions}
     {session}
@@ -174,7 +244,7 @@
   />
 {:else if BOARDS[hash]}
   {#if snapshot}
-    <BoardView {snapshot} kind={BOARDS[hash]} connected={connection === 'open'} />
+    <BoardView {snapshot} kind={BOARDS[hash]} connected={connection === 'open' && venueLostAt === null} />
   {:else}
     <p class="message board-message">
       {loadError ? 'サーバーに接続できません' : open === null ? '表示できるセッションはありません' : '読み込んでいます…'}
@@ -198,6 +268,20 @@
     <p class="lost" role="alert">
       サーバーとつながっていません（{lostAt.toLocaleTimeString()} から）。表示は古いままです。
     </p>
+  {:else if venueLostAt}
+    <p class="lost" role="alert">
+      会場とつながっていません（{venueLostAt.toLocaleTimeString()} から）。表示は古いままです。
+      {#if venue && !guide}<button type="button" class="link" onclick={() => (guide = true)}>会場の Wi-Fi で見る</button>{/if}
+    </p>
+  {/if}
+  {#if guide && venue}
+    <VenueGuide
+      {venue}
+      onclose={() => {
+        guide = false
+        guideClosed = true
+      }}
+    />
   {/if}
   {#if notice}
     <p class="notice" role="status">{notice.text}</p>
@@ -289,6 +373,16 @@
     font-weight: bold;
     color: var(--warn);
     background: var(--warn-surface);
+  }
+  .lost .link {
+    margin-left: 0.5rem;
+    padding: 0;
+    border: none;
+    font: inherit;
+    color: inherit;
+    text-decoration: underline;
+    background: none;
+    cursor: pointer;
   }
   .connection {
     margin-left: auto;

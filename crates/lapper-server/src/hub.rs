@@ -27,6 +27,7 @@ use crate::practice::{
     self, EditRegistration, MAX_SELF_HEAT, NewRegistration, Numbering, Practice, PracticeSettings,
     PracticeState, Registered, SELF_SOURCE, SelfReport, SetWithdrawn,
 };
+use crate::relay::{LinkState, RelayLink, RelaySettings};
 use crate::setup;
 use crate::store::{Loaded, Store};
 use crate::types::{
@@ -75,6 +76,12 @@ pub struct Hub {
     notice: RwLock<Option<Notice>>,
     /// 結果の共有先の URL（[`crate::types::ShareTarget`]）。保存する。
     share_target: RwLock<Option<String>>,
+    /// インターネットの中継の設定（[`crate::relay`]）。保存する。
+    relay: RwLock<RelaySettings>,
+    /// 中継の設定を変えたことの知らせ（中継につなぐタスクが待つ）。
+    relay_changed: watch::Sender<()>,
+    /// 中継とのつながり。
+    relay_link: Mutex<RelayLink>,
 }
 
 /// 計測ボックスの接続。
@@ -90,7 +97,7 @@ struct BoxLink {
 const FAILED_PASSCODE_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// `bytes` バイトの乱数を 16 進にする。
-fn random_hex(bytes: usize) -> Result<String> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String> {
     let mut buf = vec![0u8; bytes];
     getrandom::fill(&mut buf)
         .map_err(|e| Error::Internal(format!("cannot make random bytes: {e}")))?;
@@ -165,6 +172,7 @@ impl Hub {
         let open = store.open_session()?.filter(|id| sessions.contains_key(id));
         let notice = store.notice()?;
         let share_target = store.share_target()?;
+        let relay = store.relay()?;
         let hub = Hub {
             store: Mutex::new(store),
             sessions: RwLock::new(sessions),
@@ -180,6 +188,9 @@ impl Hub {
             next_box_link: AtomicU64::new(1),
             notice: RwLock::new(notice),
             share_target: RwLock::new(share_target),
+            relay: RwLock::new(relay),
+            relay_changed: watch::Sender::new(()),
+            relay_link: Mutex::new(RelayLink::default()),
         };
         if let Some(id) = open {
             hub.suspend_on_start(id)?;
@@ -716,6 +727,54 @@ impl Hub {
             .set_share_target(url.as_deref())?;
         *current = url.clone();
         Ok(url)
+    }
+
+    /// インターネットの中継の設定。
+    pub fn relay_settings(&self) -> RelaySettings {
+        self.relay.read().unwrap().clone()
+    }
+
+    /// 中継の設定を変えて保存し、中継につなぐタスクに知らせる。`change` が断れば、何も変えない。
+    pub fn update_relay(
+        &self,
+        change: impl FnOnce(&mut RelaySettings) -> Result<()>,
+    ) -> Result<RelaySettings> {
+        let mut current = self.relay.write().unwrap();
+        let mut next = current.clone();
+        change(&mut next)?;
+        self.store.lock().unwrap().set_relay(&next)?;
+        *current = next.clone();
+        drop(current);
+        self.relay_changed.send_replace(());
+        Ok(next)
+    }
+
+    /// 中継の設定を変えたことの知らせを受ける。
+    pub fn watch_relay(&self) -> watch::Receiver<()> {
+        self.relay_changed.subscribe()
+    }
+
+    /// 中継とのつながり。
+    pub fn relay_link(&self) -> RelayLink {
+        self.relay_link.lock().unwrap().clone()
+    }
+
+    /// 中継とのつながりの様子を変える。`error` は、つなげなかった・切れた理由（なければ前の理由を消す）。
+    pub fn set_relay_link(&self, state: LinkState, error: Option<String>) {
+        let mut link = self.relay_link.lock().unwrap();
+        if link.state != state {
+            link.since = unix_millis();
+            link.viewers = 0;
+        }
+        link.state = state;
+        if error.is_some() || state != LinkState::Connecting {
+            link.error = error;
+        }
+    }
+
+    /// 中継の画面を見ている人の数。
+    pub fn set_relay_viewers(&self, count: u32) {
+        self.relay_link.lock().unwrap().viewers = count;
     }
 
     /// セッションを開く（`Some`）か、開いているセッションを閉じる（`None`）。
@@ -1863,7 +1922,7 @@ fn check_export(export: &SessionExport) -> Result<()> {
     Ok(())
 }
 
-fn unix_millis() -> i64 {
+pub(crate) fn unix_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)

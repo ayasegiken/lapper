@@ -4,8 +4,11 @@
     練習会で参加者の自己登録を受け付けている間は、参加登録のページ（`#register`）の URL にする（登録した後、そのままタイムと順位も見られる）。
   - URL はこの画面を開いている住所から作る。`localhost` などで開いていると、ほかの端末からは開けないので知らせる（直して使える）。
   - 上に出す文と Wi-Fi の名前・パスワードは、この端末に覚える（セッションによらず、同じ画像を使い回せるように）。
+  - インターネットの中継を置いていれば、中継の住所の QR（スマートフォンの回線で見る）も入れられる。入れると、中継を上に大きく、
+    会場の Wi-Fi で見るための 2 つ（Wi-Fi と、この画面の住所）を下に並べる。
 -->
 <script lang="ts">
+  import { fetchRelay } from '../api'
   import { saveBlob } from '../csv'
   import { drawPoster, isLocalOnly, type WifiSecurity } from '../qr'
 
@@ -19,6 +22,7 @@
     ssid?: string
     password?: string
     security?: WifiSecurity
+    withRelay?: boolean
   }
 
   function load(): Saved {
@@ -43,17 +47,36 @@
   let ssid = $state(saved.ssid ?? '')
   let password = $state(saved.password ?? '')
   let security = $state<WifiSecurity>(saved.security ?? 'WPA')
+  let withRelay = $state(saved.withRelay ?? true)
+  /** 置いた中継の住所（置いていない、読めなければ `null`）。 */
+  let relayBase = $state<string | null>(null)
+  let relayUrl = $derived(withRelay && relayBase ? withPage(`${relayBase}/`, registering) : null)
+
+  // タブを出すたびに、中継を置いているか読み直す
+  $effect(() => {
+    if (!active) return
+    fetchRelay()
+      .then((status) => {
+        relayBase = status.url
+        // Wi-Fi を入れていなければ、中継の設定の「会場の Wi-Fi の案内」を使う
+        if (ssid.trim() === '' && status.venue.ssid !== '') {
+          ssid = status.venue.ssid
+          password = status.venue.password
+        }
+      })
+      .catch(() => (relayBase = null))
+  })
 
   let localOnly = $derived(isLocalOnly(url))
   let wifi = $derived(withWifi && ssid.trim() !== '' ? { ssid: ssid.trim(), password, security } : null)
   let canvas = $derived(
-    active && url.trim() !== '' ? drawPoster({ title: title.trim(), url: url.trim(), wifi, register: registering }) : null,
+    active && url.trim() !== '' ? drawPoster({ title: title.trim(), url: url.trim(), wifi, register: registering, relayUrl }) : null,
   )
   let preview = $derived(canvas?.toDataURL('image/png') ?? null)
 
   // 入れたものを、この端末に覚える
   $effect(() => {
-    const value: Saved = { title, withWifi, ssid, password, security }
+    const value: Saved = { title, withWifi, ssid, password, security, withRelay }
     try {
       localStorage.setItem(KEY, JSON.stringify(value))
     } catch {
@@ -90,6 +113,12 @@
     <input type="text" autocomplete="off" placeholder={registering ? '参加登録はこちら' : 'タイムはこちら'} bind:value={title} />
   </label>
 
+  {#if relayBase}
+    <label class="check">
+      <input type="checkbox" bind:checked={withRelay} />
+      インターネット中継の QR も入れる（スマートフォンの回線で見られます）
+    </label>
+  {/if}
   <label class="check">
     <input type="checkbox" bind:checked={withWifi} />
     会場の Wi-Fi に入るための QR も入れる

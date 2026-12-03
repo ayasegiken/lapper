@@ -10,6 +10,10 @@ import type { Heartbeat } from './bindings/Heartbeat'
 import type { NewRegistration } from './bindings/NewRegistration'
 import type { Notice } from './bindings/Notice'
 import type { Practice } from './bindings/Practice'
+import type { Account } from './bindings/Account'
+import type { RelayState } from './bindings/RelayState'
+import type { RelayStatus } from './bindings/RelayStatus'
+import type { SetRelay } from './bindings/SetRelay'
 import type { PracticeSettings } from './bindings/PracticeSettings'
 import type { Registered } from './bindings/Registered'
 import type { SelfReport } from './bindings/SelfReport'
@@ -20,6 +24,7 @@ import type { SessionSetup } from './bindings/SessionSetup'
 import type { ShareTarget } from './bindings/ShareTarget'
 import type { Snapshot } from './bindings/Snapshot'
 import { describeError, knownError } from './errors'
+import { applyDiff, RELAY_STREAM, type RelayDiff, type RelayFull, type RelayHeartbeat } from './relay'
 import { operator } from './operator.svelte'
 
 export async function fetchSessions(): Promise<SessionInfo[]> {
@@ -176,6 +181,36 @@ export async function setShareTarget(url: string | null): Promise<ShareTarget> {
   return request('PUT', '/api/share', { url })
 }
 
+/** インターネットの中継の様子（読むのにも運営パスコードが要る）。 */
+export async function fetchRelay(): Promise<RelayStatus> {
+  return request('GET', '/api/relay', undefined, true)
+}
+
+/** 中継につなぐか、会場の Wi-Fi の案内を変える。 */
+export async function setRelay(body: SetRelay): Promise<RelayStatus> {
+  return request('PUT', '/api/relay', body)
+}
+
+/** Cloudflare の API トークンを覚える（使えるか確かめ、使えるアカウントを返す）・忘れる（`null`）。 */
+export async function setRelayToken(token: string | null): Promise<Account[]> {
+  return request('PUT', '/api/relay/token', { token })
+}
+
+/** 覚えたトークンで使えるアカウント。 */
+export async function fetchRelayAccounts(): Promise<Account[]> {
+  return request('GET', '/api/relay/accounts', undefined, true)
+}
+
+/** 中継を置く・置き直す（少し時間がかかる）。置いたら中継につなぐ。 */
+export async function deployRelay(accountId: string): Promise<RelayStatus> {
+  return request('POST', '/api/relay/deploy', { account_id: accountId })
+}
+
+/** 中継の設定（トークンを含む）をすべて忘れる。置いた Worker は Cloudflare に残る。 */
+export async function forgetRelay(): Promise<void> {
+  return request('DELETE', '/api/relay')
+}
+
 /**
  * 運営パスコードを最初に決める（まだ決まっていないとき）。パスコードがそのまま流れるのは、このときだけ。
  * 変えるときは `changePasscode`（今のパスコードで封をして送る）。
@@ -268,6 +303,73 @@ export function subscribe(
     onState('reconnecting')
     lastHeard = Date.now()
     connect()
+  }, 1_000)
+  return () => {
+    clearInterval(watchdog)
+    source.close()
+  }
+}
+
+/**
+ * インターネットの中継（[`./relay`]）を購読する。つないだときに全部、その後は差が届き、差を当てた状態を `onState` に渡す。
+ * 差の番号が飛んだら、つなぎ直して全部を取り直す。合図（`onHeartbeat`）は、中継が会場とつながっているか（`venue`）も知らせる。
+ * 何も届かない時間が `SILENCE` を超えたら、途絶えたとみなして自分でつなぎ直す（[`subscribe`] と同じ）。
+ */
+export function subscribeRelay(
+  onState: (state: RelayState) => void,
+  onConnection: (state: ConnectionState) => void,
+  onHeartbeat: (heartbeat: RelayHeartbeat) => void,
+): () => void {
+  let source: EventSource
+  let lastHeard = Date.now()
+  let current: RelayFull | null = null
+
+  function connect() {
+    current = null
+    source = new EventSource(RELAY_STREAM)
+    source.onopen = () => {
+      lastHeard = Date.now()
+      onConnection('open')
+    }
+    source.onerror = () => onConnection('reconnecting')
+    source.addEventListener('full', (event) => {
+      lastHeard = Date.now()
+      current = JSON.parse(event.data) as RelayFull
+      onState(current.state)
+    })
+    source.addEventListener('diff', (event) => {
+      lastHeard = Date.now()
+      const diff = JSON.parse(event.data) as RelayDiff
+      if (!current || diff.version !== current.version + 1) {
+        reconnect()
+        return
+      }
+      current = { version: diff.version, state: applyDiff(current.state, diff.diff) }
+      onState(current.state)
+    })
+    source.addEventListener('heartbeat', (event) => {
+      lastHeard = Date.now()
+      const heartbeat = JSON.parse(event.data) as RelayHeartbeat
+      // 届いていない差がある
+      if (current && heartbeat.version > current.version) {
+        reconnect()
+        return
+      }
+      onHeartbeat(heartbeat)
+    })
+  }
+
+  function reconnect() {
+    source.close()
+    onConnection('reconnecting')
+    lastHeard = Date.now()
+    connect()
+  }
+
+  onConnection('connecting')
+  connect()
+  const watchdog = setInterval(() => {
+    if (Date.now() - lastHeard >= SILENCE) reconnect()
   }, 1_000)
   return () => {
     clearInterval(watchdog)

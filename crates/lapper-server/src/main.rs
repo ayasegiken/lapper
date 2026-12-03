@@ -7,7 +7,7 @@ use lapper_core::{Config, Micros, Mode, SECOND};
 use lapper_protocol::inputs::MAX_INTERMEDIATES;
 use lapper_server::types::{NewSession, SessionSetup};
 use lapper_server::web::WebFiles;
-use lapper_server::{Hub, Store, api, backup, feed, link, setup};
+use lapper_server::{Hub, Store, api, backup, feed, link, relay, setup};
 use lapper_sim::{Faults, PRESETS, Scenario, generate};
 
 const USAGE: &str = "\
@@ -291,7 +291,9 @@ async fn run(args: Args) -> Result<(), String> {
             }
         }
     };
-    let app = api::router(hub, web.as_ref());
+    let app = api::router(hub.clone(), web.as_ref());
+    // インターネットの中継（運営の画面で置いて、つなぐと決めていれば）につなぐ。参加者の書き込みは app に通す
+    tokio::spawn(relay::run(hub, app.clone()));
     let listener = tokio::net::TcpListener::bind(&args.listen)
         .await
         .map_err(|e| format!("cannot listen on {}: {e}", args.listen))?;
