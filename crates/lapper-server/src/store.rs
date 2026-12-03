@@ -4,7 +4,7 @@
 //! 消すのは、セッションを丸ごと消すときだけ（[`Store::delete_session`]）。
 //! エントリーリストと自動の列入れの状態は、書き換えるたびに置き換える。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use lapper_core::{CarId, Config, Event, GateId};
@@ -15,7 +15,7 @@ use crate::backup;
 use crate::error::{Error, Result};
 use crate::numbers::CarNumbers;
 use crate::passcode::Passcode;
-use crate::practice::PracticeState;
+use crate::practice::{PracticeState, SELF_SOURCE, Withdrawn};
 use crate::types::{
     EXPORT_FORMAT, EXPORT_VERSION, Entry, ExportedEvent, Notice, NumberedEvent, SessionExport,
     SessionInfo,
@@ -29,6 +29,8 @@ pub struct Loaded {
     pub auto: AutoState,
     pub numbers: CarNumbers,
     pub practice: PracticeState,
+    /// 本人の申告のイベントのログでの位置（送り手 [`SELF_SOURCE`]）。
+    pub self_reported: BTreeSet<usize>,
 }
 
 /// データベースの形式の版（`PRAGMA user_version`）。形式を変えたら上げる。
@@ -45,7 +47,8 @@ pub struct Loaded {
 /// - 8: 見る人向けの画面へのお知らせを足した（1〜7 からは、7 への移り方に表を足すだけ）
 /// - 9: 消したセッションの ID と、結果の共有先を足した（1〜8 からは、7 への移り方に表を足すだけ）
 /// - 10: 練習会の設定（自己登録とフルオート）と、自己登録した車を足した（1〜9 からは、7 への移り方に表を足すだけ）
-pub const VERSION: i64 = 10;
+/// - 11: 今日はもう走らない車を足した（1〜10 からは、7 への移り方に表を足すだけ）
+pub const VERSION: i64 = 11;
 
 /// 版 7 でなくしたイベント（セッションの終了と開き直し）を置き換える SQL の条件と式。ログの位置（連番）と送り手の番号を
 /// 変えないよう、消さずに同じ時刻の `Resume` にする（中断していなければ何もしない。中断していれば、終了と同じく中断を
@@ -137,10 +140,30 @@ CREATE TABLE IF NOT EXISTS registrations (
     token_hash TEXT    NOT NULL, -- 登録した端末に渡した合言葉の SHA-256（16 進）
     PRIMARY KEY (session_id, car)
 );
+CREATE TABLE IF NOT EXISTS withdrawn (
+    session_id    INTEGER NOT NULL REFERENCES sessions (id),
+    car           INTEGER NOT NULL, -- 今日はもう走らない車（練習会）
+    self_reported INTEGER NOT NULL, -- 本人が申告した（0 なら運営が決めた）
+    PRIMARY KEY (session_id, car)
+);
 ";
 
 pub struct Store {
     conn: Connection,
+}
+
+/// 今日はもう走らない車を保存する（並びは保存した順）。
+fn insert_withdrawn(
+    tx: &rusqlite::Transaction,
+    session: i64,
+    withdrawn: &[Withdrawn],
+) -> Result<()> {
+    let mut insert =
+        tx.prepare("INSERT INTO withdrawn (session_id, car, self_reported) VALUES (?1, ?2, ?3)")?;
+    for w in withdrawn {
+        insert.execute(params![session, w.car.0, w.self_reported])?;
+    }
+    Ok(())
 }
 
 impl Store {
@@ -334,6 +357,7 @@ impl Store {
             auto: self.auto_queue(id)?,
             numbers: self.car_numbers(id)?,
             practice: self.practice(id)?,
+            self_reported: self.self_reported(id)?,
         })
     }
 
@@ -481,6 +505,7 @@ impl Store {
                     practice.full_auto_since as i64
                 ],
             )?;
+            insert_withdrawn(&tx, id, &practice.withdrawn)?;
         }
         tx.commit()?;
         Ok(id)
@@ -544,6 +569,7 @@ impl Store {
             "hidden_sessions",
             "practice",
             "registrations",
+            "withdrawn",
         ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE session_id = ?1"),
@@ -667,8 +693,11 @@ impl Store {
     }
 
     /// 練習会の設定と状態を保存する。
-    pub fn set_practice(&self, session: i64, practice: &PracticeState) -> Result<()> {
-        self.conn.execute(
+    pub fn set_practice(&mut self, session: i64, practice: &PracticeState) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM withdrawn WHERE session_id = ?1", [session])?;
+        insert_withdrawn(&tx, session, &practice.withdrawn)?;
+        tx.execute(
             "INSERT INTO practice (session_id, settings, full_auto_since) VALUES (?1, ?2, ?3)
              ON CONFLICT (session_id) DO UPDATE SET
                  settings = excluded.settings, full_auto_since = excluded.full_auto_since",
@@ -678,6 +707,7 @@ impl Store {
                 practice.full_auto_since as i64
             ],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -690,13 +720,39 @@ impl Store {
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()?;
+        let mut select = self.conn.prepare(
+            "SELECT car, self_reported FROM withdrawn WHERE session_id = ?1 ORDER BY rowid",
+        )?;
+        let withdrawn = select
+            .query_map([session], |row| {
+                Ok(Withdrawn {
+                    car: CarId(row.get(0)?),
+                    self_reported: row.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(match row {
             Some((settings, since)) => PracticeState {
                 settings: serde_json::from_str(&settings)?,
                 full_auto_since: since as usize,
+                withdrawn,
             },
-            None => PracticeState::default(),
+            None => PracticeState {
+                withdrawn,
+                ..PracticeState::default()
+            },
         })
+    }
+
+    /// 本人の申告のイベントのログでの位置。
+    fn self_reported(&self, session: i64) -> Result<BTreeSet<usize>> {
+        let mut select = self
+            .conn
+            .prepare("SELECT seq FROM events WHERE session_id = ?1 AND source = ?2")?;
+        let rows = select.query_map(params![session, SELF_SOURCE], |row| row.get::<_, i64>(0))?;
+        Ok(rows
+            .map(|seq| seq.map(|s| s as usize))
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// 自己登録した車と、その端末に渡した合言葉のハッシュを保存する。
@@ -1037,7 +1093,7 @@ mod tests {
         )
         .unwrap();
         conn.pragma_update(None, "user_version", 9).unwrap();
-        let store = Store::init(conn, None).unwrap();
+        let mut store = Store::init(conn, None).unwrap();
         let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
         let id = store
             .create_session("s", &config, &BTreeMap::new(), 0)
@@ -1051,9 +1107,23 @@ mod tests {
                 ..Default::default()
             },
             full_auto_since: 3,
+            withdrawn: vec![
+                Withdrawn {
+                    car: CarId(9),
+                    self_reported: true,
+                },
+                Withdrawn {
+                    car: CarId(2),
+                    self_reported: false,
+                },
+            ],
         };
         store.set_practice(id, &practice).unwrap();
         assert_eq!(store.practice(id).unwrap(), practice);
+        let mut fewer = practice.clone();
+        fewer.set_withdrawn(CarId(9), None);
+        store.set_practice(id, &fewer).unwrap();
+        assert_eq!(store.practice(id).unwrap(), fewer);
         store.add_registration(id, CarId(81), "h1").unwrap();
         assert_eq!(store.registered_car(id, "h1").unwrap(), Some(CarId(81)));
         assert_eq!(store.registered_car(id, "h2").unwrap(), None);
@@ -1101,9 +1171,9 @@ mod tests {
             .add_car_number(second, "12A", CarId(crate::numbers::LABELED_BASE))
             .unwrap();
         store.set_hidden(second, true).unwrap();
-        store
-            .set_practice(second, &PracticeState::default())
-            .unwrap();
+        let mut practice = PracticeState::default();
+        practice.set_withdrawn(CarId(7), Some(true));
+        store.set_practice(second, &practice).unwrap();
         store.add_registration(second, CarId(7), "hash").unwrap();
 
         store.delete_session(second).unwrap();
@@ -1117,6 +1187,7 @@ mod tests {
             "hidden_sessions",
             "practice",
             "registrations",
+            "withdrawn",
         ] {
             let rows: i64 = store
                 .conn

@@ -42,9 +42,11 @@ impl Default for AutoState {
 
 impl AutoState {
     /// 画面に配る形。`log` はこのセッションのイベントのログ（この本目に列に入れた車を調べる）。
-    pub fn view(&self, entries: &[Entry], log: &[Event]) -> AutoQueue {
+    /// `withdrawn` は今日はもう走らない車（DNS と同じく飛ばす）。
+    pub fn view(&self, entries: &[Entry], log: &[Event], withdrawn: &BTreeSet<CarId>) -> AutoQueue {
         let mut this_heat = self.this_heat(log);
         this_heat.extend(self.dns(log));
+        this_heat.extend(withdrawn);
         AutoQueue {
             enabled: self.enabled,
             depth: self.depth,
@@ -143,15 +145,23 @@ impl AutoState {
     /// 列に入れる車を選び、次に見る位置を進める。
     ///
     /// `queue` は今の出走待ちの列。列が `depth` 台になるまで、エントリー順に選ぶ。
-    /// この本目ですでに列に入れた車と、この本目を DNS にした車は飛ばす（DNS の車は、飛ばしたと知らせない）。
+    /// この本目ですでに列に入れた車と、この本目を DNS にした車、今日はもう走らない車（`withdrawn`）は飛ばす
+    /// （DNS と今日はもう走らない車は、飛ばしたと知らせない）。
     /// 前の本目の走行でまだ列にいる車に来たら、そこで止まる（その車がスタートしてから、この本目の分を入れる）。
-    pub fn pick(&mut self, entries: &[Entry], log: &[Event], queue: &[CarId]) -> Picked {
+    pub fn pick(
+        &mut self,
+        entries: &[Entry],
+        log: &[Event],
+        queue: &[CarId],
+        withdrawn: &BTreeSet<CarId>,
+    ) -> Picked {
         let mut picked = Picked::default();
         if !self.enabled {
             return picked;
         }
         let mut this_heat = self.this_heat(log);
-        let dns = self.dns(log);
+        let mut dns = self.dns(log);
+        dns.extend(withdrawn);
         let mut count = queue.len();
         while count < self.depth as usize {
             let Some(entry) = entries.get(self.next_index) else {
@@ -266,19 +276,40 @@ mod tests {
     fn fills_the_queue_up_to_the_depth_in_entry_order() {
         let list = entries(&[1, 2, 3, 4, 5]);
         let mut state = enabled();
-        assert_eq!(state.pick(&list, &[], &[]).cars, cars(&[1, 2, 3]));
-        assert_eq!(state.view(&list, &[]).next, Some(CarId(4)));
+        assert_eq!(
+            state.pick(&list, &[], &[], &BTreeSet::new()).cars,
+            cars(&[1, 2, 3])
+        );
+        assert_eq!(
+            state.view(&list, &[], &BTreeSet::new()).next,
+            Some(CarId(4))
+        );
         // 1 台スタートしたら 1 台足す
         let log = vec![enqueue(1), enqueue(2), enqueue(3)];
-        assert_eq!(state.pick(&list, &log, &cars(&[2, 3])).cars, cars(&[4]));
+        assert_eq!(
+            state
+                .pick(&list, &log, &cars(&[2, 3]), &BTreeSet::new())
+                .cars,
+            cars(&[4])
+        );
         // 列が足りていれば足さない
-        assert!(state.pick(&list, &log, &cars(&[2, 3, 4])).cars.is_empty());
+        assert!(
+            state
+                .pick(&list, &log, &cars(&[2, 3, 4]), &BTreeSet::new())
+                .cars
+                .is_empty()
+        );
     }
 
     #[test]
     fn does_nothing_while_disabled() {
         let mut state = AutoState::default();
-        assert!(state.pick(&entries(&[1, 2]), &[], &[]).cars.is_empty());
+        assert!(
+            state
+                .pick(&entries(&[1, 2]), &[], &[], &BTreeSet::new())
+                .cars
+                .is_empty()
+        );
         assert_eq!(state.next_index, 0);
     }
 
@@ -290,14 +321,17 @@ mod tests {
         let log = vec![enqueue(3), enqueue(2)];
         // 飛ばした 2 は列にいる、3 はもう走った
         assert_eq!(
-            state.pick(&list, &log, &cars(&[2])),
+            state.pick(&list, &log, &cars(&[2]), &BTreeSet::new()),
             Picked {
                 cars: cars(&[1, 4]),
                 skipped_in_queue: cars(&[2]),
                 skipped_gone: cars(&[3]),
             }
         );
-        assert_eq!(state.view(&list, &[]).next, Some(CarId(5)));
+        assert_eq!(
+            state.view(&list, &[], &BTreeSet::new()).next,
+            Some(CarId(5))
+        );
     }
 
     #[test]
@@ -317,24 +351,35 @@ mod tests {
             dns(4, 1, false),
         ];
         assert_eq!(
-            state.pick(&list, &log, &[]),
+            state.pick(&list, &log, &[], &BTreeSet::new()),
             Picked {
                 cars: cars(&[1, 3, 4]),
                 ..Picked::default()
             }
         );
         // 画面には、この本目を DNS にした車も「並び済み」と同じく渡す（自動では入れない）
-        assert_eq!(state.view(&list, &log).this_heat, cars(&[2]));
+        assert_eq!(
+            state.view(&list, &log, &BTreeSet::new()).this_heat,
+            cars(&[2])
+        );
     }
 
     #[test]
     fn stops_at_the_end_of_the_list_until_the_next_heat() {
         let list = entries(&[1, 2]);
         let mut state = enabled();
-        assert_eq!(state.pick(&list, &[], &[]).cars, cars(&[1, 2]));
-        assert_eq!(state.view(&list, &[]).next, None);
+        assert_eq!(
+            state.pick(&list, &[], &[], &BTreeSet::new()).cars,
+            cars(&[1, 2])
+        );
+        assert_eq!(state.view(&list, &[], &BTreeSet::new()).next, None);
         let mut log = vec![enqueue(1), enqueue(2)];
-        assert!(state.pick(&list, &log, &[]).cars.is_empty());
+        assert!(
+            state
+                .pick(&list, &log, &[], &BTreeSet::new())
+                .cars
+                .is_empty()
+        );
 
         // 二重に押しても 1 本しか進まない
         state
@@ -344,9 +389,17 @@ mod tests {
             .apply(AutoQueueChange::NextHeat { from: 1 }, &list, log.len())
             .unwrap();
         assert_eq!(state.heat, 2);
-        assert_eq!(state.pick(&list, &log, &[]).cars, cars(&[1, 2]));
+        assert_eq!(
+            state.pick(&list, &log, &[], &BTreeSet::new()).cars,
+            cars(&[1, 2])
+        );
         log.extend([enqueue(1), enqueue(2)]);
-        assert!(state.pick(&list, &log, &[]).cars.is_empty());
+        assert!(
+            state
+                .pick(&list, &log, &[], &BTreeSet::new())
+                .cars
+                .is_empty()
+        );
     }
 
     #[test]
@@ -355,18 +408,42 @@ mod tests {
         let list = entries(&[1, 2, 3]);
         let mut state = enabled();
         state.depth = 5;
-        assert_eq!(state.pick(&list, &[], &[]).cars, cars(&[1, 2, 3]));
+        assert_eq!(
+            state.pick(&list, &[], &[], &BTreeSet::new()).cars,
+            cars(&[1, 2, 3])
+        );
         let mut log = vec![enqueue(1), enqueue(2), enqueue(3)];
         state
             .apply(AutoQueueChange::NextHeat { from: 1 }, &list, log.len())
             .unwrap();
-        assert!(state.pick(&list, &log, &cars(&[1, 2, 3])).cars.is_empty());
-        assert_eq!(state.view(&list, &[]).next, Some(CarId(1)));
+        assert!(
+            state
+                .pick(&list, &log, &cars(&[1, 2, 3]), &BTreeSet::new())
+                .cars
+                .is_empty()
+        );
+        assert_eq!(
+            state.view(&list, &[], &BTreeSet::new()).next,
+            Some(CarId(1))
+        );
         // 1 の 1 本目がスタートしたら、1 の 2 本目を入れる（2 はまだ列にいるので待つ）
-        assert_eq!(state.pick(&list, &log, &cars(&[2, 3])).cars, cars(&[1]));
+        assert_eq!(
+            state
+                .pick(&list, &log, &cars(&[2, 3]), &BTreeSet::new())
+                .cars,
+            cars(&[1])
+        );
         log.push(enqueue(1));
-        assert_eq!(state.view(&list, &[]).next, Some(CarId(2)));
-        assert_eq!(state.pick(&list, &log, &cars(&[3, 1])).cars, cars(&[2]));
+        assert_eq!(
+            state.view(&list, &[], &BTreeSet::new()).next,
+            Some(CarId(2))
+        );
+        assert_eq!(
+            state
+                .pick(&list, &log, &cars(&[3, 1]), &BTreeSet::new())
+                .cars,
+            cars(&[2])
+        );
     }
 
     #[test]
@@ -379,22 +456,25 @@ mod tests {
         // 次の 2 の前に 9 を入れても、次は 2 のまま
         let new = entries(&[1, 9, 2, 3, 4]);
         state.remap(&old, &new);
-        assert_eq!(state.view(&new, &[]).next, Some(CarId(2)));
+        assert_eq!(state.view(&new, &[], &BTreeSet::new()).next, Some(CarId(2)));
         // 2 を外したら、その後の 3
         let newer = entries(&[1, 9, 4, 3]);
         state.remap(&new, &newer);
-        assert_eq!(state.view(&newer, &[]).next, Some(CarId(3)));
+        assert_eq!(
+            state.view(&newer, &[], &BTreeSet::new()).next,
+            Some(CarId(3))
+        );
         // 始める前なら、リストを丸ごと入れ替えても先頭から
         let mut fresh = enabled();
         fresh.remap(&[], &old);
-        assert_eq!(fresh.view(&old, &[]).next, Some(CarId(1)));
+        assert_eq!(fresh.view(&old, &[], &BTreeSet::new()).next, Some(CarId(1)));
         fresh.remap(&old, &entries(&[7, 8]));
         assert_eq!(fresh.next_index, 0);
         // 入れ終えていれば、入れ終えたまま
         state.next_index = newer.len();
         let more = entries(&[1, 9, 4, 3, 5]);
         state.remap(&newer, &more);
-        assert_eq!(state.view(&more, &[]).next, None);
+        assert_eq!(state.view(&more, &[], &BTreeSet::new()).next, None);
     }
 
     #[test]
@@ -412,7 +492,7 @@ mod tests {
                 0,
             )
             .unwrap();
-        let view = state.view(&list, &log);
+        let view = state.view(&list, &log, &BTreeSet::new());
         assert_eq!(view.next_index, 1);
         assert_eq!(view.next, Some(CarId(4)));
         assert_eq!(view.this_heat, cars(&[1, 2, 3]));
@@ -421,9 +501,26 @@ mod tests {
         state
             .apply(AutoQueueChange::SetNext { car: None }, &list, 0)
             .unwrap();
-        let view = state.view(&list, &log);
+        let view = state.view(&list, &log, &BTreeSet::new());
         assert_eq!((view.next_index, view.next), (4, None));
-        assert!(state.pick(&list, &log, &[]).cars.is_empty());
+        assert!(
+            state
+                .pick(&list, &log, &[], &BTreeSet::new())
+                .cars
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn withdrawn_cars_are_skipped_without_a_notice() {
+        let list = entries(&[1, 2, 3, 4]);
+        let mut state = enabled();
+        state.depth = 2;
+        let withdrawn: BTreeSet<CarId> = [CarId(2)].into();
+        let picked = state.pick(&list, &[], &[], &withdrawn);
+        assert_eq!(picked.cars, cars(&[1, 3]));
+        assert!(picked.skipped_gone.is_empty() && picked.skipped_in_queue.is_empty());
+        assert_eq!(state.view(&list, &[], &withdrawn).next, Some(CarId(4)));
     }
 
     #[test]

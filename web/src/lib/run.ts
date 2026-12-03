@@ -207,6 +207,18 @@ export function heatsByCar(runs: Run[], dns: Dns[] = []): Map<number, HeatCell[]
   return cars
 }
 
+/** 再出走を待っている本目（その車の最後の本目が、中断で止まったまま）。なければ `null`。 */
+export function rerunHeat(heats: Map<number, HeatCell[]>, car: number): number | null {
+  const list = heats.get(car) ?? []
+  const last = list.at(-1)
+  return last !== undefined && last !== 'DNS' && last.result.type === 'Rerun' ? list.length : null
+}
+
+/** DNS にする本目。再出走を待っていればその本目、でなければ次の本目（走った本目と DNS にした本目のうち、いちばん後の次）。 */
+export function dnsHeat(heats: Map<number, HeatCell[]>, car: number): number {
+  return rerunHeat(heats, car) ?? (heats.get(car)?.length ?? 0) + 1
+}
+
 /** いちばん多く走った（DNS を含む）車の本数（本目の列の数）。 */
 export function heatCount(heats: Map<number, HeatCell[]>): number {
   let max = 0

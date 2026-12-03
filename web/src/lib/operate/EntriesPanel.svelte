@@ -4,10 +4,12 @@
   取っ手をつかんで上下に動かすと、どこから入れるかを手で変えられる。一覧から車を手で列に入れることもできる。
   「DNS」で、その車の次の本目を DNS（出走しない）にする（列にいれば外す）。中断で止まって再出走を待っている車なら、
   その本目を DNS にする（再出走を決める前はできない）。DNS にした本目の印を押すと取り消せる。
+  練習会で本人の申告を受け付けていれば、本人が知らせた列と DNS に「本人」と付ける。今日はもう走らない車には
+  「今日は終わり」と付け（自動の列入れは飛ばす）、押すと取り消せる。
   自動の列入れの切り替えとエントリーリストの編集は、設定（AutoQueueSettings、EntriesDialog）で行う。
 -->
 <script lang="ts">
-  import { changeAutoQueue } from '../api'
+  import { changeAutoQueue, setWithdrawn } from '../api'
   import type { AutoQueue } from '../bindings/AutoQueue'
   import type { AutoQueueChange } from '../bindings/AutoQueueChange'
   import type { SessionInfo } from '../bindings/SessionInfo'
@@ -15,7 +17,7 @@
   import { entryOf } from '../entries'
   import { carLabel, carNumbers } from '../car.svelte'
   import { edgeScroll, scrollParent } from '../dragScroll'
-  import { awaitingRerun, dnsByCar, heatsByCar } from '../run'
+  import { awaitingRerun, dnsByCar, dnsHeat as dnsHeatOf, heatsByCar, rerunHeat as rerunHeatOf } from '../run'
   import { outbox } from '../outbox.svelte'
   import { cancelDns, enqueue as enqueueCar, markDns } from './actions'
 
@@ -46,19 +48,29 @@
   let heats = $derived(heatsByCar(snapshot.outcome.runs, snapshot.outcome.dns))
   /** 中断で止まって、まだ再出走を決めていない車（決めるまで DNS にはできない）。 */
   let undecided = $derived(new Set(awaitingRerun(snapshot).map((run) => run.car)))
-  /** 再出走を待っている本目（その車の最後の本目が、中断で止まったまま）。なければ `null`。 */
-  function rerunHeat(car: number): number | null {
-    const list = heats.get(car) ?? []
-    const last = list.at(-1)
-    return last !== undefined && last !== 'DNS' && last.result.type === 'Rerun' ? list.length : null
-  }
-  /** DNS にする本目。再出走を待っていればその本目、でなければ次の本目（走った本目と DNS にした本目のうち、いちばん後の次）。 */
-  function dnsHeat(car: number): number {
-    return rerunHeat(car) ?? (heats.get(car)?.length ?? 0) + 1
-  }
+  /** 本人が知らせた列と DNS、今日はもう走らない車（練習会だけ）。 */
+  let selfQueued = $derived(new Set(snapshot.practice?.self_queued ?? []))
+  let selfDns = $derived(new Set((snapshot.practice?.self_dns ?? []).map((d) => `${d.car}:${d.heat}`)))
+  let withdrawn = $derived(new Map((snapshot.practice?.withdrawn ?? []).map((w) => [w.car, w])))
+  const rerunHeat = (car: number) => rerunHeatOf(heats, car)
+  const dnsHeat = (car: number) => dnsHeatOf(heats, car)
 
   let busy = $state(false)
   let error = $state<string | null>(null)
+
+  /** 今日はもう走らない、を取り消す。 */
+  async function cancelWithdrawn(car: number) {
+    if (!confirm(`${carLabel(car)} の「今日はもう走らない」を取り消しますか？自動の列入れが、また列に入れるようになります。`)) return
+    busy = true
+    error = null
+    try {
+      await setWithdrawn(session.id, { car, withdrawn: false })
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      busy = false
+    }
+  }
 
   /** 自動の列入れを変える。うまくいかなければ理由を出して `false` を返す。 */
   async function change(body: AutoQueueChange): Promise<boolean> {
@@ -244,7 +256,7 @@
       <li
         class="entry"
         class:next={nextAt === i}
-        class:skip={i >= cursor && done && !queued.has(entry.car)}
+        class:skip={(i >= cursor && done && !queued.has(entry.car)) || withdrawn.has(entry.car)}
         style:order={i < cursor ? i : i + 1}
       >
         <span class="order">{i + 1}</span>
@@ -260,11 +272,23 @@
               class="badge dns"
               title="{heat} 本目は DNS（出走しない）。押すと取り消せます"
               aria-label="{carLabel(entry.car)} の {heat} 本目の DNS を取り消す"
-              onclick={() => cancelDns(session, entry.car, heat)}>{heat}本目 DNS</button
+              onclick={() => cancelDns(session, entry.car, heat)}
+              >{heat}本目 DNS{#if selfDns.has(`${entry.car}:${heat}`)}<span class="self">本人</span>{/if}</button
             >
           {/each}
+          {#if withdrawn.has(entry.car)}
+            <button
+              type="button"
+              class="badge withdrawn"
+              title="今日はもう走らない車です（自動の列入れは飛ばします）。押すと取り消せます"
+              aria-label="{carLabel(entry.car)} の「今日はもう走らない」を取り消す"
+              disabled={busy}
+              onclick={() => cancelWithdrawn(entry.car)}
+              >今日は終わり{#if withdrawn.get(entry.car)?.self_reported}<span class="self">本人</span>{/if}</button
+            >
+          {/if}
           {#if queued.has(entry.car)}
-            <span class="badge queued">出走待ち</span>
+            <span class="badge queued">出走待ち{#if selfQueued.has(entry.car)}<span class="self">本人</span>{/if}</span>
           {:else if dns.get(entry.car)?.has(auto.heat)}
             <!-- DNS の印で分かる -->
           {:else if done}
@@ -429,6 +453,21 @@
   .badge.queued {
     color: var(--text);
     background: var(--warn-surface);
+  }
+  .self {
+    margin-left: 0.25rem;
+    padding: 0 0.2rem;
+    border-radius: 0.2rem;
+    font-size: 0.6875rem;
+    color: var(--text);
+    background: var(--accent-surface);
+  }
+  button.badge.withdrawn {
+    min-height: 0;
+    border: 1px solid var(--line);
+    font: inherit;
+    font-size: 0.75rem;
+    color: var(--text);
   }
   button.badge.dns {
     min-height: 0;

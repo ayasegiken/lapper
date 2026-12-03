@@ -21,6 +21,7 @@
   import FullAutoSettings from './FullAutoSettings.svelte'
   import MinSegmentSettings from './MinSegmentSettings.svelte'
   import SelfRegisterSettings from './SelfRegisterSettings.svelte'
+  import SelfReportSettings from './SelfReportSettings.svelte'
   import { closeBlocker, closeSession, openSession } from './opening'
   import SessionList from './SessionList.svelte'
   import { importSessionFile, saveSessionFile } from './sessionFile'
@@ -304,7 +305,7 @@
   {:else if tab === 'practice' && session && snapshot}
     <div id="settings-practice" role="tabpanel">
       <p class="muted intro">
-        運営はいつでもエントリーリストを編集できます。参加者の自己登録とフルオートは、どちらか、両方、どちらもなし、を選べます（途中でも変えられ、変えた後の登録とスタートにだけ効きます）。
+        運営はいつでもエントリーリストを編集できます。参加者の自己登録、フルオート、本人の申告は、それぞれ入れるかを選べます（途中でも変えられ、変えた後の登録、スタート、申告にだけ効きます）。
       </p>
       <section>
         <h3>参加者の自己登録</h3>
@@ -313,6 +314,10 @@
       <section>
         <h3>フルオート</h3>
         <FullAutoSettings {session} {snapshot} />
+      </section>
+      <section>
+        <h3>本人の申告</h3>
+        <SelfReportSettings {session} {snapshot} />
       </section>
       <section>
         <h3>最小区間タイム</h3>

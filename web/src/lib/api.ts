@@ -12,6 +12,8 @@ import type { Notice } from './bindings/Notice'
 import type { Practice } from './bindings/Practice'
 import type { PracticeSettings } from './bindings/PracticeSettings'
 import type { Registered } from './bindings/Registered'
+import type { SelfReport } from './bindings/SelfReport'
+import type { SetWithdrawn } from './bindings/SetWithdrawn'
 import type { SessionExport } from './bindings/SessionExport'
 import type { SessionInfo } from './bindings/SessionInfo'
 import type { SessionSetup } from './bindings/SessionSetup'
@@ -84,6 +86,16 @@ export async function editRegistration(
   edit: { token: string; name: string; class: string },
 ): Promise<Entry> {
   return participantRequest('PUT', `/api/sessions/${session}/registrations/${car}`, edit)
+}
+
+/** 本人の申告（パスコードは付けない）。本人の申告を受け付けている、開いているセッションだけ。 */
+export async function selfReport(session: number, report: SelfReport): Promise<Practice> {
+  return participantRequest('POST', `/api/sessions/${session}/self-reports`, report)
+}
+
+/** 運営が「今日はもう走らない」を決める・取り消す。 */
+export async function setWithdrawn(session: number, body: SetWithdrawn): Promise<Practice> {
+  return request('PUT', `/api/sessions/${session}/withdrawn`, body)
 }
 
 /** 参加者の画面からの要求。運営パスコードは付けず、断られてもパスコードの画面は出さない。 */

@@ -3,7 +3,7 @@
 //! 書き込み（GET 以外）には、運営パスコードで作った署名を `Authorization: Lapper …` で付けるか、運営パスコードを
 //! `Authorization: Bearer <パスコード>` で付ける（[`crate::passcode`]）。署名は本文も含めて確かめる。
 //! パスコードを決めるまでは、決める要求のほかはすべて 401 で断る。
-//! 参加者の自己登録（`/registrations`）だけは、パスコードなしで受け付ける（[`crate::practice`]）。
+//! 参加者の自己登録（`/registrations`）と本人の申告（`/self-reports`）だけは、パスコードなしで受け付ける（[`crate::practice`]）。
 //!
 //! | メソッド | パス | 内容 |
 //! |---|---|---|
@@ -19,6 +19,8 @@
 //! | PUT | `/api/sessions/{id}/practice` | 練習会の設定（自己登録とフルオート）を変える（[`PracticeSettings`] → [`Practice`]）。練習会モードのセッションだけ |
 //! | POST | `/api/sessions/{id}/registrations` | 参加者が自分で登録する（[`NewRegistration`] → [`Registered`]）。パスコードは要らない。自己登録を受け付けている、開いているセッションだけ（ほかは 409）。車番が重なれば 409 |
 //! | PUT | `/api/sessions/{id}/registrations/{car}` | 登録した端末から、エントリー名とクラスを直す（[`EditRegistration`] → [`Entry`]）。パスコードの代わりに、登録で受け取った合言葉を付ける（違えば 401） |
+//! | POST | `/api/sessions/{id}/self-reports` | 本人の申告（[`SelfReport`] → [`Practice`]）。パスコードは要らない。本人の申告を受け付けている、開いているセッションの、エントリーリストの車だけ（ほかは 409）。本人が申告していないものの取り消しは 409 |
+//! | PUT | `/api/sessions/{id}/withdrawn` | 運営が「今日はもう走らない」を決める・取り消す（[`SetWithdrawn`] → [`Practice`]）。練習会モードのセッションだけ |
 //! | GET | `/api/sessions/{id}/export` | セッションの書き出し（[`SessionExport`]）。ファイルとして保存させる |
 //! | POST | `/api/sessions/import` | 書き出したセッションを、新しいセッションとして読み込む（[`SessionExport`] → [`SessionInfo`]） |
 //! | GET | `/api/open-session` | 開いているセッション（[`OpenSession`]） |
@@ -55,7 +57,10 @@ use tower_http::set_header::SetResponseHeader;
 use crate::error::{Error, Result};
 use crate::hub::Hub;
 use crate::passcode::Signature;
-use crate::practice::{EditRegistration, NewRegistration, Practice, PracticeSettings, Registered};
+use crate::practice::{
+    EditRegistration, NewRegistration, Practice, PracticeSettings, Registered, SelfReport,
+    SetWithdrawn,
+};
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry, Heartbeat,
     NewCarNumber, NewSession, Notice, OpenSession, OperatorStatus, SessionExport, SessionInfo,
@@ -92,6 +97,8 @@ pub fn router(hub: Arc<Hub>, web_dir: Option<&Path>) -> Router {
         .route("/sessions/{id}/practice", put(set_practice))
         .route("/sessions/{id}/registrations", post(register))
         .route("/sessions/{id}/registrations/{car}", put(edit_registration))
+        .route("/sessions/{id}/self-reports", post(self_report))
+        .route("/sessions/{id}/withdrawn", put(set_withdrawn))
         .route("/sessions/{id}/export", get(export_session))
         .route(
             "/sessions/import",
@@ -192,7 +199,7 @@ async fn require_operator(State(hub): State<Arc<Hub>>, request: Request, next: N
         Err(e) => return e.into_response(),
     };
     let exempt = reads
-        || is_registration(&path)
+        || is_participant(&path)
         || (path.ends_with("/operator/passcode") && !hub.passcode_set());
     if operator.is_none() && !exempt {
         // 決めていない・付いていない、の理由を返す
@@ -207,8 +214,8 @@ async fn require_operator(State(hub): State<Arc<Hub>>, request: Request, next: N
     next.run(request).await
 }
 
-/// 参加者の自己登録のパス（`/sessions/{id}/registrations` と、その下の 1 つ）か。
-fn is_registration(path: &str) -> bool {
+/// 参加者の自己登録のパス（`/sessions/{id}/registrations` と、その下の 1 つ）か、本人の申告のパスか。
+fn is_participant(path: &str) -> bool {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let parts = match parts.first() {
         Some(&"api") => &parts[1..],
@@ -216,7 +223,9 @@ fn is_registration(path: &str) -> bool {
     };
     matches!(
         parts,
-        ["sessions", _, "registrations"] | ["sessions", _, "registrations", _]
+        ["sessions", _, "registrations"]
+            | ["sessions", _, "registrations", _]
+            | ["sessions", _, "self-reports"]
     )
 }
 
@@ -334,6 +343,22 @@ async fn register(
     Json(body): Json<NewRegistration>,
 ) -> Result<(StatusCode, Json<Registered>)> {
     Ok((StatusCode::CREATED, Json(hub.register(id, body)?)))
+}
+
+async fn self_report(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<SelfReport>,
+) -> Result<Json<Practice>> {
+    Ok(Json(hub.self_report(id, body)?))
+}
+
+async fn set_withdrawn(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<SetWithdrawn>,
+) -> Result<Json<Practice>> {
+    Ok(Json(hub.set_withdrawn(id, body)?))
 }
 
 async fn edit_registration(

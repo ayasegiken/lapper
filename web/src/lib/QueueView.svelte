@@ -22,6 +22,8 @@
 
   /** 運営の画面では、並べ替えを送ってから結果に反映されるまでの間、送った後の列を出す（queueOrder）。 */
   let queue = $derived(operating ? queueOrder.current(snapshot.outcome.queue) : snapshot.outcome.queue)
+  /** 本人が並んだと知らせた車（練習会で本人の申告を受け付けているときだけ。運営の画面に「本人」と付ける）。 */
+  let selfQueued = $derived(new Set(snapshot.practice?.self_queued ?? []))
   /** 再出走を待っている車と、列の中のその位置（同じ車が 2 回以上いれば先のほう）。 */
   let reruns = $derived(rerunCars(snapshot))
   function isRerun(i: number): boolean {
@@ -160,7 +162,12 @@
           >
           <span class="order">{i === 0 ? '次' : i + 1}</span>
           <span class="who">
-            <span class="car">{carNumbers.label(car)}{#if isRerun(i)}<span class="rerun">再出走</span>{/if}</span>
+            <span class="car"
+              >{carNumbers.label(car)}{#if isRerun(i)}<span class="rerun">再出走</span>{:else if selfQueued.has(car)}<span
+                  class="self"
+                  title="本人が自分の端末から、列に並んだと知らせました">本人</span
+                >{/if}</span
+            >
             <EntryName {snapshot} {car} />
           </span>
           <span class="actions">
@@ -334,6 +341,15 @@
     vertical-align: middle;
     color: var(--text);
     background: var(--warn-surface);
+  }
+  .self {
+    margin-left: 0.375rem;
+    padding: 0 0.3rem;
+    border-radius: 0.25rem;
+    font-size: 0.75rem;
+    vertical-align: middle;
+    color: var(--text);
+    background: var(--accent-surface);
   }
   .rerun.large {
     margin-left: 0;

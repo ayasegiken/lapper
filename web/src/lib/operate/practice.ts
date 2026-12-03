@@ -1,4 +1,4 @@
-// 練習会の設定（自己登録とフルオート）を変えるときの共通の処理。
+// 練習会の設定（自己登録、フルオート、本人の申告）を変えるときの共通の処理。
 
 import { setPractice } from '../api'
 import type { PracticeSettings } from '../bindings/PracticeSettings'
@@ -11,6 +11,7 @@ export const NO_PRACTICE: PracticeSettings = {
   first_number: null,
   classes: [],
   full_auto: false,
+  self_report: false,
 }
 
 /** 今の設定（届いている結果から）。 */

@@ -708,6 +708,34 @@ async fn participants_register_without_the_passcode() {
     assert!(!practice.settings.self_register);
     assert!(practice.settings.full_auto);
 
+    // 本人の申告もパスコードは要らない（受け付けていなければ 409）。運営の「今日はもう走らない」は運営だけ
+    let reports = format!("{base}/self-reports");
+    let queue = json!({ "type": "Queue", "car": car });
+    let (status, _) = send_as(&app, "POST", &reports, Some(queue.clone()), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let settings = json!({
+        "self_register": false,
+        "numbering": "Auto",
+        "first_number": null,
+        "classes": [],
+        "full_auto": false,
+        "self_report": true,
+    });
+    let (status, _) = send(&app, "PUT", &format!("{base}/practice"), Some(settings)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = send_as(&app, "POST", &reports, Some(queue), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["self_queued"],
+        json!([car])
+    );
+    let withdrawn = format!("{base}/withdrawn");
+    let withdraw = json!({ "car": car, "withdrawn": true });
+    let (status, _) = send_as(&app, "PUT", &withdrawn, Some(withdraw.clone()), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = send(&app, "PUT", &withdrawn, Some(withdraw)).await;
+    assert_eq!(status, StatusCode::OK);
+
     // ほかのパスはこれまでどおり守る
     let (status, _) = send_as(
         &app,

@@ -24,4 +24,8 @@ classes: Array<string>,
 /**
  * フルオート（列が空のままのスタートを、仮の車として記録する）。
  */
-full_auto: boolean, };
+full_auto: boolean, 
+/**
+ * 本人の申告（列に並んだ、次の 1 本を見送る、今日はもう走らない）を受け付ける。
+ */
+self_report: boolean, };

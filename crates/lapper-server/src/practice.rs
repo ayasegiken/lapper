@@ -7,11 +7,15 @@
 //!   割り当ては、ふつうの `SetCar` として送り手 `auto` でログに記録する（[`crate::hub`]）。そのため、後でフルオートを
 //!   切ったり、仮の車番を付け替えたりしても、それまでの割り当ては変わらない。
 //!
+//! - **本人の申告**: 運営が受け付けている間、参加者が自分の端末から、列に並んだこと、次の 1 本を見送ること（DNS）、
+//!   今日はもう走らないこと（[`Withdrawn`]）を知らせる（[`SelfReport`]）。列と DNS は、ふつうの `Enqueue`、`Dequeue`、
+//!   `SetDns` として送り手 [`SELF_SOURCE`] でログに記録する。本人が取り消せるのは、本人が申告したものだけ。
+//!
 //! 運営の登録（エントリーリストの編集）は、どちらとも関係なくいつでもできる。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use lapper_core::CarId;
+use lapper_core::{CarId, Event};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
@@ -24,6 +28,10 @@ use crate::types::MAX_ENTRY_TEXT;
 pub const AUTO_PREFIX: char = 'a';
 /// 自己登録で選べるクラスの数の上限。
 pub const MAX_CLASSES: usize = 50;
+/// 本人の申告をログに記録するときの送り手。
+pub const SELF_SOURCE: &str = "self";
+/// 本人が見送れる本目の上限（打ち間違いを断る）。
+pub const MAX_SELF_HEAT: u32 = 1000;
 
 /// 練習会の設定（練習会モードのセッションだけ）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -39,6 +47,9 @@ pub struct PracticeSettings {
     pub classes: Vec<String>,
     /// フルオート（列が空のままのスタートを、仮の車として記録する）。
     pub full_auto: bool,
+    /// 本人の申告（列に並んだ、次の 1 本を見送る、今日はもう走らない）を受け付ける。
+    #[serde(default)]
+    pub self_report: bool,
 }
 
 /// 自己登録の車番の決め方。
@@ -60,6 +71,26 @@ pub struct PracticeState {
     /// 最後にフルオートを入れたときのログの長さ。これより後に届いたスタートだけを仮の車にする
     /// （入れる前の車なしの走行は、そのままにする）。
     pub full_auto_since: usize,
+    /// 今日はもう走らない車。自動の列入れが飛ばす。
+    #[serde(default)]
+    pub withdrawn: Vec<Withdrawn>,
+}
+
+/// 今日はもう走らない車。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Withdrawn {
+    pub car: CarId,
+    /// 本人が申告した（`false` なら運営が決めた）。
+    pub self_reported: bool,
+}
+
+/// 車と本目。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CarHeat {
+    pub car: CarId,
+    pub heat: u32,
 }
 
 /// 画面に配る練習会の様子（[`crate::types::Snapshot::practice`]）。
@@ -69,6 +100,52 @@ pub struct Practice {
     pub settings: PracticeSettings,
     /// フルオートで、次に列が空のままスタートした走行に付ける車番。フルオートでなければ `None`。
     pub next_auto_number: Option<String>,
+    /// 今日はもう走らない車。
+    pub withdrawn: Vec<Withdrawn>,
+    /// 出走待ちの列にいる車のうち、本人が並んだと申告した車（最後の `Enqueue` が本人のもの）。
+    pub self_queued: Vec<CarId>,
+    /// DNS の車と本目のうち、本人が申告したもの（最後の `SetDns` が本人のもの）。
+    pub self_dns: Vec<CarHeat>,
+}
+
+/// 本人の申告（[`crate::hub::Hub::self_report`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type")]
+#[ts(export)]
+pub enum SelfReport {
+    /// 出走待ちの列に並んだ。本人が今日はもう走らないと申告していれば、それを取り消す（運営が決めたものなら断る）。
+    Queue { car: CarId },
+    /// 本人が並んだと申告した列から外れる。
+    CancelQueue { car: CarId },
+    /// 次の 1 本（`heat` 本目。端末が数える）を見送る。列にいれば外す。
+    Skip { car: CarId, heat: u32 },
+    /// 本人が申告した見送りを取り消す。
+    CancelSkip { car: CarId, heat: u32 },
+    /// 今日はもう走らない。列にいれば外す。
+    Withdraw { car: CarId },
+    /// 本人が申告した「今日はもう走らない」を取り消す。
+    CancelWithdraw { car: CarId },
+}
+
+impl SelfReport {
+    pub fn car(&self) -> CarId {
+        match *self {
+            SelfReport::Queue { car }
+            | SelfReport::CancelQueue { car }
+            | SelfReport::Skip { car, .. }
+            | SelfReport::CancelSkip { car, .. }
+            | SelfReport::Withdraw { car }
+            | SelfReport::CancelWithdraw { car } => car,
+        }
+    }
+}
+
+/// 運営が「今日はもう走らない」を決める・取り消す要求。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetWithdrawn {
+    pub car: CarId,
+    pub withdrawn: bool,
 }
 
 /// 参加者の登録の要求。
@@ -167,12 +244,102 @@ impl PracticeState {
         self.settings = settings;
     }
 
-    pub fn view(&self, numbers: &CarNumbers) -> Practice {
+    /// 画面に配る形。`self_reported` は本人の申告のログでの位置、`queue` は今の出走待ちの列。
+    pub fn view(
+        &self,
+        numbers: &CarNumbers,
+        log: &[Event],
+        self_reported: &BTreeSet<usize>,
+        queue: &[CarId],
+    ) -> Practice {
+        let (self_queued, self_dns) = self_marks(log, self_reported, queue);
         Practice {
             settings: self.settings.clone(),
             next_auto_number: self.settings.full_auto.then(|| next_auto_number(numbers)),
+            withdrawn: self.withdrawn.clone(),
+            self_queued,
+            self_dns,
         }
     }
+
+    /// 今日はもう走らない車。
+    pub fn withdrawn_cars(&self) -> BTreeSet<CarId> {
+        self.withdrawn.iter().map(|w| w.car).collect()
+    }
+
+    pub fn withdrawn(&self, car: CarId) -> Option<Withdrawn> {
+        self.withdrawn.iter().find(|w| w.car == car).copied()
+    }
+
+    /// 今日はもう走らない車にする（すでにそうなら、誰が決めたかを置き換える）か、外す。変わったら `true`。
+    pub fn set_withdrawn(&mut self, car: CarId, withdrawn: Option<bool>) -> bool {
+        let before = self.withdrawn(car);
+        self.withdrawn.retain(|w| w.car != car);
+        if let Some(self_reported) = withdrawn {
+            self.withdrawn.push(Withdrawn { car, self_reported });
+        }
+        before != self.withdrawn(car)
+    }
+}
+
+/// 出走待ちの列にいる車のうち本人が並んだもの、と DNS のうち本人が申告したもの。
+pub fn self_marks(
+    log: &[Event],
+    self_reported: &BTreeSet<usize>,
+    queue: &[CarId],
+) -> (Vec<CarId>, Vec<CarHeat>) {
+    let mut enqueued = BTreeMap::new();
+    let mut dns = BTreeMap::new();
+    for (i, event) in log.iter().enumerate() {
+        match *event {
+            Event::Enqueue { car, .. } => {
+                enqueued.insert(car, self_reported.contains(&i));
+            }
+            Event::SetDns { car, heat, dns: d } => {
+                dns.insert(CarHeat { car, heat }, d && self_reported.contains(&i));
+            }
+            _ => {}
+        }
+    }
+    let self_queued = queue
+        .iter()
+        .copied()
+        .filter(|car| enqueued.get(car) == Some(&true))
+        .collect();
+    let self_dns = dns
+        .into_iter()
+        .filter(|&(_, s)| s)
+        .map(|(k, _)| k)
+        .collect();
+    (self_queued, self_dns)
+}
+
+/// 本人が申告した DNS か（その車と本目の最後の `SetDns` が、本人の DNS）。
+pub fn self_dns(log: &[Event], self_reported: &BTreeSet<usize>, car: CarId, heat: u32) -> bool {
+    log.iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, event)| match *event {
+            Event::SetDns {
+                car: c,
+                heat: h,
+                dns,
+            } if c == car && h == heat => Some(dns && self_reported.contains(&i)),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
+/// 本人が並んだと申告したか（その車の最後の `Enqueue` が本人のもの）。列にいるかは呼ぶ側が確かめる。
+pub fn self_enqueued(log: &[Event], self_reported: &BTreeSet<usize>, car: CarId) -> bool {
+    log.iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, event)| match *event {
+            Event::Enqueue { car: c, .. } if c == car => Some(self_reported.contains(&i)),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// フルオートの仮の車番の形（`a` と数字だけ）なら、その数。
@@ -309,6 +476,77 @@ mod tests {
         state.change(PracticeSettings::default(), 30);
         state.change(on, 40);
         assert_eq!(state.full_auto_since, 40);
+    }
+
+    #[test]
+    fn self_marks_follow_the_last_event_for_each_car() {
+        let log = vec![
+            Event::Enqueue {
+                car: CarId(1),
+                at: 0,
+            },
+            Event::Enqueue {
+                car: CarId(2),
+                at: 0,
+            },
+            Event::SetDns {
+                car: CarId(3),
+                heat: 2,
+                dns: true,
+            },
+            Event::SetDns {
+                car: CarId(4),
+                heat: 1,
+                dns: true,
+            },
+            Event::Enqueue {
+                car: CarId(1),
+                at: 0,
+            },
+            Event::SetDns {
+                car: CarId(4),
+                heat: 1,
+                dns: true,
+            },
+        ];
+        // 本人の申告は 0, 1, 2, 3 番目（1 番の車は運営が並べ直し、4 番の車の DNS は運営が付け直した）
+        let reported: BTreeSet<usize> = [0, 1, 2, 3].into();
+        let (queued, dns) = self_marks(&log, &reported, &[CarId(1), CarId(2)]);
+        assert_eq!(queued, [CarId(2)]);
+        assert_eq!(
+            dns,
+            [CarHeat {
+                car: CarId(3),
+                heat: 2
+            }]
+        );
+        assert!(self_dns(&log, &reported, CarId(3), 2));
+        assert!(!self_dns(&log, &reported, CarId(4), 1));
+        assert!(self_enqueued(&log, &reported, CarId(2)));
+        assert!(!self_enqueued(&log, &reported, CarId(1)));
+        let (queued, _) = self_marks(&log, &reported, &[CarId(1)]);
+        assert!(queued.is_empty(), "car 2 is no longer in the queue");
+    }
+
+    #[test]
+    fn withdrawn_cars_record_who_decided() {
+        let mut state = PracticeState::default();
+        assert!(state.set_withdrawn(CarId(5), Some(true)));
+        assert!(!state.set_withdrawn(CarId(5), Some(true)));
+        assert!(state.set_withdrawn(CarId(5), Some(false)));
+        assert_eq!(
+            state.withdrawn(CarId(5)),
+            Some(Withdrawn {
+                car: CarId(5),
+                self_reported: false
+            })
+        );
+        assert!(state.set_withdrawn(CarId(5), None));
+        assert!(state.withdrawn.is_empty());
+        let old: PracticeState =
+            serde_json::from_str(r#"{"settings":{"self_register":false,"numbering":"Auto","first_number":null,"classes":[],"full_auto":false},"full_auto_since":0}"#)
+                .unwrap();
+        assert_eq!(old, PracticeState::default(), "older exports still load");
     }
 
     #[test]

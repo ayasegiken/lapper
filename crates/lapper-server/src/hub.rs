@@ -24,8 +24,8 @@ use crate::error::{Error, Result};
 use crate::numbers::{self, CarNumbers};
 use crate::passcode::{KEY_ITERATIONS, Passcode, ReplayGuard, Signature, SigningKey, unseal};
 use crate::practice::{
-    self, EditRegistration, NewRegistration, Numbering, Practice, PracticeSettings, PracticeState,
-    Registered,
+    self, EditRegistration, MAX_SELF_HEAT, NewRegistration, Numbering, Practice, PracticeSettings,
+    PracticeState, Registered, SELF_SOURCE, SelfReport, SetWithdrawn,
 };
 use crate::setup;
 use crate::store::{Loaded, Store};
@@ -121,6 +121,8 @@ struct State {
     auto_skipped: Option<AutoSkipped>,
     /// 練習会の自己登録とフルオート（練習会モードのセッションだけで使う）。
     practice: PracticeState,
+    /// 本人の申告のイベントのログでの位置。
+    self_reported: BTreeSet<usize>,
     /// 計測ボックスの時刻に足す時間（送り手「ボックスの ID / 起動の ID」ごと。[`Hub::box_time`]）。保存しない。
     box_offsets: BTreeMap<String, Micros>,
     /// これまでの ID は、ほかの送り手が使う予定（[`Hub::reserve_passage_ids`]）。保存しない。
@@ -226,12 +228,12 @@ impl Hub {
         let practice = match new.practice {
             Some(settings) if new.config.mode == Mode::Auto => PracticeState {
                 settings: settings.checked()?,
-                full_auto_since: 0,
+                ..PracticeState::default()
             },
             _ => PracticeState::default(),
         };
         let id = {
-            let store = self.store.lock().unwrap();
+            let mut store = self.store.lock().unwrap();
             let id = store.create_session(&new.name, &new.config, &gate_names, created_at)?;
             store.set_practice(id, &practice)?;
             id
@@ -251,6 +253,7 @@ impl Hub {
             auto: AutoState::default(),
             numbers: CarNumbers::default(),
             practice,
+            self_reported: BTreeSet::new(),
         }));
         self.sessions.write().unwrap().insert(id, session);
         Ok(info)
@@ -335,7 +338,8 @@ impl Hub {
         self.store.lock().unwrap().set_practice(id, &practice)?;
         state.practice = practice;
         session.publish(&state);
-        Ok(state.practice.view(&state.numbers))
+        drop(state);
+        session.practice()
     }
 
     /// 参加者が自分の端末から登録する（練習会モードで、自己登録を受け付けている、開いているセッションだけ）。
@@ -400,6 +404,192 @@ impl Hub {
             .add_registration(id, car, &practice::token_hash(&token))?;
         println!("session {id}: car {number} registered by a participant");
         Ok(Registered { car, number, token })
+    }
+
+    /// 本人の申告（練習会モードで、本人の申告を受け付けている、開いているセッションの、エントリーリストの車だけ）。
+    ///
+    /// 列と DNS は送り手 [`SELF_SOURCE`] のイベントとして追記する。取り消せるのは、本人が申告したものだけ
+    /// （運営が入れた列や DNS、運営が決めた「今日はもう走らない」は、本人には変えられない）。
+    pub fn self_report(&self, id: i64, report: SelfReport) -> Result<Practice> {
+        let session = self.get(id)?;
+        let mut state = session.state.lock().unwrap();
+        if session.config().mode != Mode::Auto
+            || !state.practice.settings.self_report
+            || self.open_session() != Some(id)
+        {
+            return Err(Error::Conflict(format!(
+                "session {id} does not take self-reports now"
+            )));
+        }
+        let car = report.car();
+        if !state.entries.iter().any(|e| e.car == car) {
+            return Err(Error::BadRequest(format!("car {} is not an entry", car.0)));
+        }
+        let now = state.clock.map(|clock| clock.running());
+        let outcome = compute(&session.config(), &state.log, now);
+        let queued = outcome.queue.contains(&car);
+        let on_course = outcome
+            .runs
+            .iter()
+            .any(|run| run.car == Some(car) && run.status == RunStatus::Running);
+        let dequeue = Event::Dequeue { car, at: 0 };
+        let mut withdrawn = None;
+        let events = match report {
+            SelfReport::Queue { .. } => {
+                if queued {
+                    return Err(Error::Conflict(format!("car {} is already queued", car.0)));
+                }
+                if on_course {
+                    return Err(Error::Conflict(format!("car {} is on course", car.0)));
+                }
+                match state.practice.withdrawn(car) {
+                    Some(w) if !w.self_reported => {
+                        return Err(Error::Conflict(format!(
+                            "car {} is not withdrawn by its participant",
+                            car.0
+                        )));
+                    }
+                    Some(_) => withdrawn = Some(None),
+                    None => {}
+                }
+                vec![Event::Enqueue { car, at: 0 }]
+            }
+            SelfReport::CancelQueue { .. } => {
+                if !queued || !practice::self_enqueued(&state.log, &state.self_reported, car) {
+                    return Err(Error::Conflict(format!(
+                        "car {} is not queued by its participant",
+                        car.0
+                    )));
+                }
+                vec![dequeue]
+            }
+            SelfReport::Skip { heat, .. } => {
+                if !(1..=MAX_SELF_HEAT).contains(&heat) {
+                    return Err(Error::BadRequest(format!(
+                        "heat must be 1 to {MAX_SELF_HEAT}"
+                    )));
+                }
+                let mut events = Vec::new();
+                if queued {
+                    events.push(dequeue);
+                }
+                if !dns_of(&state.log, car, heat) {
+                    events.push(Event::SetDns {
+                        car,
+                        heat,
+                        dns: true,
+                    });
+                }
+                events
+            }
+            SelfReport::CancelSkip { heat, .. } => {
+                if !practice::self_dns(&state.log, &state.self_reported, car, heat) {
+                    return Err(Error::Conflict(format!(
+                        "heat {heat} of car {} is not skipped by its participant",
+                        car.0
+                    )));
+                }
+                vec![Event::SetDns {
+                    car,
+                    heat,
+                    dns: false,
+                }]
+            }
+            SelfReport::Withdraw { .. } => {
+                // 運営が決めたものは、運営が決めたままにする
+                if state.practice.withdrawn(car).is_none() {
+                    withdrawn = Some(Some(true));
+                }
+                if queued { vec![dequeue] } else { Vec::new() }
+            }
+            SelfReport::CancelWithdraw { .. } => {
+                if !state
+                    .practice
+                    .withdrawn(car)
+                    .is_some_and(|w| w.self_reported)
+                {
+                    return Err(Error::Conflict(format!(
+                        "car {} is not withdrawn by its participant",
+                        car.0
+                    )));
+                }
+                withdrawn = Some(None);
+                Vec::new()
+            }
+        };
+        // 先に「今日はもう走らない」を変える（この後の自動の列入れが、変えた後のもので選ぶように）
+        let changed = match withdrawn {
+            Some(w) => self.change_withdrawn(&session, &mut state, car, w)?,
+            None => false,
+        };
+        // 送り手の中での番号はログでの位置にする（どれもログの最後に入る）
+        let first = state.log.len();
+        let events = events
+            .into_iter()
+            .enumerate()
+            .map(|(i, event)| NumberedEvent {
+                seq: (first + i) as u64,
+                at_now: at_mut(&mut event.clone()).is_some(),
+                event,
+                new_id: false,
+                age_ms: 0,
+                penalty_before: None,
+                time_before: None,
+            })
+            .collect::<Vec<_>>();
+        if !events.is_empty() {
+            self.append_locked(&session, &mut state, SELF_SOURCE, events)?;
+        } else if changed {
+            self.fill_queue(&session, &mut state)?;
+            session.publish(&state);
+        }
+        drop(state);
+        session.practice()
+    }
+
+    /// 運営が「今日はもう走らない」を決める・取り消す（練習会モードだけ）。列からは外さない（運営の画面が外す）。
+    pub fn set_withdrawn(&self, id: i64, set: SetWithdrawn) -> Result<Practice> {
+        let session = self.get(id)?;
+        let mut state = session.state.lock().unwrap();
+        if session.config().mode != Mode::Auto {
+            return Err(Error::BadRequest(
+                "withdrawing is only for the practice mode".into(),
+            ));
+        }
+        if set.withdrawn && !state.entries.iter().any(|e| e.car == set.car) {
+            return Err(Error::BadRequest(format!(
+                "car {} is not an entry",
+                set.car.0
+            )));
+        }
+        let withdrawn = set.withdrawn.then_some(false);
+        if self.change_withdrawn(&session, &mut state, set.car, withdrawn)? {
+            self.fill_queue(&session, &mut state)?;
+            session.publish(&state);
+        }
+        drop(state);
+        session.practice()
+    }
+
+    /// 「今日はもう走らない」を変えて保存する（`Some(本人が申告したか)` か、外すなら `None`）。変わったら `true`。
+    /// 配るのは呼ぶ側。
+    fn change_withdrawn(
+        &self,
+        session: &Session,
+        state: &mut State,
+        car: CarId,
+        withdrawn: Option<bool>,
+    ) -> Result<bool> {
+        let mut practice = state.practice.clone();
+        if !practice.set_withdrawn(car, withdrawn) {
+            return Ok(false);
+        }
+        self.store
+            .lock()
+            .unwrap()
+            .set_practice(session.id, &practice)?;
+        state.practice = practice;
+        Ok(true)
     }
 
     /// 自己登録した端末から、エントリー名とクラスを直す（合言葉が合えば、パスコードは要らない）。
@@ -737,19 +927,41 @@ impl Hub {
     ///
     /// 開いているセッションを再開したら、起動し直したことの知らせ（[`Hub::restarted_at`]）を消す。
     pub fn append(&self, id: i64, append: AppendEvents) -> Result<Appended> {
-        let AppendEvents { source, mut events } = append;
+        let AppendEvents { source, events } = append;
         if source.trim().is_empty() {
             return Err(Error::BadRequest("source is empty".into()));
         }
+        if source == SELF_SOURCE {
+            return Err(Error::BadRequest(format!(
+                "source \"{SELF_SOURCE}\" is for self-reports"
+            )));
+        }
         let session = self.get(id)?;
         let mut state = session.state.lock().unwrap();
+        let (appended, resumed) = self.append_locked(&session, &mut state, &source, events)?;
+        drop(state);
+        if resumed && self.open_session() == Some(id) {
+            *self.restarted_at.write().unwrap() = None;
+        }
+        Ok(appended)
+    }
+
+    /// [`Hub::append`] の中身（セッションの状態を押さえたまま）。`Resume` を追記したら `true` も返す。
+    fn append_locked(
+        &self,
+        session: &Session,
+        state: &mut State,
+        source: &str,
+        mut events: Vec<NumberedEvent>,
+    ) -> Result<(Appended, bool)> {
+        let id = session.id;
         // 届き済みの番号のイベント（送り直し）は、確かめる前に除く（記録した後で、セッションを閉じるなどして状況が
         // 変わっていても、記録済みのものは断らない）
         {
             let store = self.store.lock().unwrap();
             let mut fresh = Vec::with_capacity(events.len());
             for numbered in events {
-                if !store.received(id, &source, numbered.seq)? {
+                if !store.received(id, source, numbered.seq)? {
                     fresh.push(numbered);
                 }
             }
@@ -842,28 +1054,29 @@ impl Hub {
             self.store
                 .lock()
                 .unwrap()
-                .append(id, state.log.len(), &source, events, received_at)?;
+                .append(id, state.log.len(), source, events, received_at)?;
         let count = accepted.len();
         let resumed = accepted
             .iter()
             .any(|event| matches!(event, Event::Resume { .. }));
+        if source == SELF_SOURCE {
+            state
+                .self_reported
+                .extend(state.log.len()..state.log.len() + count);
+        }
         state.log.extend(accepted);
         if count > 0 {
-            self.fill_queue(&session, &mut state)?;
-            self.assign_auto_cars(&session, &mut state)?;
+            self.fill_queue(session, state)?;
+            self.assign_auto_cars(session, state)?;
         }
         if count > 0 || stamped {
-            session.publish(&state);
+            session.publish(state);
         }
         let appended = Appended {
             accepted: count,
             events: state.log.len(),
         };
-        drop(state);
-        if resumed && self.open_session() == Some(id) {
-            *self.restarted_at.write().unwrap() = None;
-        }
-        Ok(appended)
+        Ok((appended, resumed))
     }
 
     /// 車番の車を返す。数字だけでない車番にまだ車がなければ、割り当てて保存する。
@@ -954,7 +1167,9 @@ impl Hub {
         state.auto = auto;
         self.fill_queue(&session, &mut state)?;
         session.publish(&state);
-        Ok(state.auto.view(&state.entries, &state.log))
+        Ok(state
+            .auto
+            .view(&state.entries, &state.log, &state.practice.withdrawn_cars()))
     }
 
     /// 自動の列入れが有効で、列が足りなければ、エントリー順に車を列に入れる。
@@ -969,7 +1184,12 @@ impl Hub {
             cars,
             skipped_in_queue,
             skipped_gone,
-        } = auto.pick(&state.entries, &state.log, &queue);
+        } = auto.pick(
+            &state.entries,
+            &state.log,
+            &queue,
+            &state.practice.withdrawn_cars(),
+        );
         if auto == state.auto {
             return Ok(());
         }
@@ -1228,6 +1448,7 @@ impl Session {
             auto,
             numbers,
             practice,
+            self_reported,
         } = loaded;
         let state = State {
             log,
@@ -1237,6 +1458,7 @@ impl Session {
             numbers,
             auto_skipped: None,
             practice,
+            self_reported,
             box_offsets: BTreeMap::new(),
             reserved_passage_id: 0,
         };
@@ -1264,6 +1486,15 @@ impl Session {
     }
 
     /// 結果を計算し直し、前と変わっていれば配る。
+    /// 配っている練習会の様子（練習会モードだけ）。
+    fn practice(&self) -> Result<Practice> {
+        self.snapshot
+            .borrow()
+            .practice
+            .clone()
+            .ok_or_else(|| Error::BadRequest("the session is not in the practice mode".into()))
+    }
+
     fn publish(&self, state: &State) {
         let next = calculate(&self.info.read().unwrap(), state);
         self.snapshot.send_if_modified(|current| {
@@ -1455,17 +1686,42 @@ fn at_mut(event: &mut Event) -> Option<&mut Micros> {
 fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
     let outcome = compute(&info.config, &state.log, state.clock.map(|c| c.time));
     let standings = outcome.standings();
+    let practice = (info.config.mode == Mode::Auto).then(|| {
+        state.practice.view(
+            &state.numbers,
+            &state.log,
+            &state.self_reported,
+            &outcome.queue,
+        )
+    });
     Snapshot {
         session: info.id,
         events: state.log.len(),
         outcome,
         standings,
         entries: state.entries.clone(),
-        auto_queue: state.auto.view(&state.entries, &state.log),
+        auto_queue: state
+            .auto
+            .view(&state.entries, &state.log, &state.practice.withdrawn_cars()),
         auto_skipped: state.auto_skipped.clone(),
         numbers: state.numbers.list(),
-        practice: (info.config.mode == Mode::Auto).then(|| state.practice.view(&state.numbers)),
+        practice,
     }
+}
+
+/// その車のその本目が DNS か（最後の `SetDns`）。
+fn dns_of(log: &[Event], car: CarId, heat: u32) -> bool {
+    log.iter()
+        .rev()
+        .find_map(|event| match *event {
+            Event::SetDns {
+                car: c,
+                heat: h,
+                dns,
+            } if c == car && h == heat => Some(dns),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// 自己登録のエントリー名を確かめる（空でなく、長すぎない）。前後の空白を除いたものを返す。
@@ -3256,6 +3512,214 @@ mod tests {
             .unwrap();
         assert_eq!(registered.number, "1");
         assert_eq!(hub.snapshot(id).unwrap().outcome.queue, [CarId(1)]);
+    }
+
+    fn reporting() -> PracticeSettings {
+        PracticeSettings {
+            self_report: true,
+            ..Default::default()
+        }
+    }
+
+    fn practice_view(hub: &Hub, id: i64) -> Practice {
+        hub.snapshot(id).unwrap().practice.clone().unwrap()
+    }
+
+    #[test]
+    fn participants_report_queueing_skipping_and_withdrawing() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub
+            .create_session(practice(PracticeSettings::default()))
+            .unwrap()
+            .id;
+        hub.set_open_session(Some(id)).unwrap();
+        hub.set_entries(id, vec![input("1"), input("2"), input("3")])
+            .unwrap();
+        let queue = |hub: &Hub| hub.snapshot(id).unwrap().outcome.queue.clone();
+        let car = CarId;
+        // 受け付けていなければ断る
+        assert!(matches!(
+            hub.self_report(id, SelfReport::Queue { car: car(1) }),
+            Err(Error::Conflict(_))
+        ));
+        hub.set_practice(id, reporting()).unwrap();
+        assert!(matches!(
+            hub.self_report(id, SelfReport::Queue { car: car(9) }),
+            Err(Error::BadRequest(_))
+        ));
+
+        // 並んだ。2 番は運営が並べた
+        hub.self_report(id, SelfReport::Queue { car: car(1) })
+            .unwrap();
+        assert!(matches!(
+            hub.self_report(id, SelfReport::Queue { car: car(1) }),
+            Err(Error::Conflict(_))
+        ));
+        let at = hub.snapshot(id).unwrap().events as u64;
+        hub.append(
+            id,
+            numbered(at, vec![Event::Enqueue { car: car(2), at: 0 }]),
+        )
+        .unwrap();
+        assert_eq!(queue(&hub), [car(1), car(2)]);
+        assert_eq!(practice_view(&hub, id).self_queued, [car(1)]);
+        // 本人が取り消せるのは本人が並んだものだけ
+        assert!(matches!(
+            hub.self_report(id, SelfReport::CancelQueue { car: car(2) }),
+            Err(Error::Conflict(_))
+        ));
+        hub.self_report(id, SelfReport::CancelQueue { car: car(1) })
+            .unwrap();
+        assert_eq!(queue(&hub), [car(2)]);
+        assert!(practice_view(&hub, id).self_queued.is_empty());
+
+        // 見送る: 列にいれば外す。取り消せるのは本人の見送りだけ
+        hub.self_report(
+            id,
+            SelfReport::Skip {
+                car: car(2),
+                heat: 1,
+            },
+        )
+        .unwrap();
+        assert!(queue(&hub).is_empty());
+        let heat = practice::CarHeat {
+            car: car(2),
+            heat: 1,
+        };
+        assert_eq!(practice_view(&hub, id).self_dns, [heat]);
+        assert!(matches!(
+            hub.self_report(
+                id,
+                SelfReport::CancelSkip {
+                    car: car(3),
+                    heat: 1
+                }
+            ),
+            Err(Error::Conflict(_))
+        ));
+        assert!(matches!(
+            hub.self_report(
+                id,
+                SelfReport::Skip {
+                    car: car(2),
+                    heat: 0
+                }
+            ),
+            Err(Error::BadRequest(_))
+        ));
+        hub.self_report(
+            id,
+            SelfReport::CancelSkip {
+                car: car(2),
+                heat: 1,
+            },
+        )
+        .unwrap();
+        assert!(practice_view(&hub, id).self_dns.is_empty());
+
+        // 今日はもう走らない: 運営が決めたものは本人には取り消せない。並べば取り消す
+        hub.self_report(id, SelfReport::Withdraw { car: car(3) })
+            .unwrap();
+        let withdrawn = |self_reported| {
+            vec![practice::Withdrawn {
+                car: car(3),
+                self_reported,
+            }]
+        };
+        assert_eq!(practice_view(&hub, id).withdrawn, withdrawn(true));
+        hub.set_withdrawn(
+            id,
+            SetWithdrawn {
+                car: car(3),
+                withdrawn: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(practice_view(&hub, id).withdrawn, withdrawn(false));
+        for report in [
+            SelfReport::CancelWithdraw { car: car(3) },
+            SelfReport::Queue { car: car(3) },
+        ] {
+            assert!(matches!(
+                hub.self_report(id, report),
+                Err(Error::Conflict(_))
+            ));
+        }
+        hub.set_withdrawn(
+            id,
+            SetWithdrawn {
+                car: car(3),
+                withdrawn: false,
+            },
+        )
+        .unwrap();
+        hub.self_report(id, SelfReport::Withdraw { car: car(3) })
+            .unwrap();
+        hub.self_report(id, SelfReport::Queue { car: car(3) })
+            .unwrap();
+        assert!(practice_view(&hub, id).withdrawn.is_empty());
+        assert_eq!(queue(&hub), [car(3)]);
+
+        // ほかの送り手は「self」を名乗れない
+        let mut events = numbered(0, vec![Event::Dequeue { car: car(3), at: 0 }]);
+        events.source = SELF_SOURCE.into();
+        assert!(matches!(hub.append(id, events), Err(Error::BadRequest(_))));
+    }
+
+    #[test]
+    fn the_auto_queue_skips_withdrawn_cars() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(practice(reporting())).unwrap().id;
+        hub.set_open_session(Some(id)).unwrap();
+        hub.set_entries(id, vec![input("1"), input("2"), input("3")])
+            .unwrap();
+        hub.self_report(id, SelfReport::Withdraw { car: CarId(2) })
+            .unwrap();
+        hub.change_auto_queue(id, AutoQueueChange::SetDepth { depth: 2 })
+            .unwrap();
+        hub.change_auto_queue(id, AutoQueueChange::SetEnabled { enabled: true })
+            .unwrap();
+        let snapshot = hub.snapshot(id).unwrap();
+        assert_eq!(snapshot.outcome.queue, [CarId(1), CarId(3)]);
+        assert!(
+            snapshot.auto_skipped.is_none(),
+            "no notice for withdrawn cars"
+        );
+        // 列にいる車が今日はもう走らないと言えば、列から外れ、次の車は入らない（この本目はもう誰もいない）
+        hub.self_report(id, SelfReport::Withdraw { car: CarId(3) })
+            .unwrap();
+        assert_eq!(hub.snapshot(id).unwrap().outcome.queue, [CarId(1)]);
+    }
+
+    #[test]
+    fn self_reports_survive_a_restart_and_an_export() {
+        let path = std::env::temp_dir().join(format!("lapper-hub-self-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        let id = hub.create_session(practice(reporting())).unwrap().id;
+        hub.set_open_session(Some(id)).unwrap();
+        hub.set_entries(id, vec![input("1"), input("2")]).unwrap();
+        hub.self_report(id, SelfReport::Queue { car: CarId(1) })
+            .unwrap();
+        hub.self_report(id, SelfReport::Withdraw { car: CarId(2) })
+            .unwrap();
+        let before = practice_view(&hub, id);
+        assert_eq!(before.self_queued, [CarId(1)]);
+        drop(hub);
+        let hub = Hub::open(Store::open(&path).unwrap()).unwrap();
+        assert_eq!(practice_view(&hub, id), before);
+        // 起動し直した後も、本人の申告は送り手の番号が重ならない
+        hub.set_open_session(Some(id)).unwrap();
+        hub.self_report(id, SelfReport::CancelQueue { car: CarId(1) })
+            .unwrap();
+        hub.self_report(id, SelfReport::Queue { car: CarId(1) })
+            .unwrap();
+        let before = practice_view(&hub, id);
+        let imported = hub.import_session(hub.export_session(id).unwrap()).unwrap();
+        assert_eq!(practice_view(&hub, imported.id), before);
+        drop(hub);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

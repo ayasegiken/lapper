@@ -1,14 +1,18 @@
 <!--
-  見る人向けの画面の「参加登録」（`#register`）。練習会で運営が自己登録を受け付けている間、参加者が自分で登録する。
+  見る人向けの画面の「参加登録」「自分の車」（`#register`）。練習会で運営が自己登録を受け付けている間、参加者が自分で登録する。
   - 入れるのはエントリー名、クラス（運営が選べるクラスを決めていれば）、車番（参加者が入れる練習会だけ）。
   - 登録が済んだら車番を大きく出す（車に番号を貼ってもらうため）。タイム表と順位への入口も出す。
   - この端末で登録した車は端末に覚え（[`registrations`]）、エントリー名とクラスを直せる（受け付けを終えた後も）。
   受け付けていなければ、その旨と、この端末で登録した車だけを出す。
+  運営が本人の申告を受け付けていれば、自分の車ごとに、列に並んだ・見送る・今日はもう走らないを知らせられる（[`MyCarReport`]）。
+  登録していない端末でも、車番を入れて自分の車を選べる（本人かどうかは確かめない）。
 -->
 <script lang="ts">
   import { editRegistration, register } from './api'
   import type { SessionInfo } from './bindings/SessionInfo'
   import type { Snapshot } from './bindings/Snapshot'
+  import { carNumbers, normalizeNumber } from './car.svelte'
+  import MyCarReport from './MyCarReport.svelte'
   import { registrations, type MyRegistration } from './registrations.svelte'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
@@ -18,6 +22,7 @@
 
   let settings = $derived(snapshot.practice?.settings ?? null)
   let accepting = $derived(settings?.self_register ?? false)
+  let reporting = $derived(settings?.self_report ?? false)
   let classes = $derived(settings?.classes ?? [])
   let mine = $derived(registrations.of(session.id))
   /** いま登録した車（車番を大きく出す）。 */
@@ -57,6 +62,25 @@
     } finally {
       busy = false
     }
+  }
+
+  // 車番で自分の車を選ぶ欄
+  let picking = $state(false)
+  let pickNumber = $state('')
+  let pickError = $state<string | null>(null)
+
+  function pick(event: SubmitEvent) {
+    event.preventDefault()
+    const number = normalizeNumber(pickNumber)
+    const car = carNumbers.lookup(number)
+    if (car === null || !entryOf(car)) {
+      pickError = `車番 ${number} はエントリーリストにありません`
+      return
+    }
+    registrations.pick(session.id, car, carNumbers.label(car))
+    pickNumber = ''
+    pickError = null
+    picking = false
   }
 
   // 直している車と、その欄
@@ -99,7 +123,7 @@
 
 {#if mine.length > 0}
   <section>
-    <h2>この端末で登録した車</h2>
+    <h2>自分の車</h2>
     <ul class="mine">
       {#each mine as r (r.car)}
         {@const entry = entryOf(r.car)}
@@ -135,17 +159,47 @@
                 <span class="muted">エントリーリストにありません（運営が外したのかもしれません）</span>
               {/if}
             </span>
-            {#if entry}<button type="button" onclick={() => startEdit(r)}>直す</button>{/if}
+            {#if entry && r.token}<button type="button" onclick={() => startEdit(r)}>直す</button>{/if}
+            {#if !r.token}
+              <button type="button" onclick={() => registrations.remove(session.id, r.car)}>この端末から外す</button>
+            {/if}
+            {#if reporting && entry}<MyCarReport session={session.id} {snapshot} car={r.car} />{/if}
           {/if}
         </li>
       {/each}
     </ul>
-    <p class="muted">エントリー名とクラスは、この端末から直せます。車番を変えたいとき、登録を取り消したいときは、運営に知らせてください。</p>
+    {#if mine.some((r) => r.token)}
+      <p class="muted">登録した車のエントリー名とクラスは、この端末から直せます。車番を変えたいとき、登録を取り消したいときは、運営に知らせてください。</p>
+    {/if}
   </section>
 {/if}
 
+{#if reporting}
+  {#if mine.length === 0 || picking}
+    <section>
+      <h2>車番で自分の車を選ぶ</h2>
+      <form onsubmit={pick}>
+        <label class="field">
+          <span>車番</span>
+          <input bind:value={pickNumber} maxlength="16" required autocomplete="off" />
+        </label>
+        {#if pickError}<p class="error" role="alert">{pickError}</p>{/if}
+        <div class="row">
+          <button class="primary">選ぶ</button>
+          {#if mine.length > 0}<button type="button" onclick={() => (picking = false)}>やめる</button>{/if}
+        </div>
+        <p class="muted">選んだ車は、この端末に覚えます。列に並んだこと、見送ること、今日はもう走らないことを、ここから運営に知らせられます。</p>
+      </form>
+    </section>
+  {:else}
+    <button type="button" class="another" onclick={() => (picking = true)}>ほかの車を車番で選ぶ</button>
+  {/if}
+{/if}
+
 {#if !accepting}
-  <p class="closed">今は参加登録を受け付けていません。</p>
+  {#if !reporting}
+    <p class="closed">今は参加登録を受け付けていません。</p>
+  {/if}
   <p class="links"><a href="#times">タイム表を見る</a><a href="#standings">順位を見る</a></p>
 {:else if mine.length > 0 && !another}
   <button type="button" class="another" onclick={() => (another = true)}>ほかの車も登録する</button>
@@ -287,6 +341,7 @@
   }
   .another {
     width: 100%;
+    margin-bottom: 1rem;
   }
   .closed {
     font-size: 1.125rem;

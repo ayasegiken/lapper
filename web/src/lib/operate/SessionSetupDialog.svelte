@@ -39,6 +39,7 @@
   let selfRegister = $state(false)
   /** フルオート（練習会モードだけ）。 */
   let fullAuto = $state(false)
+  let selfReport = $state(false)
   let busy = $state(false)
   let error = $state<string | null>(null)
   /** 「作る」を押したか（名前が空なことは、押すまで出さない。開いてすぐに問題が並ばないように）。 */
@@ -78,6 +79,7 @@
     maxRunTime = config?.max_run_time != null ? seconds(config.max_run_time) : ''
     selfRegister = false
     fullAuto = false
+    selfReport = false
     error = null
     tried = false
   }
@@ -132,7 +134,7 @@
         max_on_course: auto ? (maxOnCourseValue ?? null) : null,
         max_run_time: auto ? (maxRunTimeValue ?? null) : null,
         practice: auto
-          ? { self_register: selfRegister, numbering: 'Auto', first_number: null, classes: [], full_auto: fullAuto }
+          ? { self_register: selfRegister, numbering: 'Auto', first_number: null, classes: [], full_auto: fullAuto, self_report: selfReport }
           : undefined,
       })
       open = false
@@ -240,7 +242,7 @@
     {#if mode === 'Auto'}
       <section>
         <h3>練習会のエントリー</h3>
-        <p class="muted">運営はいつでもエントリーリストを編集できます。次の 2 つは、どちらか、両方、どちらもなし、を選べます。</p>
+        <p class="muted">運営はいつでもエントリーリストを編集できます。次の 3 つは、それぞれ入れるかを選べます。</p>
         <label class="choice">
           <input type="checkbox" bind:checked={selfRegister} />
           参加者の自己登録を受け付ける（参加者が自分のスマートフォンから登録する）
@@ -248,6 +250,10 @@
         <label class="choice">
           <input type="checkbox" bind:checked={fullAuto} />
           フルオート（出走待ちの列が空のままスタートした車を、仮の車番 a1, a2, … で記録する）
+        </label>
+        <label class="choice">
+          <input type="checkbox" bind:checked={selfReport} />
+          本人の申告を受け付ける（参加者が自分のスマートフォンから、列に並んだ・見送る・今日はもう走らないを知らせる）
         </label>
         <p class="muted">車番の振り方や選べるクラスは、作った後に設定の「練習会の設定」で決めます。途中でも変えられます。</p>
       </section>

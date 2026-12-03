@@ -23,8 +23,11 @@
     { hash: '#standings', label: '順位' },
   ]
   const OPERATE = '#operate'
-  /** 参加者の自己登録（練習会で受け付けている間か、この端末で登録した車があればタブを出す。貼り出す QR コードはここを開く）。 */
-  const REGISTER = { hash: '#register', label: '参加登録' }
+  /**
+   * 参加者の自己登録と本人の申告（練習会で受け付けている間か、この端末に自分の車があればタブを出す。貼り出す QR コードはここを開く）。
+   * 自分の車があれば（本人の申告だけを受け付けていても）「自分の車」、なければ「参加登録」と出す。
+   */
+  const REGISTER_HASH = '#register'
 
   let sessions = $state<SessionInfo[]>([])
   /**
@@ -43,10 +46,16 @@
   let hash = $state(location.hash || '#queue')
 
   let session = $derived(sessions.find((s) => s.id === open) ?? null)
-  let registering = $derived(
-    (snapshot?.practice?.settings.self_register ?? false) || (open !== null && registrations.of(open).length > 0),
+  let myCars = $derived(open !== null && registrations.of(open).length > 0)
+  let selfRegister = $derived(snapshot?.practice?.settings.self_register ?? false)
+  let selfReport = $derived(snapshot?.practice?.settings.self_report ?? false)
+  let register = $derived({
+    hash: REGISTER_HASH,
+    label: myCars || (selfReport && !selfRegister) ? '自分の車' : '参加登録',
+  })
+  let tabs = $derived(
+    selfRegister || selfReport || myCars || hash === REGISTER_HASH ? [register, ...views] : views,
   )
-  let tabs = $derived(registering || hash === REGISTER.hash ? [REGISTER, ...views] : views)
 
   /** どのセッションも開いていない間に捨てた計測ボックスの通過の数。 */
   let ignoredPassages = $state(0)
@@ -200,7 +209,7 @@
       <p class="message">表示できるセッションはありません。</p>
     {:else if !session || !snapshot}
       <p class="message">読み込んでいます…</p>
-    {:else if hash === REGISTER.hash}
+    {:else if hash === REGISTER_HASH}
       <RegisterView {session} {snapshot} />
     {:else if hash === '#course'}
       <CourseView {session} {snapshot} />
