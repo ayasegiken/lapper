@@ -33,6 +33,8 @@
   let pylon = $state('5')
   /** 区間ごとの最小タイム（秒）。中間の数を変えても消えないよう、いちばん多い区間の数だけ持つ。 */
   let minSegment = $state<string[]>([])
+  /** 区間ごとの最大タイム（秒）。持ち方は `minSegment` と同じ。 */
+  let maxSegment = $state<string[]>([])
   let maxOnCourse = $state('')
   let maxRunTime = $state('')
   /** 参加者の自己登録を受け付ける（練習会モードだけ）。 */
@@ -75,6 +77,10 @@
       const time = config?.min_segment[i] ?? 0
       return time > 0 ? seconds(time) : ''
     })
+    maxSegment = Array.from({ length: MAX_INTERMEDIATES + 1 }, (_, i) => {
+      const time = config?.max_segment[i] ?? null
+      return time != null ? seconds(time) : ''
+    })
     maxOnCourse = config?.max_on_course != null ? String(config.max_on_course) : ''
     maxRunTime = config?.max_run_time != null ? seconds(config.max_run_time) : ''
     selfRegister = false
@@ -90,6 +96,14 @@
 
   let pylonValue = $derived(readSeconds(pylon, 0, 60))
   let minSegmentValues = $derived(minSegment.slice(0, positions - 1).map((t) => readSeconds(t, 0, 600)))
+  let maxSegmentValues = $derived(maxSegment.slice(0, positions - 1).map((t) => readSeconds(t, 0, 3600)))
+  /** 最大が、同じ区間の最小より長いか（どちらかが空欄か 0 なら問わない）。 */
+  let segmentsOrdered = $derived(
+    maxSegmentValues.every((max, i) => {
+      const min = minSegmentValues[i]
+      return !max || !min || max > min
+    }),
+  )
   let maxOnCourseValue = $derived.by(() => {
     if (maxOnCourse.trim() === '') return null
     const n = Number(maxOnCourse.normalize('NFKC').trim())
@@ -104,6 +118,8 @@
     if (pylonValue == null) list.push('パイロンタッチの秒数は 0〜60 秒で入れてください')
     if (mode === 'Auto') {
       if (minSegmentValues.some((t) => t === undefined)) list.push('最小区間タイムは 0〜600 秒で入れてください')
+      if (maxSegmentValues.some((t) => t === undefined)) list.push('最大区間タイムは 0〜3600 秒で入れてください')
+      else if (!segmentsOrdered) list.push('最大区間タイムは、同じ区間の最小区間タイムより長くしてください')
       if (maxOnCourseValue === undefined) list.push('同時にコース上にいられる台数は 1〜50 台で入れてください')
       if (maxRunTimeValue === undefined) list.push('最大走行時間は 1〜3600 秒で入れてください')
     }
@@ -121,6 +137,7 @@
     }
     const auto = mode === 'Auto'
     const times = auto ? minSegmentValues.map((t) => t ?? 0) : []
+    const maxTimes = auto ? maxSegmentValues.map((t) => t ?? 0) : []
     busy = true
     error = null
     try {
@@ -131,6 +148,7 @@
         same_gate: sameGate,
         pylon_penalty: pylonValue!,
         min_segment: times.some((t) => t > 0) ? times : [],
+        max_segment: maxTimes.some((t) => t > 0) ? maxTimes : [],
         max_on_course: auto ? (maxOnCourseValue ?? null) : null,
         max_run_time: auto ? (maxRunTimeValue ?? null) : null,
         practice: auto
@@ -210,7 +228,9 @@
         <p class="muted">大会モードでは使いません。</p>
       {:else}
         <p class="muted">
-          空欄なら制限なし。最小区間タイムの目安は、その区間のいちばん速い区間タイムの 7 割です（作った後も、設定で変えられます）。
+          空欄なら制限なし。最小区間タイムの目安は、その区間のいちばん速い区間タイムの 7 割です。
+          最大区間タイムは、ゴールが反応しなかったときの備えで、ふだんは空欄で構いません（入れるなら、本当に遅い走行より十分長く）。
+          どちらも作った後に設定で変えられます。
         </p>
         <div class="segments">
           {#each segmentNames as label, i (i)}
@@ -220,6 +240,20 @@
                 type="text"
                 inputmode="decimal"
                 bind:value={minSegment[i]}
+                class="short"
+              />
+              <span>秒</span>
+            </label>
+          {/each}
+        </div>
+        <div class="segments">
+          {#each segmentNames as label, i (i)}
+            <label class="field inline">
+              <span>最大区間タイム {label}</span>
+              <input
+                type="text"
+                inputmode="decimal"
+                bind:value={maxSegment[i]}
                 class="short"
               />
               <span>秒</span>

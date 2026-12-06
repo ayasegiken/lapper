@@ -20,7 +20,7 @@
   import type { Snapshot } from '../bindings/Snapshot'
   import AutoQueueSettings from './AutoQueueSettings.svelte'
   import FullAutoSettings from './FullAutoSettings.svelte'
-  import MinSegmentSettings from './MinSegmentSettings.svelte'
+  import SegmentTimeSettings from './SegmentTimeSettings.svelte'
   import SelfRegisterSettings from './SelfRegisterSettings.svelte'
   import SelfReportSettings from './SelfReportSettings.svelte'
   import RelayPanel from './RelayPanel.svelte'
@@ -331,7 +331,11 @@
       </section>
       <section>
         <h3>最小区間タイム</h3>
-        <MinSegmentSettings {session} onChanged={onSessionsChanged} />
+        <SegmentTimeSettings {session} kind="min" onChanged={onSessionsChanged} />
+      </section>
+      <section>
+        <h3>最大区間タイム</h3>
+        <SegmentTimeSettings {session} kind="max" onChanged={onSessionsChanged} />
       </section>
     </div>
   {:else if tab === 'relay'}

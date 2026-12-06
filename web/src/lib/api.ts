@@ -71,6 +71,11 @@ export async function setMinSegment(session: number, minSegment: number[]): Prom
   return request('PUT', `/api/sessions/${session}/min-segment`, { min_segment: minSegment })
 }
 
+/** 最大区間タイムを変える（練習会モードのセッションだけ。0 は制限なし。これまでの走行も計算し直す）。 */
+export async function setMaxSegment(session: number, maxSegment: number[]): Promise<SessionInfo> {
+  return request('PUT', `/api/sessions/${session}/max-segment`, { max_segment: maxSegment })
+}
+
 /** 練習会の設定（自己登録とフルオート）を変える（練習会モードのセッションだけ）。変えた後の登録とスタートにだけ効く。 */
 export async function setPractice(session: number, settings: PracticeSettings): Promise<Practice> {
   return request('PUT', `/api/sessions/${session}/practice`, settings)

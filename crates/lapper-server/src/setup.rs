@@ -14,6 +14,8 @@ pub const MAX_NAME_LEN: usize = 100;
 pub const MAX_PYLON_PENALTY: Micros = 60 * SECOND;
 /// 最小区間タイムの上限。
 pub const MAX_MIN_SEGMENT: Micros = 600 * SECOND;
+/// 最大区間タイムの上限。
+pub const MAX_MAX_SEGMENT: Micros = 3600 * SECOND;
 /// 最大走行時間の範囲。
 pub const MAX_RUN_TIME: std::ops::RangeInclusive<Micros> = SECOND..=3600 * SECOND;
 /// 同時走行の上限の上限。
@@ -50,6 +52,7 @@ pub fn config(setup: &SessionSetup) -> Result<Config> {
     config.mode = setup.mode;
     config.pylon_penalty = round_to_millis(setup.pylon_penalty);
     config.min_segment = min_segment(&setup.min_segment, segments)?;
+    config.max_segment = max_segment(&setup.max_segment, &config.min_segment)?;
     if let Some(n) = setup.max_on_course
         && !(1..=MAX_ON_COURSE).contains(&n)
     {
@@ -87,6 +90,45 @@ pub fn min_segment(times: &[Micros], segments: usize) -> Result<Vec<Micros>> {
     }
 }
 
+/// 最大区間タイムを確かめて、区間の数（`min` の長さ）にそろえる。値の並べ方は [`min_segment`] と同じで、0 は制限なし。
+/// 制限のある区間は、最小区間タイムより長くする（同じか短いと、その区間を通れる走行がなくなる）。
+pub fn max_segment(times: &[Micros], min: &[Micros]) -> Result<Vec<Option<Micros>>> {
+    let segments = min.len();
+    if times.iter().any(|t| !(0..=MAX_MAX_SEGMENT).contains(t)) {
+        return Err(Error::BadRequest(format!(
+            "maximum segment times must be 0 to {} seconds",
+            MAX_MAX_SEGMENT / SECOND
+        )));
+    }
+    let times = match times.len() {
+        0 => vec![0; segments],
+        1 => vec![times[0]; segments],
+        n if n == segments => times.to_vec(),
+        n => {
+            return Err(Error::BadRequest(format!(
+                "maximum segment times need 1 or {segments} values for this course, got {n}"
+            )));
+        }
+    };
+    let max: Vec<Option<Micros>> = times.into_iter().map(|t| (t > 0).then_some(t)).collect();
+    check_segment_order(min, &max)?;
+    Ok(max)
+}
+
+/// 最大区間タイムが、同じ区間の最小区間タイムより長いことを確かめる。
+pub fn check_segment_order(min: &[Micros], max: &[Option<Micros>]) -> Result<()> {
+    if min
+        .iter()
+        .zip(max)
+        .any(|(&min, max)| max.is_some_and(|max| max <= min))
+    {
+        return Err(Error::BadRequest(
+            "maximum segment times must be longer than the minimum segment times".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// ミリ秒に丸める（画面の小数の秒から作った値の、浮動小数点の端数を落とす）。
 fn round_to_millis(time: Micros) -> Micros {
     (time + MILLISECOND / 2).div_euclid(MILLISECOND) * MILLISECOND
@@ -106,6 +148,7 @@ mod tests {
             same_gate: false,
             pylon_penalty: 3 * SECOND,
             min_segment: vec![5 * SECOND],
+            max_segment: vec![],
             max_on_course: Some(3),
             max_run_time: Some(180 * SECOND),
             practice: None,
@@ -118,6 +161,7 @@ mod tests {
         assert_eq!(config.course.gates(), [GateId(0), GateId(1), GateId(3)]);
         assert_eq!(config.pylon_penalty, 3 * SECOND);
         assert_eq!(config.min_segment, [5 * SECOND, 5 * SECOND]);
+        assert_eq!(config.max_segment, [None, None]);
         assert_eq!(config.max_on_course, Some(3));
         assert_eq!(config.max_run_time, Some(180 * SECOND));
 
@@ -152,6 +196,19 @@ mod tests {
                 ..setup()
             },
             SessionSetup {
+                max_segment: vec![1, 2, 3],
+                ..setup()
+            },
+            SessionSetup {
+                max_segment: vec![MAX_MAX_SEGMENT + 1],
+                ..setup()
+            },
+            // 最小区間タイム（5 秒）と同じか短い
+            SessionSetup {
+                max_segment: vec![0, 5 * SECOND],
+                ..setup()
+            },
+            SessionSetup {
                 max_on_course: Some(0),
                 ..setup()
             },
@@ -166,6 +223,23 @@ mod tests {
                 "{setup:?}"
             );
         }
+    }
+
+    #[test]
+    fn maximum_segment_times_use_zero_for_no_limit() {
+        let config = config(&SessionSetup {
+            max_segment: vec![90 * SECOND],
+            ..setup()
+        })
+        .unwrap();
+        assert_eq!(config.max_segment, [Some(90 * SECOND), Some(90 * SECOND)]);
+
+        let config = self::config(&SessionSetup {
+            max_segment: vec![0, 90 * SECOND],
+            ..setup()
+        })
+        .unwrap();
+        assert_eq!(config.max_segment, [None, Some(90 * SECOND)]);
     }
 
     #[test]

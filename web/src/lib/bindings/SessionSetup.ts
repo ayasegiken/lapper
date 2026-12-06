@@ -27,6 +27,11 @@ pylon_penalty: number,
  */
 min_segment: Array<number>, 
 /**
+ * 区間ごとの最大タイム（練習会モードで使う）。最後の通過からこの時間内に次の地点を通らない走行は時間切れになる。
+ * 並べ方は `min_segment` と同じで、0 は制限なし。制限のある区間は最小区間タイムより長くする。省略すると制限なし。
+ */
+max_segment: Array<number>, 
+/**
  * 同時にコース上にいられる台数（練習会モードで使う）。`None` なら制限なし。
  */
 max_on_course: number | null, 

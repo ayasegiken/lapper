@@ -353,6 +353,28 @@ async fn sessions_can_be_set_up_without_opening_them() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8_lossy(&body).contains("need 1 or 2 values"));
 
+    // 最大区間タイムも同じ（0 は制限なし。最小区間タイムより長くする）
+    let path = format!("/api/sessions/{}/max-segment", practice.id);
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &path,
+        Some(json!({ "max_segment": [0, 90_000_000] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let changed: SessionInfo = serde_json::from_slice(&body).unwrap();
+    assert_eq!(changed.config.max_segment, [None, Some(90 * SECOND)]);
+    let (status, body) = send(
+        &app,
+        "PUT",
+        &path,
+        Some(json!({ "max_segment": [4_000_000] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&body).contains("longer than the minimum"));
+
     let mut bad = setup;
     bad["intermediates"] = json!(5);
     let (status, _) = send(&app, "POST", "/api/sessions/setup", Some(bad)).await;

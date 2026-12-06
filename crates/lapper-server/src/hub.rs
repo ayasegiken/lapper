@@ -318,15 +318,38 @@ impl Hub {
     /// 最小区間タイムを変える（練習会モードのセッションだけ。値の決まりはセッションを作るときと同じ）。
     /// これまでの走行も、新しい値で計算し直す。
     pub fn set_min_segment(&self, id: i64, times: &[Micros]) -> Result<SessionInfo> {
+        self.change_practice_config(id, "minimum segment times", |config| {
+            config.min_segment = setup::min_segment(times, config.course.segments())?;
+            setup::check_segment_order(&config.min_segment, &config.max_segment)
+        })
+    }
+
+    /// 最大区間タイムを変える（練習会モードのセッションだけ。値の決まりはセッションを作るときと同じ）。
+    /// これまでの走行も、新しい値で計算し直す。
+    pub fn set_max_segment(&self, id: i64, times: &[Micros]) -> Result<SessionInfo> {
+        self.change_practice_config(id, "maximum segment times", |config| {
+            config.max_segment = setup::max_segment(times, &config.min_segment)?;
+            Ok(())
+        })
+    }
+
+    /// 練習会モードのセッションの計測ロジックの設定を `change` で変えて保存し、これまでの走行も計算し直して配る。
+    /// `what` は大会モードのときのエラーに使う項目名。
+    fn change_practice_config(
+        &self,
+        id: i64,
+        what: &str,
+        change: impl FnOnce(&mut Config) -> Result<()>,
+    ) -> Result<SessionInfo> {
         let session = self.get(id)?;
         let state = session.state.lock().unwrap();
         let mut config = session.config();
         if config.mode != Mode::Auto {
-            return Err(Error::BadRequest(
-                "minimum segment times are only for the practice mode".into(),
-            ));
+            return Err(Error::BadRequest(format!(
+                "{what} are only for the practice mode"
+            )));
         }
-        config.min_segment = setup::min_segment(times, config.course.segments())?;
+        change(&mut config)?;
         self.store.lock().unwrap().set_config(id, &config)?;
         session.info.write().unwrap().config = config;
         session.publish(&state);
@@ -2513,6 +2536,72 @@ mod tests {
         let strict = hub.create_session(strict).unwrap().id;
         assert!(matches!(
             hub.set_min_segment(strict, &[SECOND]),
+            Err(Error::BadRequest(_))
+        ));
+    }
+
+    #[test]
+    fn max_segment_times_can_be_changed_and_recompute_the_runs() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.append(
+            id,
+            numbered(0, vec![pass(1, S, 10 * SECOND), pass(2, G, 100 * SECOND)]),
+        )
+        .unwrap();
+        let run = |hub: &Hub| hub.snapshot(id).unwrap().outcome.runs[0].clone();
+        assert_eq!(run(&hub).result, RunResult::Time(90 * SECOND));
+
+        // 90 秒の区間は 60 秒を超えるので、ゴールの前に時間切れになる
+        let info = hub.set_max_segment(id, &[60 * SECOND]).unwrap();
+        assert_eq!(info.config.max_segment, [Some(60 * SECOND)]);
+        assert_eq!(
+            run(&hub).status,
+            RunStatus::Off {
+                cause: OffCause::TimedOut,
+                at: 70 * SECOND
+            }
+        );
+        let saved = hub.store.lock().unwrap().load_session(id).unwrap();
+        assert_eq!(saved.info.config.max_segment, [Some(60 * SECOND)]);
+
+        // 決まりに合わない値は断り、今の値はそのまま
+        hub.set_min_segment(id, &[30 * SECOND]).unwrap();
+        for bad in [
+            vec![-1],
+            vec![3601 * SECOND],
+            vec![SECOND, SECOND],
+            vec![30 * SECOND],
+        ] {
+            assert!(matches!(
+                hub.set_max_segment(id, &bad),
+                Err(Error::BadRequest(_))
+            ));
+        }
+        assert_eq!(
+            hub.session(id).unwrap().config.max_segment,
+            [Some(60 * SECOND)]
+        );
+        // 最小区間タイムも、最大区間タイム以上にはできない
+        assert!(matches!(
+            hub.set_min_segment(id, &[60 * SECOND]),
+            Err(Error::BadRequest(_))
+        ));
+        assert_eq!(hub.session(id).unwrap().config.min_segment, [30 * SECOND]);
+
+        // 空（または 0）にすると制限なしに戻る
+        hub.set_max_segment(id, &[]).unwrap();
+        assert_eq!(hub.session(id).unwrap().config.max_segment, [None]);
+        assert_eq!(run(&hub).result, RunResult::Time(90 * SECOND));
+        hub.set_max_segment(id, &[0]).unwrap();
+        assert_eq!(hub.session(id).unwrap().config.max_segment, [None]);
+
+        // 大会モードでは使わないので変えられない
+        let mut strict = new_session();
+        strict.config.mode = Mode::Strict;
+        let strict = hub.create_session(strict).unwrap().id;
+        assert!(matches!(
+            hub.set_max_segment(strict, &[60 * SECOND]),
             Err(Error::BadRequest(_))
         ));
     }

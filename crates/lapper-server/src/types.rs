@@ -36,6 +36,14 @@ pub struct SetMinSegment {
     pub min_segment: Vec<Micros>,
 }
 
+/// 最大区間タイムを変える要求（練習会モードのセッションだけ）。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetMaxSegment {
+    /// 区間ごとの最大タイム。決まりは [`SessionSetup::max_segment`] と同じ（空ならなし、1 つなら全区間、区間の数だけあれば区間ごと、0 は制限なし）。
+    pub max_segment: Vec<Micros>,
+}
+
 /// セッションを作る要求。
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -66,6 +74,10 @@ pub struct SessionSetup {
     pub pylon_penalty: Micros,
     /// 区間ごとの最小タイム（練習会モードで使う）。空ならなし、1 つなら全区間、区間の数だけあれば区間ごと。
     pub min_segment: Vec<Micros>,
+    /// 区間ごとの最大タイム（練習会モードで使う）。最後の通過からこの時間内に次の地点を通らない走行は時間切れになる。
+    /// 並べ方は `min_segment` と同じで、0 は制限なし。制限のある区間は最小区間タイムより長くする。省略すると制限なし。
+    #[serde(default)]
+    pub max_segment: Vec<Micros>,
     /// 同時にコース上にいられる台数（練習会モードで使う）。`None` なら制限なし。
     pub max_on_course: Option<usize>,
     /// 最大走行時間（練習会モードで使う）。`None` なら制限なし。

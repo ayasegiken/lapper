@@ -37,6 +37,9 @@ new session (inputs: 0 start, 1-2 intermediates, 3 finish):
                          without inference (also with --simulate)
   --min-segment S[,S..]  minimum segment times in seconds: one for all
                          segments or one per segment (default: none)
+  --max-segment S[,S..]  maximum segment times in seconds, same layout,
+                         0 for no limit: runs that do not reach the next
+                         point in time are timed out (default: none)
   --max-on-course N      cars allowed on course at once (default: no limit)
   --max-run-time S       runs longer than S seconds time out (default: none)
   --pylon-penalty S      seconds added per pylon touch (default: 5;
@@ -64,6 +67,7 @@ struct Args {
     same_gate: bool,
     strict: bool,
     min_segment: Option<Vec<Micros>>,
+    max_segment: Option<Vec<Micros>>,
     max_on_course: Option<usize>,
     max_run_time: Option<Micros>,
     pylon_penalty: Option<Micros>,
@@ -86,6 +90,7 @@ fn parse_args() -> Result<Args, String> {
         same_gate: false,
         strict: false,
         min_segment: None,
+        max_segment: None,
         max_on_course: None,
         max_run_time: None,
         pylon_penalty: None,
@@ -122,6 +127,11 @@ fn parse_args() -> Result<Args, String> {
                 let times = value.split(',').map(duration).collect::<Result<_, _>>()?;
                 args.min_segment = Some(times);
             }
+            "--max-segment" => {
+                let value = value()?;
+                let times = value.split(',').map(duration).collect::<Result<_, _>>()?;
+                args.max_segment = Some(times);
+            }
             "--max-on-course" => args.max_on_course = Some(number(&value()?)?),
             "--max-run-time" => args.max_run_time = Some(duration(&value()?)?),
             "--pylon-penalty" => args.pylon_penalty = Some(duration(&value()?)?),
@@ -151,11 +161,12 @@ fn parse_args() -> Result<Args, String> {
     }
     let session_settings = args.same_gate
         || args.min_segment.is_some()
+        || args.max_segment.is_some()
         || args.max_on_course.is_some()
         || args.max_run_time.is_some();
     if session_settings && args.new_session.is_none() {
         return Err(
-            "--same-gate, --min-segment, --max-on-course and --max-run-time need --new-session"
+            "--same-gate, --min-segment, --max-segment, --max-on-course and --max-run-time need --new-session"
                 .into(),
         );
     }
@@ -330,6 +341,7 @@ fn new_session_config(args: &Args) -> Result<Config, String> {
         same_gate: args.same_gate,
         pylon_penalty: args.pylon_penalty.unwrap_or(5 * SECOND),
         min_segment: args.min_segment.clone().unwrap_or_default(),
+        max_segment: args.max_segment.clone().unwrap_or_default(),
         max_on_course: args.max_on_course,
         max_run_time: args.max_run_time,
         practice: None,

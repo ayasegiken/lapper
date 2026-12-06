@@ -54,6 +54,15 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
     /minimum segment times need 1 or (\d+) values for this course, got (\d+)/,
     (n) => `最小区間タイムの数がコースの区間の数（${n}）と合いません`,
   ],
+  [/maximum segment times must be 0 to (\d+) seconds/, (max) => `最大区間タイムは 0〜${max} 秒で入れてください`],
+  [
+    /maximum segment times need 1 or (\d+) values for this course, got (\d+)/,
+    (n) => `最大区間タイムの数がコースの区間の数（${n}）と合いません`,
+  ],
+  [
+    /maximum segment times must be longer than the minimum segment times/,
+    () => '最大区間タイムは、同じ区間の最小区間タイムより長くしてください',
+  ],
   [/session (\d+) does not take registrations now/, () => '今は参加登録を受け付けていません'],
   [/session (\d+) does not take self-reports now/, () => '今は本人の申告を受け付けていません'],
   [/car (\d+) is already queued/, () => 'もう列に並んでいます'],
@@ -76,6 +85,7 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
   [/too many classes: (\d+) \(at most (\d+)\)/, (count, max) => `クラスが多すぎます（${count} 個。${max} 個まで）`],
   [/class "(.*)" is longer than (\d+) characters/, (class_, max) => `クラス「${class_}」が ${max} 文字を超えています`],
   [/minimum segment times are only for the practice mode/, () => '最小区間タイムは練習会モードのセッションでだけ使います'],
+  [/maximum segment times are only for the practice mode/, () => '最大区間タイムは練習会モードのセッションでだけ使います'],
   [/session name is empty/, () => 'セッションの名前を入れてください'],
   [/session name is longer than (\d+) characters/, (max) => `セッションの名前が ${max} 文字を超えています`],
   [/car number "(.*)" is entered twice/, (number) => `#${number} がエントリーリストに 2 回あります`],
