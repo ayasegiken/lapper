@@ -63,6 +63,7 @@ const MESSAGES: [RegExp, (...groups: string[]) => string][] = [
     /maximum segment times must be longer than the minimum segment times/,
     () => '最大区間タイムは、同じ区間の最小区間タイムより長くしてください',
   ],
+  [/lockout must be ([\d.]+) to (\d+) seconds/, (min, max) => `二重反応の無視時間は ${min}〜${max} 秒で入れてください`],
   [/session (\d+) does not take registrations now/, () => '今は参加登録を受け付けていません'],
   [/session (\d+) does not take self-reports now/, () => '今は本人の申告を受け付けていません'],
   [/car (\d+) is already queued/, () => 'もう列に並んでいます'],

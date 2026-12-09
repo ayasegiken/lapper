@@ -1,6 +1,6 @@
 <!--
   運営の画面の設定。タブに分ける。
-  - 走行セッション: 「セッション」（開く・閉じる）、エントリーリスト。
+  - 走行セッション: 「セッション」（開く・閉じる）、エントリーリスト、二重反応の無視時間（開いているセッションの。どちらのモードでも）。
     - セッションを開いている: その名前と状態（計測中・中断中）、書き出す、閉じる。ほかのセッションの操作はしない
       （開いたままでは、ほかのセッションを開けないため）。
     - どれも開いていない: 開くセッションを選んで開く・書き出す、新しいセッションを作る、読み込む、古いセッションを隠す・削除する。
@@ -20,6 +20,7 @@
   import type { Snapshot } from '../bindings/Snapshot'
   import AutoQueueSettings from './AutoQueueSettings.svelte'
   import FullAutoSettings from './FullAutoSettings.svelte'
+  import LockoutSettings from './LockoutSettings.svelte'
   import SegmentTimeSettings from './SegmentTimeSettings.svelte'
   import SelfRegisterSettings from './SelfRegisterSettings.svelte'
   import SelfReportSettings from './SelfReportSettings.svelte'
@@ -309,6 +310,10 @@
             <button type="button" onclick={onEditEntries}>エントリーリストを編集</button>
           </div>
           <AutoQueueSettings {session} {snapshot} />
+        </section>
+        <section>
+          <h3>二重反応の無視時間</h3>
+          <LockoutSettings {session} onChanged={onSessionsChanged} />
         </section>
       {/if}
     </div>

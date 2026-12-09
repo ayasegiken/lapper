@@ -76,6 +76,11 @@ export async function setMaxSegment(session: number, maxSegment: number[]): Prom
   return request('PUT', `/api/sessions/${session}/max-segment`, { max_segment: maxSegment })
 }
 
+/** 二重反応の無視時間を、すべてのゲートで変える（どちらのモードでも。これまでの通過も計算し直す）。 */
+export async function setLockout(session: number, lockout: number): Promise<SessionInfo> {
+  return request('PUT', `/api/sessions/${session}/lockout`, { lockout })
+}
+
 /** 練習会の設定（自己登録とフルオート）を変える（練習会モードのセッションだけ）。変えた後の登録とスタートにだけ効く。 */
 export async function setPractice(session: number, settings: PracticeSettings): Promise<Practice> {
   return request('PUT', `/api/sessions/${session}/practice`, settings)

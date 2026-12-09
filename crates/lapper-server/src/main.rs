@@ -42,6 +42,8 @@ new session (inputs: 0 start, 1-2 intermediates, 3 finish):
                          point in time are timed out (default: none)
   --max-on-course N      cars allowed on course at once (default: no limit)
   --max-run-time S       runs longer than S seconds time out (default: none)
+  --lockout S            ignore a gate's triggers for S seconds after one
+                         it accepted, 0.1-10, all gates (default: 0.5)
   --pylon-penalty S      seconds added per pylon touch (default: 5;
                          also with --simulate)
 
@@ -70,6 +72,7 @@ struct Args {
     max_segment: Option<Vec<Micros>>,
     max_on_course: Option<usize>,
     max_run_time: Option<Micros>,
+    lockout: Option<Micros>,
     pylon_penalty: Option<Micros>,
     simulate: Option<String>,
     faults: String,
@@ -93,6 +96,7 @@ fn parse_args() -> Result<Args, String> {
         max_segment: None,
         max_on_course: None,
         max_run_time: None,
+        lockout: None,
         pylon_penalty: None,
         simulate: None,
         faults: "light".into(),
@@ -134,6 +138,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--max-on-course" => args.max_on_course = Some(number(&value()?)?),
             "--max-run-time" => args.max_run_time = Some(duration(&value()?)?),
+            "--lockout" => args.lockout = Some(duration(&value()?)?),
             "--pylon-penalty" => args.pylon_penalty = Some(duration(&value()?)?),
             "--simulate" => args.simulate = Some(value()?),
             "--faults" => args.faults = value()?,
@@ -158,6 +163,9 @@ fn parse_args() -> Result<Args, String> {
     }
     if args.pylon_penalty.is_some() && !creates_session {
         return Err("--pylon-penalty needs --new-session or --simulate".into());
+    }
+    if args.lockout.is_some() && args.new_session.is_none() {
+        return Err("--lockout needs --new-session".into());
     }
     let session_settings = args.same_gate
         || args.min_segment.is_some()
@@ -344,6 +352,7 @@ fn new_session_config(args: &Args) -> Result<Config, String> {
         max_segment: args.max_segment.clone().unwrap_or_default(),
         max_on_course: args.max_on_course,
         max_run_time: args.max_run_time,
+        lockout: args.lockout,
         practice: None,
     };
     setup::config(&setup).map_err(|e| match e {

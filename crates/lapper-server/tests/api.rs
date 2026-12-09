@@ -375,6 +375,21 @@ async fn sessions_can_be_set_up_without_opening_them() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8_lossy(&body).contains("longer than the minimum"));
 
+    // 二重反応の無視時間は、作るときに決められ、大会モードでも後から変えられる
+    let mut with_lockout = setup.clone();
+    with_lockout["lockout"] = json!(1_500_000);
+    let (_, body) = send(&app, "POST", "/api/sessions/setup", Some(with_lockout)).await;
+    let created: SessionInfo = serde_json::from_slice(&body).unwrap();
+    assert_eq!(created.config.default_gate.lockout, 1500 * MILLISECOND);
+    let path = format!("/api/sessions/{}/lockout", session.id);
+    let (status, body) = send(&app, "PUT", &path, Some(json!({ "lockout": 2_000_000 }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let changed: SessionInfo = serde_json::from_slice(&body).unwrap();
+    assert_eq!(changed.config.default_gate.lockout, 2 * SECOND);
+    let (status, body) = send(&app, "PUT", &path, Some(json!({ "lockout": 0 }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&body).contains("lockout must be 0.1 to 10 seconds"));
+
     let mut bad = setup;
     bad["intermediates"] = json!(5);
     let (status, _) = send(&app, "POST", "/api/sessions/setup", Some(bad)).await;

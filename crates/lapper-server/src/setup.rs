@@ -20,6 +20,8 @@ pub const MAX_MAX_SEGMENT: Micros = 3600 * SECOND;
 pub const MAX_RUN_TIME: std::ops::RangeInclusive<Micros> = SECOND..=3600 * SECOND;
 /// 同時走行の上限の上限。
 pub const MAX_ON_COURSE: usize = 50;
+/// 二重反応の無視時間の範囲。
+pub const LOCKOUT: std::ops::RangeInclusive<Micros> = 100 * MILLISECOND..=10 * SECOND;
 
 /// セッションの名前を確かめる（空でなく、[`MAX_NAME_LEN`] 文字まで）。画面から作るとき、API で作るとき、読み込むときに使う。
 pub fn check_name(name: &str) -> Result<()> {
@@ -69,7 +71,27 @@ pub fn config(setup: &SessionSetup) -> Result<Config> {
         ));
     }
     config.max_run_time = setup.max_run_time;
+    if let Some(time) = setup.lockout {
+        set_lockout(&mut config, time)?;
+    }
     Ok(config)
+}
+
+/// 二重反応の無視時間（[`LOCKOUT`] の範囲。ミリ秒に丸める）を、すべてのゲートに設定する。
+pub fn set_lockout(config: &mut Config, time: Micros) -> Result<()> {
+    let time = round_to_millis(time);
+    if !LOCKOUT.contains(&time) {
+        return Err(Error::BadRequest(format!(
+            "lockout must be {} to {} seconds",
+            *LOCKOUT.start() as f64 / SECOND as f64,
+            LOCKOUT.end() / SECOND
+        )));
+    }
+    config.default_gate.lockout = time;
+    for gate in config.gates.values_mut() {
+        gate.lockout = time;
+    }
+    Ok(())
 }
 
 /// 最小区間タイムを確かめて、区間の数にそろえる。空ならなし（すべて 0）、1 つなら全区間に同じ値、区間の数だけあれば区間ごと。
@@ -151,6 +173,7 @@ mod tests {
             max_segment: vec![],
             max_on_course: Some(3),
             max_run_time: Some(180 * SECOND),
+            lockout: None,
             practice: None,
         }
     }
@@ -164,6 +187,7 @@ mod tests {
         assert_eq!(config.max_segment, [None, None]);
         assert_eq!(config.max_on_course, Some(3));
         assert_eq!(config.max_run_time, Some(180 * SECOND));
+        assert_eq!(config.default_gate.lockout, 500 * MILLISECOND);
 
         let same = SessionSetup {
             intermediates: 0,
@@ -216,6 +240,14 @@ mod tests {
                 max_run_time: Some(0),
                 ..setup()
             },
+            SessionSetup {
+                lockout: Some(99 * MILLISECOND),
+                ..setup()
+            },
+            SessionSetup {
+                lockout: Some(10 * SECOND + MILLISECOND),
+                ..setup()
+            },
         ];
         for setup in bad {
             assert!(
@@ -240,6 +272,26 @@ mod tests {
         })
         .unwrap();
         assert_eq!(config.max_segment, [None, Some(90 * SECOND)]);
+    }
+
+    #[test]
+    fn lockout_is_the_same_for_every_gate() {
+        let mut config = config(&SessionSetup {
+            lockout: Some(1_500_000),
+            ..setup()
+        })
+        .unwrap();
+        for &gate in config.course.gates() {
+            assert_eq!(config.gate(gate).lockout, 1500 * MILLISECOND);
+        }
+        // ゲートごとの設定があっても、すべて変える
+        config.gates.insert(GateId(1), config.default_gate);
+        set_lockout(&mut config, 2_000_400).unwrap();
+        assert_eq!(config.gate(GateId(0)).lockout, 2 * SECOND);
+        assert_eq!(config.gate(GateId(1)).lockout, 2 * SECOND);
+        // 範囲外なら変えない
+        assert!(set_lockout(&mut config, 50 * MILLISECOND).is_err());
+        assert_eq!(config.gate(GateId(1)).lockout, 2 * SECOND);
     }
 
     #[test]

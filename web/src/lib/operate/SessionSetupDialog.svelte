@@ -31,6 +31,8 @@
   let intermediates = $state(MAX_INTERMEDIATES)
   let sameGate = $state(false)
   let pylon = $state('5')
+  /** 二重反応の無視時間（秒。すべてのゲートで同じ）。 */
+  let lockout = $state('0.5')
   /** 区間ごとの最小タイム（秒）。中間の数を変えても消えないよう、いちばん多い区間の数だけ持つ。 */
   let minSegment = $state<string[]>([])
   /** 区間ごとの最大タイム（秒）。持ち方は `minSegment` と同じ。 */
@@ -73,6 +75,7 @@
     sameGate = course ? course[0] === course[course.length - 1] : false
     intermediates = course ? Math.min(Math.max(course.length - 2, 0), MAX_INTERMEDIATES) : MAX_INTERMEDIATES
     pylon = seconds(config?.pylon_penalty ?? 5 * SECOND)
+    lockout = seconds(config?.default_gate.lockout ?? SECOND / 2)
     minSegment = Array.from({ length: MAX_INTERMEDIATES + 1 }, (_, i) => {
       const time = config?.min_segment[i] ?? 0
       return time > 0 ? seconds(time) : ''
@@ -95,6 +98,7 @@
   }
 
   let pylonValue = $derived(readSeconds(pylon, 0, 60))
+  let lockoutValue = $derived(readSeconds(lockout, 0.1, 10))
   let minSegmentValues = $derived(minSegment.slice(0, positions - 1).map((t) => readSeconds(t, 0, 600)))
   let maxSegmentValues = $derived(maxSegment.slice(0, positions - 1).map((t) => readSeconds(t, 0, 3600)))
   /** 最大が、同じ区間の最小より長いか（どちらかが空欄か 0 なら問わない）。 */
@@ -116,6 +120,7 @@
     const list: string[] = []
     if (name.trim() === '') list.push(NO_NAME)
     if (pylonValue == null) list.push('パイロンタッチの秒数は 0〜60 秒で入れてください')
+    if (lockoutValue == null) list.push('二重反応の無視時間は 0.1〜10 秒で入れてください')
     if (mode === 'Auto') {
       if (minSegmentValues.some((t) => t === undefined)) list.push('最小区間タイムは 0〜600 秒で入れてください')
       if (maxSegmentValues.some((t) => t === undefined)) list.push('最大区間タイムは 0〜3600 秒で入れてください')
@@ -147,6 +152,7 @@
         intermediates,
         same_gate: sameGate,
         pylon_penalty: pylonValue!,
+        lockout: lockoutValue!,
         min_segment: times.some((t) => t > 0) ? times : [],
         max_segment: maxTimes.some((t) => t > 0) ? maxTimes : [],
         max_on_course: auto ? (maxOnCourseValue ?? null) : null,
@@ -220,6 +226,15 @@
         <input type="text" inputmode="decimal" bind:value={pylon} class="short" />
         <span>秒</span>
       </label>
+      <label class="field inline">
+        <span>二重反応の無視時間</span>
+        <input type="text" inputmode="decimal" bind:value={lockout} class="short" />
+        <span>秒</span>
+      </label>
+      <p class="muted">
+        光電管が反応してから、この時間内の同じ光電管の反応を無視します（すべての光電管で同じ。0.1〜10 秒）。
+        ふだんは 0.5 秒で構いません。スタートで 1 台に 2 回反応するときは長くします。作った後に設定で変えられます。
+      </p>
     </section>
 
     <section class:off={mode === 'Strict'}>

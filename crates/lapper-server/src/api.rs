@@ -17,6 +17,7 @@
 //! | PUT | `/api/sessions/{id}/hidden` | セッションを一覧から隠す・戻す（[`SetHidden`]）。開いているセッションは隠せない（409） |
 //! | PUT | `/api/sessions/{id}/min-segment` | 最小区間タイムを変える（[`SetMinSegment`] → [`SessionInfo`]）。練習会モードのセッションだけ。これまでの走行も計算し直す |
 //! | PUT | `/api/sessions/{id}/max-segment` | 最大区間タイムを変える（[`SetMaxSegment`] → [`SessionInfo`]）。練習会モードのセッションだけ。これまでの走行も計算し直す |
+//! | PUT | `/api/sessions/{id}/lockout` | 二重反応の無視時間を変える（[`SetLockout`] → [`SessionInfo`]）。どちらのモードでも。これまでの通過も計算し直す |
 //! | PUT | `/api/sessions/{id}/practice` | 練習会の設定（自己登録とフルオート）を変える（[`PracticeSettings`] → [`Practice`]）。練習会モードのセッションだけ |
 //! | POST | `/api/sessions/{id}/registrations` | 参加者が自分で登録する（[`NewRegistration`] → [`Registered`]）。パスコードは要らない。自己登録を受け付けている、開いているセッションだけ（ほかは 409）。車番が重なれば 409 |
 //! | PUT | `/api/sessions/{id}/registrations/{car}` | 登録した端末から、エントリー名とクラスを直す（[`EditRegistration`] → [`Entry`]）。パスコードの代わりに、登録で受け取った合言葉を付ける（違えば 401） |
@@ -70,8 +71,8 @@ use crate::relay::{self, DeployRelay, RelayStatus, SetRelay, SetRelayToken};
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry, Heartbeat,
     NewCarNumber, NewSession, Notice, OpenSession, OperatorStatus, SessionExport, SessionInfo,
-    SessionSetup, SetEntries, SetHidden, SetMaxSegment, SetMinSegment, SetNotice, SetOpenSession,
-    SetPasscode, ShareTarget, Snapshot,
+    SessionSetup, SetEntries, SetHidden, SetLockout, SetMaxSegment, SetMinSegment, SetNotice,
+    SetOpenSession, SetPasscode, ShareTarget, Snapshot,
 };
 use crate::web::WebFiles;
 
@@ -102,6 +103,7 @@ pub fn router(hub: Arc<Hub>, web: Option<&WebFiles>) -> Router {
         .route("/sessions/{id}/hidden", put(set_hidden))
         .route("/sessions/{id}/min-segment", put(set_min_segment))
         .route("/sessions/{id}/max-segment", put(set_max_segment))
+        .route("/sessions/{id}/lockout", put(set_lockout))
         .route("/sessions/{id}/practice", put(set_practice))
         .route("/sessions/{id}/registrations", post(register))
         .route("/sessions/{id}/registrations/{car}", put(edit_registration))
@@ -342,6 +344,14 @@ async fn set_max_segment(
     Json(body): Json<SetMaxSegment>,
 ) -> Result<Json<SessionInfo>> {
     Ok(Json(hub.set_max_segment(id, &body.max_segment)?))
+}
+
+async fn set_lockout(
+    State(hub): State<Arc<Hub>>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<SetLockout>,
+) -> Result<Json<SessionInfo>> {
+    Ok(Json(hub.set_lockout(id, body.lockout)?))
 }
 
 async fn set_practice(

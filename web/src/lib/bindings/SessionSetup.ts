@@ -40,6 +40,11 @@ max_on_course: number | null,
  */
 max_run_time: number | null, 
 /**
+ * 二重反応の無視時間（両方のモードで使う）。同じゲートで、受け付けた反応からこの時間内の反応を無視する。
+ * すべてのゲートに同じ値を使う。0.1〜10 秒（ミリ秒に丸める）。省略すると 0.5 秒。
+ */
+lockout?: number, 
+/**
  * 練習会の設定（[`crate::practice`]。練習会モードだけ）。省略すると、自己登録もフルオートもなし。
  */
 practice?: PracticeSettings, };

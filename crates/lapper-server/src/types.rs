@@ -44,6 +44,14 @@ pub struct SetMaxSegment {
     pub max_segment: Vec<Micros>,
 }
 
+/// 二重反応の無視時間を変える要求（どちらのモードでも）。
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SetLockout {
+    /// すべてのゲートの二重反応の無視時間。決まりは [`SessionSetup::lockout`] と同じ。
+    pub lockout: Micros,
+}
+
 /// セッションを作る要求。
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -82,6 +90,11 @@ pub struct SessionSetup {
     pub max_on_course: Option<usize>,
     /// 最大走行時間（練習会モードで使う）。`None` なら制限なし。
     pub max_run_time: Option<Micros>,
+    /// 二重反応の無視時間（両方のモードで使う）。同じゲートで、受け付けた反応からこの時間内の反応を無視する。
+    /// すべてのゲートに同じ値を使う。0.1〜10 秒（ミリ秒に丸める）。省略すると 0.5 秒。
+    #[serde(default)]
+    #[ts(optional)]
+    pub lockout: Option<Micros>,
     /// 練習会の設定（[`crate::practice`]。練習会モードだけ）。省略すると、自己登録もフルオートもなし。
     #[serde(default)]
     #[ts(optional)]

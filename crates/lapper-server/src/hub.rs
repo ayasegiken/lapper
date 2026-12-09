@@ -333,7 +333,13 @@ impl Hub {
         })
     }
 
-    /// 練習会モードのセッションの計測ロジックの設定を `change` で変えて保存し、これまでの走行も計算し直して配る。
+    /// 二重反応の無視時間を、すべてのゲートで変える（どちらのモードでも。値の決まりはセッションを作るときと同じ）。
+    /// これまでの通過も、新しい値で計算し直す（大会モードでは、無視される通過が増減すると、順番どおりの割り当てがずれうる）。
+    pub fn set_lockout(&self, id: i64, time: Micros) -> Result<SessionInfo> {
+        self.change_config(id, |config| setup::set_lockout(config, time))
+    }
+
+    /// 練習会モードのセッションの計測ロジックの設定を `change` で変える（[`Hub::change_config`]）。
     /// `what` は大会モードのときのエラーに使う項目名。
     fn change_practice_config(
         &self,
@@ -341,14 +347,25 @@ impl Hub {
         what: &str,
         change: impl FnOnce(&mut Config) -> Result<()>,
     ) -> Result<SessionInfo> {
+        self.change_config(id, |config| {
+            if config.mode != Mode::Auto {
+                return Err(Error::BadRequest(format!(
+                    "{what} are only for the practice mode"
+                )));
+            }
+            change(config)
+        })
+    }
+
+    /// セッションの計測ロジックの設定を `change` で変えて保存し、これまでの走行も計算し直して配る。
+    fn change_config(
+        &self,
+        id: i64,
+        change: impl FnOnce(&mut Config) -> Result<()>,
+    ) -> Result<SessionInfo> {
         let session = self.get(id)?;
         let state = session.state.lock().unwrap();
         let mut config = session.config();
-        if config.mode != Mode::Auto {
-            return Err(Error::BadRequest(format!(
-                "{what} are only for the practice mode"
-            )));
-        }
         change(&mut config)?;
         self.store.lock().unwrap().set_config(id, &config)?;
         session.info.write().unwrap().config = config;
@@ -2604,6 +2621,51 @@ mod tests {
             hub.set_max_segment(strict, &[60 * SECOND]),
             Err(Error::BadRequest(_))
         ));
+    }
+
+    #[test]
+    fn lockout_can_be_changed_in_both_modes_and_recomputes_the_passages() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let mut strict = new_session();
+        strict.config.mode = Mode::Strict;
+        let id = hub.create_session(strict).unwrap().id;
+        // スタートが 1 秒あけて 2 回反応した（車体の光った面）
+        hub.append(
+            id,
+            numbered(
+                0,
+                vec![
+                    pass(1, S, 10 * SECOND),
+                    pass(2, S, 11 * SECOND),
+                    pass(3, G, 100 * SECOND),
+                ],
+            ),
+        )
+        .unwrap();
+        let runs = |hub: &Hub| hub.snapshot(id).unwrap().outcome.runs.len();
+        assert_eq!(runs(&hub), 2);
+
+        // 2 秒にすると、2 回目は二重反応として無視される
+        let info = hub.set_lockout(id, 2 * SECOND).unwrap();
+        assert_eq!(info.config.default_gate.lockout, 2 * SECOND);
+        assert_eq!(runs(&hub), 1);
+        let saved = hub.store.lock().unwrap().load_session(id).unwrap();
+        assert_eq!(saved.info.config.default_gate.lockout, 2 * SECOND);
+
+        // 範囲外は断り、今の値はそのまま
+        for bad in [0, 99 * MILLISECOND, 11 * SECOND] {
+            assert!(matches!(
+                hub.set_lockout(id, bad),
+                Err(Error::BadRequest(_))
+            ));
+        }
+        assert_eq!(
+            hub.session(id).unwrap().config.default_gate.lockout,
+            2 * SECOND
+        );
+
+        hub.set_lockout(id, 500 * MILLISECOND).unwrap();
+        assert_eq!(runs(&hub), 2);
     }
 
     #[test]
