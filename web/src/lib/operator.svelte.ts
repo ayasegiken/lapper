@@ -131,7 +131,7 @@ class Operator {
     }
     const bytes = utf8ToBytes(next)
     if (bytes.length > 64) throw new Error('運営パスコードは 64 文字までです')
-    const sealed = bytesToHex(bytes.map((b, i) => b ^ stream[i]))
+    const sealed = bytesToHex(bytes.map((b, i) => b ^ stream[i]!))
     const body = JSON.stringify({ sealed })
     const path = '/api/operator/passcode'
     const authorization = await this.#authorization(current, 'PUT', path, body, counter)

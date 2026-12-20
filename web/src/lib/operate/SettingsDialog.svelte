@@ -77,7 +77,7 @@
   // 作った・読み込んだばかりのセッションは、一覧を読み直すまで `sessions` にないが、選んだままにする
   // （ほかのセッションに選び直すと、知らせと違うセッションを開いてしまう）
   $effect(() => {
-    if (chosenId === null && listed.length > 0) chosenId = listed[0].id
+    if (chosenId === null && listed.length > 0) chosenId = listed[0]!.id
   })
   let suspended = $derived(snapshot?.outcome.suspended_since != null)
   let blocker = $derived(snapshot ? closeBlocker(snapshot) : null)
@@ -175,7 +175,7 @@
   const panelIds = Object.keys(panels) as PanelId[]
 
   function setPanel(column: number, slot: number, value: string) {
-    layout.current.columns[column].panels[slot] = value as PanelId
+    layout.current.columns[column]!.panels[slot] = value as PanelId
     layout.save()
   }
 </script>

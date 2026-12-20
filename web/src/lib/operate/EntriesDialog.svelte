@@ -124,6 +124,7 @@
 
   function moveRow(i: number, to: number) {
     const [row] = rows.splice(i, 1)
+    if (!row) return
     rows.splice(to, 0, row)
     edited()
   }

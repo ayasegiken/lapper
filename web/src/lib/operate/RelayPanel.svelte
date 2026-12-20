@@ -248,7 +248,7 @@
           </select>
         </label>
       {:else if accounts.length === 1}
-        <p class="muted">アカウント: {accounts[0].name}</p>
+        <p class="muted">アカウント: {accounts[0]!.name}</p>
       {/if}
       <div class="row">
         <button type="button" class="primary" disabled={busy !== null || accountId === ''} onclick={deploy}

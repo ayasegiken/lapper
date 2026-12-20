@@ -244,7 +244,7 @@
   />
 {:else if BOARDS[hash]}
   {#if snapshot}
-    <BoardView {snapshot} kind={BOARDS[hash]} connected={connection === 'open' && venueLostAt === null} />
+    <BoardView {snapshot} kind={BOARDS[hash]!} connected={connection === 'open' && venueLostAt === null} />
   {:else}
     <p class="message board-message">
       {loadError ? 'サーバーに接続できません' : open === null ? '表示できるセッションはありません' : '読み込んでいます…'}

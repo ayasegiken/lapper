@@ -27,7 +27,8 @@
   /** 再出走を待っている車と、列の中のその位置（同じ車が 2 回以上いれば先のほう）。 */
   let reruns = $derived(rerunCars(snapshot))
   function isRerun(i: number): boolean {
-    return reruns.has(queue[i]) && queue.indexOf(queue[i]) === i
+    const car = queue[i]
+    return car !== undefined && reruns.has(car) && queue.indexOf(car) === i
   }
   /** キーボードで選んでいる位置。 */
   let selected = $derived(operating && keyboard.shown ? keyboard.queueIndex(queue) : -1)
@@ -65,7 +66,7 @@
   let dropAt = $derived.by(() => {
     if (!drag) return null
     const { from, centers, dy } = drag
-    const y = centers[from] + dy
+    const y = centers[from]! + dy
     return centers.filter((c, j) => j !== from && c < y).length
   })
 
@@ -83,7 +84,7 @@
       clientY: event.clientY,
       dy: 0,
       centers: rects.map((r) => r.top + r.height / 2),
-      shift: rects[i].height + gap,
+      shift: rects[i]!.height + gap,
       scroller,
       startScroll: scroller.scrollTop,
     }
