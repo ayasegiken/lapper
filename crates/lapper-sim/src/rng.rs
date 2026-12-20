@@ -25,6 +25,10 @@ impl Rng {
     }
 
     /// `0..n` の整数。
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     pub fn below(&mut self, n: usize) -> usize {
         (self.unit() * n as f64) as usize % n.max(1)
     }

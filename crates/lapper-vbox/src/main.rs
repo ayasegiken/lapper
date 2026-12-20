@@ -113,6 +113,10 @@ enum Key {
 }
 
 /// 押されたキーを操作にする。関係のないキーなら `None`。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 fn key_for(code: KeyCode, modifiers: KeyModifiers, inputs: u16, time: Micros) -> Option<Key> {
     match code {
         KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => Some(Key::Quit),
@@ -160,6 +164,10 @@ impl VBox {
     }
 
     /// ボックスの時計の今の時刻（起動してからのマイクロ秒）。
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     fn now(&self) -> Micros {
         self.started.elapsed().as_micros() as Micros
     }
@@ -340,6 +348,10 @@ async fn run(args: Args) -> io::Result<()> {
 }
 
 /// キーを読む専用のスレッドを起こす。crossterm のキーの読み取りは待ちっぱなしになるので、async の外で読む。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 fn spawn_key_reader(started: Instant, inputs: u16) -> mpsc::UnboundedReceiver<Key> {
     let (tx, rx) = mpsc::unbounded_channel();
     std::thread::spawn(move || {

@@ -738,6 +738,10 @@ impl Store {
         Ok(())
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     fn practice(&self, session: i64) -> Result<PracticeState> {
         let row = self
             .conn
@@ -772,6 +776,10 @@ impl Store {
     }
 
     /// 本人の申告のイベントのログでの位置。
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     fn self_reported(&self, session: i64) -> Result<BTreeSet<usize>> {
         let mut select = self
             .conn
@@ -818,6 +826,10 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     fn auto_queue(&self, session: i64) -> Result<AutoState> {
         let state = self
             .conn

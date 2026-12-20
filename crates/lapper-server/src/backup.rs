@@ -174,6 +174,10 @@ fn stamp(time: SystemTime) -> String {
 }
 
 /// 1970-01-01 からの日数を、年月日にする（Howard Hinnant の `civil_from_days`）。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);

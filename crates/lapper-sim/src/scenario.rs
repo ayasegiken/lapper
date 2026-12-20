@@ -222,6 +222,10 @@ fn course(intermediates: usize, same_gate: bool) -> Vec<GateId> {
     inputs::course(intermediates, same_gate).gates().to_vec()
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 pub fn seconds(t: f64) -> Micros {
     (t * SECOND as f64).round() as Micros
 }

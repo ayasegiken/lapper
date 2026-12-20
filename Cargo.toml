@@ -19,3 +19,8 @@ repository = "https://github.com/ayasegiken/lapper"
 # 運営パスコードの署名の鍵（PBKDF2）を、開発用のビルドでも速く作る
 [profile.dev.package.sha2]
 opt-level = 3
+
+# 静的解析。今ある箇所は `#[expect(..., reason = "ベースライン…")]` で見逃し、新しいコードだけに効かせる。
+# 直すと `expect` が要らなくなって警告が出るので、そのときに外す
+[workspace.lints.clippy]
+cast_possible_truncation = "warn"

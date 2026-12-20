@@ -88,6 +88,10 @@ struct RawPassage {
     noise: bool,
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 pub fn generate(scenario: &Scenario, seed: u64) -> Simulation {
     let mut rng = Rng::new(seed);
     let faults = scenario.faults;

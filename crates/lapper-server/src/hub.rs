@@ -154,6 +154,10 @@ impl Clock {
     }
 
     /// サーバーの時計で進めた、今のコースの時刻。
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     fn running(&self) -> Micros {
         self.time + self.known_at.elapsed().as_micros() as Micros
     }
@@ -1434,6 +1438,10 @@ impl Hub {
     }
 
     /// 計測ボックスの様子（ボックスの ID の順）。
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     pub fn boxes(&self) -> Vec<BoxStatus> {
         let open = self.open_session().and_then(|id| self.get(id).ok());
         let offsets = open.map(|session| session.state.lock().unwrap().box_offsets.clone());
@@ -1962,6 +1970,10 @@ fn check_export(export: &SessionExport) -> Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 pub(crate) fn unix_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
