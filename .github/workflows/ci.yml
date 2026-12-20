@@ -1,8 +1,8 @@
 name: CI
 
+# main 以外の作業ブランチも、push のたびに確かめる
 on:
   push:
-    branches: [main]
   pull_request:
 
 jobs:
