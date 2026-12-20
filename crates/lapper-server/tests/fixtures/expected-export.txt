@@ -1,0 +1,9 @@
+notice None
+open None
+session 大会 Strict lockout 500000 events 10
+  entry 1 シビック N
+  entry 2 ロードスター N
+  entry 12 GR86 S
+  run 1 Time(60123000) Penalty { pylons: 0, miss_course: false, dnf: false }
+  run 2 Time(70500000) Penalty { pylons: 1, miss_course: false, dnf: false }
+  queue [12]

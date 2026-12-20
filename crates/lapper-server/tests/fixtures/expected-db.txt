@@ -1,0 +1,14 @@
+notice Some("本日は 9 時に受付を始めます")
+open Some("大会")
+session 練習会 Auto lockout 500000 events 0
+  entry 101 スイフト N
+  entry 102 インプレッサ S
+  queue []
+  practice PracticeSettings { self_register: true, numbering: Auto, first_number: Some(101), classes: ["N", "S"], full_auto: false, self_report: true }
+session 大会 Strict lockout 500000 events 11
+  entry 1 シビック N
+  entry 2 ロードスター N
+  entry 12 GR86 S
+  run 1 Time(60123000) Penalty { pylons: 0, miss_course: false, dnf: false }
+  run 2 Time(70500000) Penalty { pylons: 1, miss_course: false, dnf: false }
+  queue [12]
