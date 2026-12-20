@@ -23,15 +23,15 @@ describe('結果の CSV', () => {
   })
 })
 
-/** 欄の文字。カンマ、引用符、改行、全角を含める。タブは含めない（下の「タブ」）。 */
+/** 欄の文字。カンマ、引用符、改行、タブ、全角を含める。 */
 const cell = fc
-  .string({ unit: fc.constantFrom('a', 'Z', '1', ' ', ',', '"', '\n', '\r\n', 'あ', '＃') })
+  .string({ unit: fc.constantFrom('a', 'Z', '1', ' ', ',', '"', '\n', '\r\n', '\t', 'あ', '＃') })
   // 式とみなされる文字で始まる欄は、書き出しで先頭に ' を付けるので、元には戻らない（そう決めている）
   .filter((text) => !/^[=+\-@\t\r]/.test(text))
 
 describe('CSV の書き出しと読み込み', () => {
-  it('書き出した表を読み込むと、元の表に戻る（空の行は読み飛ばす）', () => {
-    fc.assert(
+  it('書き出した表を読み込むと、元の表に戻る（空の行は読み飛ばす）', async () => {
+    await fc.assert(
       fc.property(fc.array(fc.array(cell, { minLength: 1, maxLength: 5 }), { maxLength: 8 }), (rows) => {
         const kept = rows.filter((row) => row.some((c) => c.trim() !== ''))
         expect(parseTable(toCsv(rows))).toEqual(kept)
@@ -39,7 +39,15 @@ describe('CSV の書き出しと読み込み', () => {
     )
   })
 
-  it('タブを含む欄があると、タブ区切りとして読む（今の動き）', () => {
-    expect(parseTable(toCsv([['a\tb', 'c']]))).toEqual([['a', 'b,c']])
+  it('引用符で囲んだ欄の中のタブは、区切りとみなさない', () => {
+    expect(toCsv([['a\tb', 'c']])).toBe('\ufeff"a\tb",c\r\n')
+    expect(parseTable('"a\tb",c\r\n')).toEqual([['a\tb', 'c']])
+  })
+
+  it('表計算ソフトから貼り付けたタブ区切りは、カンマを含む欄があってもタブで分ける', () => {
+    expect(parseTable('12\tGR86, S\tN\n7\t"改行\nあり"\tS\n')).toEqual([
+      ['12', 'GR86, S', 'N'],
+      ['7', '改行\nあり', 'S'],
+    ])
   })
 })

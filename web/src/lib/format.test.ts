@@ -6,16 +6,16 @@ import { formatTime, parseDuration, readSeconds } from './format'
 const HOUR = 3_600_000_000
 
 describe('時間の整形と読み取り', () => {
-  it('formatTime で出した時間を parseDuration で読むと、ミリ秒に切り捨てた元の時間になる', () => {
-    fc.assert(
+  it('formatTime で出した時間を parseDuration で読むと、ミリ秒に切り捨てた元の時間になる', async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 10 * HOUR }), (micros) => {
         expect(parseDuration(formatTime(micros))).toBe(Math.floor(micros / 1000) * 1000)
       }),
     )
   })
 
-  it('readSeconds は範囲の中の値を、ミリ秒に丸めたマイクロ秒にする', () => {
-    fc.assert(
+  it('readSeconds は範囲の中の値を、ミリ秒に丸めたマイクロ秒にする', async () => {
+    await fc.assert(
       fc.property(fc.double({ min: 0, max: 3600, noNaN: true }), (seconds) => {
         const micros = readSeconds(String(seconds), 0, 3600)
         expect(micros).toBeDefined()

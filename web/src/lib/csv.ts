@@ -16,12 +16,12 @@ export function toCsv(rows: (string | number)[][]): string {
   return '﻿' + rows.map((row) => row.map(quote).join(',')).join('\r\n') + '\r\n'
 }
 
-/** CSV の欄。カンマ、引用符、改行を含むもの、表計算ソフトが式とみなすもの（`=`、`+` などで始まる）は引用符で囲む。 */
+/** CSV の欄。カンマ、引用符、タブ、改行を含むもの、表計算ソフトが式とみなすもの（`=`、`+` などで始まる）は引用符で囲む。 */
 function quote(value: string | number): string {
   const text = String(value)
   // 式とみなされないように、先頭に ' を付ける（車番やエントリー名に入っていても、そのまま見えるように）
   const safe = /^[=+\-@\t\r]/.test(text) && !/^-?\d/.test(text) ? `'${text}` : text
-  return /[",\r\n]/.test(safe) || safe !== text ? `"${safe.replaceAll('"', '""')}"` : safe
+  return /[",\t\r\n]/.test(safe) || safe !== text ? `"${safe.replaceAll('"', '""')}"` : safe
 }
 
 /** 車の車番（`#` なし）。 */
