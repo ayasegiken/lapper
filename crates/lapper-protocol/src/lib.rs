@@ -133,4 +133,43 @@ mod tests {
         );
         assert!(decode::<BoxMessage>(r#"{"type":"Unknown"}"#).is_err());
     }
+
+    /// `docs/box-protocol.md` の例の行は、どれもメッセージとして読めて、書き戻すと同じ行になる
+    /// （ボックスのファームウェアは、この文書を見て作る）。
+    #[test]
+    fn the_examples_in_the_protocol_document_are_valid() {
+        let document = include_str!("../../../docs/box-protocol.md");
+        let examples: Vec<&str> = document
+            .lines()
+            .filter(|line| line.starts_with("{\"type\""))
+            .collect();
+        assert_eq!(examples.len(), 4, "{examples:?}");
+        for line in examples {
+            let written = if let Ok(message) = decode::<BoxMessage>(line) {
+                encode(&message)
+            } else if let Ok(message) = decode::<ServerMessage>(line) {
+                encode(&message)
+            } else {
+                panic!("not a message: {line}");
+            };
+            assert_eq!(written.trim_end(), line);
+        }
+    }
+
+    /// 形の違う行は読めない（サーバーは無視する）。
+    #[test]
+    fn malformed_lines_are_rejected() {
+        for line in [
+            "",
+            "hello",
+            r#"{"seq":0,"input":0,"time":1}"#,
+            r#"{"type":"Passage","seq":0,"input":0}"#,
+            r#"{"type":"Passage","seq":-1,"input":0,"time":1}"#,
+            r#"{"type":"Passage","seq":0,"input":70000,"time":1}"#,
+            r#"{"type":"Passage","seq":0,"input":"0","time":1}"#,
+            r#"{"type":"Clock","time":1.5}"#,
+        ] {
+            assert!(decode::<BoxMessage>(line).is_err(), "{line}");
+        }
+    }
 }

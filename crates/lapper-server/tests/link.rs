@@ -131,6 +131,48 @@ async fn passages_are_recorded_once_and_acknowledged() {
     );
 }
 
+/// 読めない行は無視し、つながったまま、その後の通過を受け取る。
+#[tokio::test]
+async fn malformed_lines_are_ignored_and_the_box_stays_connected() {
+    let (hub, addr) = listen().await;
+    let id = opened(&hub);
+    let mut b = TestBox::connect(addr, "b1").await;
+    for line in [
+        "hello\n",
+        "{\"type\":\"Passage\",\"seq\":0,\"input\":0}\n",
+        "{\"type\":\"Unknown\"}\n",
+        "\n",
+    ] {
+        b.writer.write_all(line.as_bytes()).await.unwrap();
+    }
+    b.pass(0, 0, 10 * SECOND).await;
+    b.pass(1, 1, 70 * SECOND).await;
+
+    let snapshot = hub.snapshot(id).unwrap();
+    assert_eq!(snapshot.events, 2);
+    assert_eq!(
+        snapshot.outcome.runs[0].result,
+        RunResult::Time(60 * SECOND)
+    );
+}
+
+/// Hello の前に通過が届いたら、記録せずに接続を切る。
+#[tokio::test]
+async fn a_passage_before_hello_closes_the_connection() {
+    let (hub, stream) = start().await;
+    let id = opened(&hub);
+    let (reader, mut writer) = stream.into_split();
+    let mut lines = BufReader::new(reader).lines();
+    let passage = BoxMessage::Passage {
+        seq: 0,
+        input: 0,
+        time: 10 * SECOND,
+    };
+    writer.write_all(encode(&passage).as_bytes()).await.unwrap();
+    assert!(lines.next_line().await.unwrap().is_none());
+    assert_eq!(hub.snapshot(id).unwrap().events, 0);
+}
+
 #[tokio::test]
 async fn passages_are_dropped_while_no_session_is_open() {
     let (hub, stream) = start().await;
