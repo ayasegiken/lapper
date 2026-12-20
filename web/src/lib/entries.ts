@@ -34,12 +34,12 @@ export function decodeText(bytes: ArrayBuffer): string {
 }
 
 /**
- * 表の文字列を行と列に分ける。タブを含めばタブ区切り（表計算からの貼り付け）、そうでなければカンマ区切り（CSV）。
- * `"` で囲んだ値（中の `""` は `"`、改行やカンマを含められる）に対応する。
+ * 表の文字列を行と列に分ける。`"` で囲んだ値の外にタブがあればタブ区切り（表計算からの貼り付け）、なければカンマ区切り（CSV）。
+ * `"` で囲んだ値（中の `""` は `"`、改行やカンマ、タブを含められる）に対応する。
  */
 export function parseTable(text: string): string[][] {
   text = text.replace(/^﻿/, '')
-  const delimiter = text.includes('\t') ? '\t' : ','
+  const delimiter = text.replace(/"(?:[^"]|"")*"/g, '').includes('\t') ? '\t' : ','
   const rows: string[][] = []
   let row: string[] = []
   let cell = ''

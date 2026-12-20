@@ -5,7 +5,7 @@ import type { Run } from './bindings/Run'
 import type { RunFlag } from './bindings/RunFlag'
 import type { Snapshot } from './bindings/Snapshot'
 import { carLabel } from './car.svelte'
-import { formatTime, positionName } from './format'
+import { formatTime, positionOf } from './format'
 
 /** 走行の車番の表示（`#12`、車番なしなら `車なし`）。 */
 export function carName(run: Run): string {
@@ -114,9 +114,9 @@ export function shownFlags(run: Run): ShownFlag[] {
 export function flagText(flag: ShownFlag, positions: number): string {
   switch (flag.type) {
     case 'MissingPass':
-      return `${positionName(flag.position, positions)}の通過記録なし`
+      return `${positionOf(flag.position, positions)}通過記録なし`
     case 'Reassigned':
-      return `${positionName(flag.position, positions)}の割り当てを付け替えた`
+      return `${positionOf(flag.position, positions)}割り当てを付け替えた`
     case 'NoCar':
       return '車番なし'
   }
