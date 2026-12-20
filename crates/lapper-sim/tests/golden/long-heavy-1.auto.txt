@@ -1,0 +1,156 @@
+run 1 car 1 (Queue) start 41.034117 splits -/- Off { cause: PushedOut { by: RunId(PassageId(3)) }, at: 105000000 } -> Dnf
+run 2 car 2 (Queue) start 60.000000 splits 45.938499/100.791472 Finished -> 100.791472
+run 3 car 3 (Queue) start 105.000000 splits 57.240705/120.647692 Finished -> 120.647692
+run 8 car 4 (Queue) start 162.791472 splits 55.344250/123.574480 Finished -> 123.574480
+run 12 car 5 (Queue) start 227.647692 splits 47.984916/104.579664 Finished -> 104.579664
+run 17 car 6 (Queue) start 288.365952 splits -/- Off { cause: PushedOut { by: RunId(PassageId(20)) }, at: 378365952 } -> Dnf
+run 19 car 7 (Queue) start 333.365952 splits 52.566208/114.033853 Finished -> 114.033853
+run 20 car 8 (Queue) start 378.365952 splits 50.189197/109.082054 Finished -> 109.082054
+run 25 car 9 (Queue) start 449.399805 splits 55.753386/101.922899 Finished -> 101.922899 [FastSegment { segment: 1, time: 46169513, median: 65479494 }]
+run 28 car 10 (Queue) start 494.399805 splits 56.058028/122.514577 Finished -> 122.514577
+run 35 car 11 (Queue) start 574.406210 splits 57.613288/- Off { cause: PushedOut { by: RunId(PassageId(41)) }, at: 691905227 } -> Dnf
+run 38 car 12 (Queue) start 619.406210 splits 55.024005/- Off { cause: PushedOut { by: RunId(PassageId(44)) }, at: 701226115 } -> Dnf
+run 41 car 13 (Queue) start 691.905227 splits -/- Off { cause: PushedOut { by: RunId(PassageId(48)) }, at: 746226115 } -> Dnf
+run 44 car 14 (Queue) start 701.226115 splits 57.689690/125.153312 Finished -> 125.153312
+run 48 car 15 (Queue) start 746.226115 splits 57.684760/126.561026 Finished -> 126.561026
+run 56 car 16 (Queue) start 873.379427 splits 53.150558/117.446300 Finished -> 117.446300
+run 61 car 17 (Queue) start 954.630181 splits 51.261480/112.091755 Finished -> 112.091755
+run 63 car 18 (Queue) start 999.630181 splits 51.004341/- Off { cause: PushedOut { by: RunId(PassageId(70)) }, at: 1098225621 } -> Dnf
+run 69 car 20 (Queue) start 1068.721936 splits -/- Off { cause: PushedOut { by: RunId(PassageId(72)) }, at: 1116337880 } -> Dnf
+run 70 car 21 (Queue) start 1098.225621 splits missed/93.118852 Finished -> 93.118852 [Reassigned { position: 1 }, MissingPass { position: 1 }]
+run 72 car 18 (Manual) start 1116.337880 splits 52.187625/112.094862 Finished -> 112.094862 [Reassigned { position: 1 }]
+run 77 car 22 (Queue) start 1193.344473 splits 52.175623/114.442219 Finished -> 114.442219
+run 80 car 23 (Queue) start 1238.344473 splits 38.143082/114.032776 Finished -> 114.032776 [FastSegment { segment: 0, time: 38143082, median: 55993436 }]
+run 87 car 24 (Queue) start 1309.786692 splits 52.433645/114.657737 Finished -> 114.657737
+run 90 car 25 (Queue) start 1354.786692 splits -/- Off { cause: Reported, at: 1354786692 } -> Dnf
+run 92 car 26 (Queue) start 1419.504373 splits 57.084966/125.017866 Finished -> 125.017866
+run 94 car 27 (Queue) start 1464.504373 splits 61.606959/132.337225 Finished -> 132.337225
+run 99 car - (Unassigned) start 1546.522239 splits 59.055671/127.198520 Finished -> 127.198520 [NoCar]
+run 101 car 29 (Queue) start 1598.841598 splits 57.698602/- Off { cause: PushedOut { by: RunId(PassageId(108)) }, at: 1720720759 } -> Dnf
+run 106 car 28 (Manual) start 1675.720759 splits -/- Off { cause: PushedOut { by: RunId(PassageId(110)) }, at: 1765720759 } -> Dnf
+run 108 car 30 (Queue) start 1720.720759 splits 58.400819/123.832271 Finished -> 123.832271
+run 110 car 31 (Queue) start 1765.720759 splits 59.724615/133.853830 Finished -> 133.853830
+run 114 car 32 (Queue) start 1846.553030 splits 57.837637/127.295824 Finished -> 127.295824
+run 116 car 33 (Queue) start 1901.574589 splits 50.147346/108.197464 Finished -> 108.197464
+run 123 car 34 (Queue) start 1975.848854 splits 55.526107/117.738883 Finished -> 117.738883
+run 126 car 35 (Queue) start 2020.848854 splits 56.399396/121.659969 Finished -> 121.659969
+run 130 car 36 (Queue) start 2095.587737 splits -/- Off { cause: Reported, at: 2095587737 } -> Dnf
+run 132 car 37 (Queue) start 2140.587737 splits 56.164514/121.644008 Finished -> 121.644008
+run 134 car 38 (Queue) start 2185.587737 splits 52.908371/114.039423 Finished -> 114.039423
+run 139 car 39 (Queue) start 2264.231745 splits 50.658173/107.929152 Finished -> 107.929152
+run 141 car 40 (Queue) start 2309.231745 splits 56.756543/126.580155 Finished -> 126.580155
+run 145 car 1 (Queue) start 2374.160897 splits 60.777012/132.705202 Finished -> 132.705202
+run 149 car 2 (Queue) start 2437.811900 splits 54.242802/118.550835 Finished -> 118.550835
+run 155 car 3 (Queue) start 2508.866099 splits 46.627583/103.625719 Finished -> 103.625719
+run 158 car 4 (Queue) start 2558.362735 splits 54.587313/121.681194 Finished -> 121.681194
+run 161 car 5 (Queue) start 2614.491818 splits 48.329715/105.449520 Finished -> 105.449520
+run 165 car 6 (Queue) start 2682.043929 splits missed/122.009353 Finished -> 122.009353 [Reassigned { position: 1 }, MissingPass { position: 1 }]
+run 168 car 7 (Queue) start 2727.043929 splits 51.307146/113.791636 Finished -> 113.791636 [Reassigned { position: 1 }]
+run 171 car 8 (Queue) start 2806.053282 splits 49.979964/109.542704 Finished -> 109.542704
+run 174 car 9 (Queue) start 2851.053282 splits 56.432707/124.532097 Finished -> 124.532097
+run 180 car 10 (Queue) start 2917.595986 splits 58.742317/126.143336 Finished -> 126.143336
+run 184 car 11 (Queue) start 2977.585379 splits 57.550678/127.021111 Finished -> 127.021111
+run 187 car 12 (Queue) start 3045.739322 splits 56.304591/122.372716 Finished -> 122.372716
+run 190 car 13 (Queue) start 3106.606490 splits 56.598423/126.050077 Finished -> 126.050077
+run 194 car 14 (Queue) start 3170.112038 splits 57.245247/125.716222 Finished -> 125.716222
+run 198 car 15 (Queue) start 3234.656567 splits 53.894132/118.622149 Finished -> 118.622149
+run 201 car 17 (Queue) start 3297.828260 splits 55.358709/122.375059 Finished -> 122.375059
+run 206 car 16 (Manual) start 3355.278716 splits 51.925508/113.416112 Finished -> 113.416112
+run 210 car 19 (Queue) start 3422.203319 splits 51.710568/114.578180 Finished -> 114.578180
+run 212 car 18 (Manual) start 3470.694828 splits 51.746992/115.132250 Finished -> 115.132250
+run 217 car 20 (Queue) start 3538.781499 splits 55.939003/121.750710 Finished -> 121.750710
+run 219 car 21 (Manual) start 3587.827078 splits 53.313423/118.339475 Finished -> 118.339475
+run 223 car 20 (Manual) start 3662.532209 splits 51.725505/116.506114 Finished -> 116.506114
+run 225 car 22 (Queue) start 3707.532209 splits 54.033319/118.007783 Finished -> 118.007783
+run 230 car 23 (Queue) start 3781.038323 splits 55.993436/124.200279 Finished -> 124.200279
+run 233 car 24 (Queue) start 3826.038323 splits 57.474571/124.250687 Finished -> 124.250687
+run 238 car 25 (Queue) start 3907.238602 splits 61.942073/137.101310 Finished -> 137.101310
+run 240 car 27 (Manual) start 3952.238602 splits 57.623534/126.977346 Finished -> 126.977346
+run 244 car 26 (Queue) start 4046.339912 splits 56.943797/124.228634 Finished -> 124.228634
+run 246 car 28 (Queue) start 4091.339912 splits 59.477839/127.059515 Finished -> 127.059515
+run 251 car 29 (Queue) start 4172.568546 splits 56.785602/125.886503 Finished -> 125.886503
+run 253 car 30 (Queue) start 4220.399427 splits 60.895894/- Off { cause: PushedOut { by: RunId(PassageId(260)) }, at: 4345455049 } -> Dnf
+run 258 car 31 (Queue) start 4300.455049 splits 57.299967/131.291888 Finished -> 131.291888
+run 260 car 32 (Queue) start 4345.455049 splits 48.915258/107.423702 Finished -> 107.423702
+run 266 car 33 (Queue) start 4433.746937 splits -/- Off { cause: Reported, at: 4433746937 } -> Dnf
+run 269 car 34 (Queue) start 4478.746937 splits 56.674790/121.272726 Finished -> 121.272726
+run 271 car 35 (Queue) start 4523.746937 splits 57.690420/124.656042 Finished -> 124.656042
+run 276 car 36 (Queue) start 4602.019663 splits 56.084469/122.189378 Finished -> 122.189378
+run 279 car 37 (Queue) start 4650.402979 splits 52.582921/114.732441 Finished -> 114.732441
+run 284 car 38 (Queue) start 4726.209041 splits 51.013881/111.522930 Finished -> 111.522930
+run 287 car 39 (Queue) start 4771.209041 splits 58.197363/127.283958 Finished -> 127.283958
+run 292 car 40 (Queue) start 4839.731971 splits 59.401512/128.761219 Finished -> 128.761219
+passage 4 gate 0 at 105.155867 Sensor Debounced { by: PassageId(3) }
+passage 11 gate 3 at 225.914840 Sensor Debounced { by: PassageId(10) }
+passage 13 gate 0 at 227.816104 Sensor Debounced { by: PassageId(12) }
+passage 15 gate 1 at 275.677170 Sensor Debounced { by: PassageId(14) }
+passage 24 gate 3 at 447.616355 Sensor Debounced { by: PassageId(23) }
+passage 27 gate 3 at 487.611168 Sensor Debounced { by: PassageId(26) }
+passage 29 gate 0 at 494.583972 Sensor Debounced { by: PassageId(28) }
+passage 32 gate 1 at 550.577357 Sensor Debounced { by: PassageId(31) }
+passage 34 gate 3 at 572.406210 Sensor Orphan
+passage 36 gate 0 at 574.577978 Sensor Debounced { by: PassageId(35) }
+passage 42 gate 3 at 699.226115 Sensor Orphan
+passage 43 gate 3 at 699.402147 Sensor Debounced { by: PassageId(42) }
+passage 45 gate 0 at 701.248952 Sensor Debounced { by: PassageId(44) }
+passage 46 gate 3 at 740.606171 Sensor Orphan
+passage 47 gate 3 at 740.778596 Sensor Debounced { by: PassageId(46) }
+passage 49 gate 0 at 746.377616 Sensor Debounced { by: PassageId(48) }
+passage 50 gate 3 at 746.885312 Sensor Orphan
+passage 52 gate 1 at 758.979028 Sensor Debounced { by: PassageId(51) }
+passage 57 gate 0 at 873.647602 Sensor Debounced { by: PassageId(56) }
+passage 58 gate 1 at 885.979707 Sensor Orphan
+passage 60 gate 1 at 926.605018 Sensor Debounced { by: PassageId(59) }
+passage 65 gate 1 at 1006.052799 Sensor Debounced { by: PassageId(64) }
+passage 67 gate 1 at 1050.655675 Sensor Debounced { by: PassageId(66) }
+passage 71 gate 3 at 1114.337880 Sensor Orphan
+passage 73 gate 1 at 1124.888414 Sensor Orphan
+passage 76 gate 3 at 1191.565811 Sensor Debounced { by: PassageId(75) }
+passage 79 gate 3 at 1228.613284 Sensor Debounced { by: PassageId(78) }
+passage 82 gate 1 at 1245.600043 Sensor Debounced { by: PassageId(81) }
+passage 84 gate 1 at 1290.669721 Sensor Orphan
+passage 86 gate 3 at 1307.930534 Sensor Debounced { by: PassageId(85) }
+passage 88 gate 0 at 1309.812153 Sensor Debounced { by: PassageId(87) }
+passage 96 gate 1 at 1476.848872 Sensor Debounced { by: PassageId(95) }
+passage 103 gate 1 at 1605.826700 Sensor Debounced { by: PassageId(102) }
+passage 107 gate 0 at 1675.862124 Sensor Debounced { by: PassageId(106) }
+passage 109 gate 3 at 1728.091641 Sensor Orphan
+passage 118 gate 3 at 1937.560645 Sensor Orphan
+passage 120 gate 1 at 1951.778145 Sensor Debounced { by: PassageId(119) }
+passage 122 gate 3 at 1973.943833 Sensor Debounced { by: PassageId(121) }
+passage 125 gate 3 at 2009.802649 Sensor Debounced { by: PassageId(124) }
+passage 131 gate 0 at 2095.787918 Sensor Debounced { by: PassageId(130) }
+passage 136 gate 1 at 2197.006341 Sensor Debounced { by: PassageId(135) }
+passage 146 gate 0 at 2374.375002 Sensor Debounced { by: PassageId(145) }
+passage 150 gate 0 at 2437.884340 Sensor Debounced { by: PassageId(149) }
+passage 151 gate 1 at 2440.769753 Sensor Orphan
+passage 153 gate 1 at 2492.126701 Sensor Debounced { by: PassageId(152) }
+passage 162 gate 0 at 2614.591391 Sensor Debounced { by: PassageId(161) }
+passage 167 gate 3 at 2720.179863 Sensor Debounced { by: PassageId(166) }
+passage 173 gate 3 at 2841.065544 Sensor Debounced { by: PassageId(172) }
+passage 175 gate 0 at 2851.266958 Sensor Debounced { by: PassageId(174) }
+passage 177 gate 1 at 2856.131256 Sensor Debounced { by: PassageId(176) }
+passage 183 gate 1 at 2976.583441 Sensor Debounced { by: PassageId(182) }
+passage 192 gate 1 at 3163.342938 Sensor Debounced { by: PassageId(191) }
+passage 197 gate 3 at 3232.754892 Sensor Debounced { by: PassageId(196) }
+passage 202 gate 0 at 3297.944249 Sensor Debounced { by: PassageId(201) }
+passage 205 gate 1 at 3353.359587 Sensor Debounced { by: PassageId(203) }
+passage 208 gate 1 at 3407.256044 Sensor Debounced { by: PassageId(207) }
+passage 213 gate 0 at 3470.872047 Sensor Debounced { by: PassageId(212) }
+passage 227 gate 1 at 3714.307206 Sensor Debounced { by: PassageId(226) }
+passage 231 gate 0 at 3781.099366 Sensor Debounced { by: PassageId(230) }
+passage 235 gate 1 at 3837.261569 Sensor Debounced { by: PassageId(234) }
+passage 250 gate 3 at 4170.836235 Sensor Debounced { by: PassageId(249) }
+passage 257 gate 3 at 4298.531429 Sensor Debounced { by: PassageId(256) }
+passage 259 gate 0 at 4300.673077 Sensor Debounced { by: PassageId(258) }
+passage 262 gate 1 at 4358.033936 Sensor Debounced { by: PassageId(261) }
+passage 265 gate 3 at 4431.839390 Sensor Debounced { by: PassageId(264) }
+passage 267 gate 0 at 4433.918594 Sensor Debounced { by: PassageId(266) }
+passage 270 gate 0 at 4479.042177 Sensor Debounced { by: PassageId(269) }
+passage 275 gate 3 at 4600.143205 Sensor Debounced { by: PassageId(274) }
+passage 278 gate 3 at 4648.590528 Sensor Debounced { by: PassageId(277) }
+passage 283 gate 3 at 4724.469727 Sensor Debounced { by: PassageId(282) }
+passage 286 gate 3 at 4765.281023 Sensor Debounced { by: PassageId(285) }
+passage 289 gate 1 at 4777.522405 Sensor Debounced { by: PassageId(288) }
+passage 296 gate 3 at 4968.594515 Sensor Debounced { by: PassageId(295) }
+queue []

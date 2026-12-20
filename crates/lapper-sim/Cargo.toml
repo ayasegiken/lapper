@@ -10,3 +10,8 @@ repository.workspace = true
 [dependencies]
 lapper-core = { path = "../lapper-core" }
 lapper-protocol = { path = "../lapper-protocol" }
+
+[dev-dependencies]
+# ゴールデンのテストで、ログと設定を JSON のファイルに保存して読む
+lapper-core = { path = "../lapper-core", features = ["serde"] }
+serde_json = "1.0.154"

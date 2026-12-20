@@ -1,0 +1,77 @@
+run 1 car 1 (Queue) start 60.000000 splits 20.189277/missed/64.514324 Finished -> 64.514324 [Reassigned { position: 2 }, MissingPass { position: 2 }]
+run 3 car 2 (Queue) start 76.000000 splits 16.801681/37.997104/55.374885 Finished -> 55.374885 [Reassigned { position: 2 }]
+run 5 car 3 (Queue) start 92.000000 splits 20.046794/44.741761/64.666310 Finished -> 64.666310
+run 7 car 4 (Queue) start 108.000000 splits 17.966912/40.019264/57.689796 Finished -> 57.689796
+run 12 car 5 (Queue) start 126.514324 splits 20.761127/46.156435/66.384954 Finished -> 66.384954
+run 15 car 6 (Queue) start 142.514324 splits 19.479182/43.117753/61.903933 Finished -> 61.903933
+run 20 car 7 (Queue) start 158.514324 splits 18.856272/41.827494/60.394710 Finished -> 60.394710
+run 24 car 8 (Queue) start 174.514324 splits 21.524643/46.743618/67.082704 Finished -> 67.082704
+run 29 car 9 (Queue) start 194.899278 splits 21.604172/47.121731/68.373208 Finished -> 68.373208
+run 33 car 10 (Queue) start 210.899278 splits 35.802751/61.120760/81.575661 Finished -> 81.575661 [SlowSegment { segment: 0, time: 35802751, median: 20246932 }]
+run 37 car 11 (Queue) start 226.899278 splits -/-/- Off { cause: PushedOut { by: RunId(PassageId(42)) }, at: 258899278 } -> Dnf
+run 40 car 12 (Queue) start 242.899278 splits 20.885704/46.984271/68.467181 Finished -> 68.467181
+run 42 car 13 (Queue) start 258.899278 splits 21.393263/47.859726/68.493536 Finished -> 68.493536
+run 46 car 14 (Queue) start 274.899278 splits 20.520494/44.644739/63.694188 Finished -> 63.694188
+run 50 car 15 (Queue) start 294.474939 splits 19.981582/45.399340/65.483674 Finished -> 65.483674
+run 54 car 16 (Queue) start 313.366459 splits 18.395438/41.348435/60.156930 Finished -> 60.156930
+run 58 car 17 (Queue) start 329.366459 splits 19.256922/43.576074/62.389646 Finished -> 62.389646
+run 62 car 18 (Queue) start 345.366459 splits 18.977272/43.300457/63.114024 Finished -> 63.114024
+run 68 car 19 (Queue) start 361.366459 splits 20.200983/45.292090/64.994291 Finished -> 64.994291
+run 73 car 20 (Queue) start 377.366459 splits 19.013820/42.557503/61.890224 Finished -> 61.890224
+run 77 car 21 (Queue) start 393.366459 splits 19.041872/43.112502/61.816676 Finished -> 61.816676
+run 81 car 22 (Queue) start 409.366459 splits 19.569655/44.271534/64.113943 Finished -> 64.113943
+run 86 car 23 (Queue) start 428.360750 splits 20.856018/47.134609/67.553144 Finished -> 67.553144
+run 91 car 24 (Queue) start 444.360750 splits 20.244068/46.736433/- Off { cause: PushedOut { by: RunId(PassageId(106)) }, at: 513913894 } -> Dnf
+run 95 car 25 (Queue) start 460.360750 splits 23.093991/51.053209/73.576028 Finished -> 73.576028
+run 99 car 26 (Queue) start 476.360750 splits 20.906870/46.294601/67.528448 Finished -> 67.528448
+run 104 car 27 (Queue) start 497.913894 splits 21.273054/47.942199/69.141701 Finished -> 69.141701
+run 106 car 28 (Queue) start 513.913894 splits 21.033068/47.029241/68.160457 Finished -> 68.160457
+run 113 car 29 (Queue) start 535.936778 splits 20.629810/47.175637/67.308391 Finished -> 67.308391
+run 116 car 30 (Queue) start 551.936778 splits 21.718042/50.229278/72.667034 Finished -> 72.667034
+run 120 car 1 (Queue) start 567.936778 splits 19.994254/44.459716/64.535390 Finished -> 64.535390
+run 124 car 2 (Queue) start 583.936778 splits 16.863144/38.378463/55.409578 Finished -> 55.409578
+run 129 car 3 (Queue) start 605.245169 splits 19.874843/44.353519/- Off { cause: PushedOut { by: RunId(PassageId(144)) }, at: 674603812 } -> Dnf
+run 135 car 4 (Queue) start 626.603812 splits 17.617811/39.431192/56.959361 Finished -> 56.959361
+run 138 car 5 (Queue) start 642.603812 splits 20.246932/45.796422/66.500107 Finished -> 66.500107
+run 141 car 6 (Queue) start 658.603812 splits 18.625752/42.350576/60.506878 Finished -> 60.506878
+run 144 car 7 (Queue) start 674.603812 splits 18.317772/42.152949/61.168602 Finished -> 61.168602
+run 148 car 8 (Queue) start 690.603812 splits 21.067570/46.965745/67.531127 Finished -> 67.531127
+run 153 car 9 (Manual) start 711.103919 splits 20.392879/46.152849/66.941717 Finished -> 66.941717
+run 157 car 10 (Queue) start 727.103919 splits 21.124684/48.073671/69.344287 Finished -> 69.344287
+run 161 car 12 (Manual) start 743.103919 splits 20.696417/46.851227/67.619017 Finished -> 67.619017
+run 165 car 11 (Manual) start 759.103919 splits 20.461889/45.808217/65.787878 Finished -> 65.787878
+run 170 car 13 (Queue) start 780.045636 splits 20.910150/46.350595/66.873685 Finished -> 66.873685
+run 173 car 14 (Queue) start 798.448206 splits 19.560975/44.527734/63.803455 Finished -> 63.803455
+run 177 car 15 (Queue) start 814.448206 splits 20.407199/46.201297/66.373799 Finished -> 66.373799
+run 181 car 16 (Queue) start 830.448206 splits 18.552222/42.032710/60.640866 Finished -> 60.640866
+run 187 car 17 (Queue) start 848.919321 splits 18.667129/41.972950/61.711680 Finished -> 61.711680
+run 191 car 18 (Queue) start 864.919321 splits 19.576978/43.565056/62.363449 Finished -> 62.363449
+run 195 car 19 (Queue) start 880.919321 splits 20.228985/45.287204/65.046293 Finished -> 65.046293
+run 199 car 20 (Queue) start 896.919321 splits 18.492851/42.477357/61.703763 Finished -> 61.703763
+run 204 car 21 (Queue) start 912.919321 splits 19.301337/44.120915/63.243465 Finished -> 63.243465
+run 208 car 22 (Queue) start 928.919321 splits 19.923341/43.746834/63.350621 Finished -> 63.350621
+run 212 car 23 (Queue) start 947.965614 splits 21.577192/48.457441/69.719004 Finished -> 69.719004
+run 216 car 24 (Queue) start 963.965614 splits 20.921596/47.099663/67.673674 Finished -> 67.673674
+run 220 car 25 (Queue) start 979.965614 splits 21.886013/49.922715/71.548196 Finished -> 71.548196
+run 223 car 26 (Queue) start 995.965614 splits 21.193744/46.568177/67.584704 Finished -> 67.584704
+run 229 car 27 (Queue) start 1019.684618 splits 21.093027/47.752277/69.649240 Finished -> 69.649240
+run 232 car 28 (Queue) start 1035.684618 splits 20.985613/47.700384/68.190053 Finished -> 68.190053
+run 236 car 29 (Queue) start 1051.684618 splits 20.932054/47.013285/68.655842 Finished -> 68.655842
+run 241 car 30 (Queue) start 1067.684618 splits 22.130348/49.656744/71.139601 Finished -> 71.139601
+passage 2 gate 0 at 60.091895 Sensor Debounced { by: PassageId(1) }
+passage 19 gate 3 at 156.788790 Sensor Debounced { by: PassageId(18) }
+passage 27 gate 2 at 185.707449 Sensor Debounced { by: PassageId(26) }
+passage 65 gate 2 at 354.878056 Sensor Debounced { by: PassageId(64) }
+passage 67 gate 3 at 360.175163 Sensor Debounced { by: PassageId(66) }
+passage 71 gate 2 at 373.126700 Sensor Debounced { by: PassageId(70) }
+passage 82 gate 0 at 409.469940 Sensor Debounced { by: PassageId(81) }
+passage 88 gate 1 at 429.090456 Sensor Debounced { by: PassageId(87) }
+passage 109 gate 2 at 522.835893 Sensor Debounced { by: PassageId(108) }
+passage 111 gate 3 at 534.158116 Sensor Debounced { by: PassageId(110) }
+passage 131 gate 2 at 612.645284 Sensor Debounced { by: PassageId(130) }
+passage 151 gate 2 at 701.217338 Sensor Debounced { by: PassageId(150) }
+passage 182 gate 0 at 830.707501 Sensor Debounced { by: PassageId(181) }
+passage 184 gate 1 at 835.152503 Sensor Debounced { by: PassageId(183) }
+passage 203 gate 3 at 910.920659 Sensor Debounced { by: PassageId(202) }
+passage 237 gate 0 at 1051.734110 Sensor Debounced { by: PassageId(236) }
+queue []

@@ -1,0 +1,194 @@
+{
+  "format": "lapper-session",
+  "version": 1,
+  "exported_at": 1797731259959,
+  "id": 1,
+  "name": "大会",
+  "config": {
+    "course": [
+      0,
+      1,
+      3
+    ],
+    "mode": "Strict",
+    "gates": {},
+    "default_gate": {
+      "delay": 0,
+      "lockout": 500000
+    },
+    "min_segment": [
+      0,
+      0
+    ],
+    "max_segment": [
+      null,
+      null
+    ],
+    "max_on_course": null,
+    "max_run_time": null,
+    "pylon_penalty": 5000000,
+    "slow_segment_percent": 150,
+    "fast_segment_percent": 80
+  },
+  "gate_names": {
+    "0": "S",
+    "1": "I1",
+    "3": "G"
+  },
+  "created_at": 1797731259957,
+  "events": [
+    {
+      "source": "fixture",
+      "source_seq": 0,
+      "received_at": 1797731259958,
+      "event": {
+        "type": "Enqueue",
+        "car": 1,
+        "at": 0
+      }
+    },
+    {
+      "source": "fixture",
+      "source_seq": 1,
+      "received_at": 1797731259958,
+      "event": {
+        "type": "Enqueue",
+        "car": 2,
+        "at": 0
+      }
+    },
+    {
+      "source": "fixture",
+      "source_seq": 2,
+      "received_at": 1797731259958,
+      "event": {
+        "type": "Enqueue",
+        "car": 12,
+        "at": 0
+      }
+    },
+    {
+      "source": "fixture",
+      "source_seq": 3,
+      "received_at": 1797731259958,
+      "event": {
+        "type": "Passage",
+        "id": 1,
+        "gate": 0,
+        "time": 10000000,
+        "source": "Sensor"
+      }
+    },
+    {
+      "source": "fixture",
+      "source_seq": 4,
+      "received_at": 1797731259958,
+      "event": {
+        "type": "Passage",
+        "id": 2,
+        "gate": 1,
+        "time": 40250000,
+        "source": "Sensor"
+      }
+    },
+    {
+      "source": "fixture",
+      "source_seq": 5,
+      "received_at": 1797731259958,
+      "event": {
+        "type": "Passage",
+        "id": 3,
+        "gate": 0,
+        "time": 30000000,
+        "source": "Sensor"
+      }
+    },
+    {
+      "source": "fixture",
+      "source_seq": 6,
+      "received_at": 1797731259958,
+      "event": {
+        "type": "Passage",
+        "id": 4,
+        "gate": 3,
+        "time": 70123000,
+        "source": "Sensor"
+      }
+    },
+    {
+      "source": "fixture",
+      "source_seq": 7,
+      "received_at": 1797731259958,
+      "event": {
+        "type": "Passage",
+        "id": 5,
+        "gate": 1,
+        "time": 61000000,
+        "source": "Sensor"
+      }
+    },
+    {
+      "source": "fixture",
+      "source_seq": 8,
+      "received_at": 1797731259958,
+      "event": {
+        "type": "Passage",
+        "id": 6,
+        "gate": 3,
+        "time": 95500000,
+        "source": "Sensor"
+      }
+    },
+    {
+      "source": "fixture",
+      "source_seq": 9,
+      "received_at": 1797731259958,
+      "event": {
+        "type": "SetPenalty",
+        "run": 3,
+        "penalty": {
+          "pylons": 1,
+          "miss_course": false,
+          "dnf": false
+        }
+      }
+    }
+  ],
+  "entries": [
+    {
+      "car": 1,
+      "name": "シビック",
+      "class": "N"
+    },
+    {
+      "car": 2,
+      "name": "ロードスター",
+      "class": "N"
+    },
+    {
+      "car": 12,
+      "name": "GR86",
+      "class": "S"
+    }
+  ],
+  "car_numbers": [],
+  "auto_queue": {
+    "enabled": false,
+    "depth": 5,
+    "heat": 1,
+    "next_index": 0,
+    "heat_start": 0
+  },
+  "practice": {
+    "settings": {
+      "self_register": false,
+      "numbering": "Auto",
+      "first_number": null,
+      "classes": [],
+      "full_auto": false,
+      "self_report": false
+    },
+    "full_auto_since": 0,
+    "withdrawn": []
+  }
+}
