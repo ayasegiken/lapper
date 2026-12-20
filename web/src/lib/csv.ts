@@ -48,7 +48,7 @@ export function runsTable(session: SessionInfo, snapshot: Snapshot): (string | n
   const course = session.config.course
   const positions = course.length
   const gateName = (gate: number) => session.gate_names[gate] ?? `ゲート ${gate}`
-  const segments = course.slice(1).map((gate, i) => `${gateName(course[i])}–${gateName(gate)}`)
+  const segments = course.slice(1).map((gate, i) => `${gateName(course[i]!)}–${gateName(gate)}`)
   const header = [
     'No.',
     '車番',

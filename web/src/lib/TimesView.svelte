@@ -36,7 +36,7 @@
 
   let course = $derived(session.config.course)
   let positions = $derived(course.length)
-  let segments = $derived(course.slice(1).map((gate, i) => `${gateName(course[i])}–${gateName(gate)}`))
+  let segments = $derived(course.slice(1).map((gate, i) => `${gateName(course[i]!)}–${gateName(gate)}`))
 
   /** 走行と、その車の何本目か（新しい順。運営の画面では削除した走行を含む）。 */
   let rows = $derived(timingRows(snapshot, operating))

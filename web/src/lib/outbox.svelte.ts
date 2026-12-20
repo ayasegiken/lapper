@@ -86,7 +86,7 @@ class Outbox {
     this.#running = true
     let delay = 500
     while (this.#queue.length > 0) {
-      const result = await post(this.#queue[0])
+      const result = await post(this.#queue[0]!)
       if (result.type === 'unauthorized') {
         // 運営パスコードを入れてもらってから、同じ要求を送り直す
         this.retrying = true

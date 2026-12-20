@@ -138,7 +138,7 @@ class Keyboard {
         if (i === -1) return true
         if (alt) {
           if (!movable(queue, i)) {
-            this.say(`${carLabel(queue[i])} は同じ車が先にいるので動かせません`)
+            this.say(`${carLabel(queue[i]!)} は同じ車が先にいるので動かせません`)
           } else if (queueOrder.move(session, queue, i, i + step)) {
             this.#selectQueue(queueOrder.current(queue), i + step)
           }
@@ -152,14 +152,14 @@ class Keyboard {
         if (!run) return true
         const i = running.indexOf(run)
         const next = this.shown ? running[clamp(i + step, running.length)] : run
-        this.#courseRun = next.id
+        this.#courseRun = next!.id
       }
       return true
     }
 
     if ((code === 'Delete' || code === 'Backspace') && this.area === 'queue') {
       const i = this.queueIndex(queue)
-      if (i !== -1) dequeue(session, queue[i])
+      if (i !== -1) dequeue(session, queue[i]!)
       return true
     }
 
@@ -235,7 +235,7 @@ class Keyboard {
         }
         const found = entriesMatching(entries, typed)
         if (found !== -1) {
-          this.#enqueue(session, snapshot, entries[found].car)
+          this.#enqueue(session, snapshot, entries[found]!.car)
           return true
         }
         resolveCar(session.id, typed).then(
@@ -281,7 +281,7 @@ function charOf(event: KeyboardEvent): string | null {
   const digit = digitOf(event.code)
   if (digit !== null) return String(digit)
   const letter = /^Key([A-Z])$/.exec(event.code)
-  if (letter) return /^[a-z]$/i.test(event.key) ? event.key : letter[1]
+  if (letter) return /^[a-z]$/i.test(event.key) ? event.key : letter[1]!
   if (event.code === 'Minus' || event.code === 'NumpadSubtract') return '-'
   return null
 }

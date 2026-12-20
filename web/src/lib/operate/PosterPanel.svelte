@@ -39,7 +39,7 @@
   let url = $derived(withPage(customUrl ?? `${location.origin}/`, registering))
 
   function withPage(text: string, register: boolean): string {
-    const base = text.split('#')[0]
+    const base = text.split('#')[0]!
     return register ? `${base}#register` : base
   }
   let title = $state(saved.title ?? '')

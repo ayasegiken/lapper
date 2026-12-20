@@ -98,6 +98,7 @@ class LayoutStore {
   /** 列の行の数（1 か 2）を変える。2 行にするときは、下の行にまだどの列にも出していないものを置く。 */
   setRowCount(column: number, rows: number) {
     const target = this.current.columns[column]
+    if (!target) return
     if (rows <= 1) {
       target.panels.splice(1)
     } else if (target.panels.length < 2) {
@@ -119,7 +120,7 @@ class LayoutStore {
 function unusedPanel(columns: Column[], not?: PanelId): PanelId {
   const ids = Object.keys(panels) as PanelId[]
   const used = new Set(columns.flatMap((c) => c.panels))
-  return ids.find((p) => !used.has(p)) ?? ids.find((p) => p !== not) ?? ids[0]
+  return ids.find((p) => !used.has(p)) ?? ids.find((p) => p !== not) ?? ids[0]!
 }
 
 export const layout = new LayoutStore()

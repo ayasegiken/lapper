@@ -7,6 +7,8 @@
     "types": ["svelte", "vite/client"],
     "allowArbitraryExtensions": true,
     "noEmit": true,
+    /* 配列やオブジェクトから取り出した値は、ないかもしれないとして扱う */
+    "noUncheckedIndexedAccess": true,
     /**
      * Typecheck JS in `.svelte` and `.js` files by default.
      * Disable checkJs if you'd like to use dynamic types in JS.

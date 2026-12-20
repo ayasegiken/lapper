@@ -92,8 +92,9 @@ export function readEntries(rows: string[][]): { entries: EntryInput[]; problems
   let columns = { car: 0, name: 1, class: 2 }
   let first = 0
   const patterns = Object.values(HEADERS)
-  if (rows.length > 0 && rows[0].some((h) => patterns.some((p) => p.test(h.trim())))) {
-    const header = rows[0].map((h) => h.trim())
+  const head = rows[0]
+  if (head && head.some((h) => patterns.some((p) => p.test(h.trim())))) {
+    const header = head.map((h) => h.trim())
     const find = (pattern: RegExp, fallback: number) => {
       const i = header.findIndex((h) => pattern.test(h))
       return i === -1 ? fallback : i

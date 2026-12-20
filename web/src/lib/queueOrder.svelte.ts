@@ -29,5 +29,5 @@ export const queueOrder = new QueueOrder()
 
 /** 同じ車が列に 2 回以上いるとき、2 つ目以降は動かせない（イベントは列の中で最初に見つかった車を動かすため）。 */
 export function movable(queue: number[], i: number): boolean {
-  return queue.indexOf(queue[i]) === i
+  return queue.indexOf(queue[i]!) === i
 }

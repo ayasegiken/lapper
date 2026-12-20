@@ -160,7 +160,7 @@
     if (keyboard.area === 'queue') {
       const queue = queueOrder.current(snapshot.outcome.queue)
       const i = keyboard.queueIndex(queue)
-      return i === -1 ? '出走待ち（空）' : `出走待ち ${carLabel(queue[i])}`
+      return i === -1 ? '出走待ち（空）' : `出走待ち ${carLabel(queue[i]!)}`
     }
     const run = keyboard.courseRun(snapshot.outcome.runs.filter((r) => r.status.type === 'Running'))
     return run ? `コース上 ${carName(run)}` : 'コース上（なし）'

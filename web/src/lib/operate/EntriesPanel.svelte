@@ -162,7 +162,7 @@
       startY: event.clientY,
       clientY: event.clientY,
       dy: 0,
-      base: at < rects.length ? rects[at].top - height - gap / 2 : rects[rects.length - 1].bottom + gap / 2,
+      base: at < rects.length ? rects[at]!.top - height - gap / 2 : rects[rects.length - 1]!.bottom + gap / 2,
       centers: rects.map((r, j) => r.top + r.height / 2 - (j >= at ? height : 0)),
       scroller,
       startScroll: scroller.scrollTop,
@@ -276,7 +276,7 @@
   let cursorText = $derived(
     cursor >= entries.length
       ? `${auto.heat} 本目はここまで`
-      : `${cursor + 1} 番目の ${carLabel(entries[cursor].car)} から`,
+      : `${cursor + 1} 番目の ${carLabel(entries[cursor]!.car)} から`,
   )
 </script>
 
