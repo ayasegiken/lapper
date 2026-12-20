@@ -1,0 +1,46 @@
+{
+  "config": {
+    "course": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "default_gate": {
+      "delay": 0,
+      "lockout": 500000
+    },
+    "fast_segment_percent": 80,
+    "gates": {
+      "3": {
+        "delay": 8000,
+        "lockout": 500000
+      }
+    },
+    "max_on_course": 4,
+    "max_run_time": 195000000,
+    "max_segment": [
+      null,
+      null,
+      null
+    ],
+    "min_segment": [
+      12000000,
+      15000000,
+      12000000
+    ],
+    "mode": "Auto",
+    "pylon_penalty": 5000000,
+    "slow_segment_percent": 150
+  },
+  "created_at": 0,
+  "gate_names": {
+    "0": "S",
+    "1": "I1",
+    "2": "I2",
+    "3": "G"
+  },
+  "hidden": false,
+  "id": 1,
+  "name": "見本"
+}

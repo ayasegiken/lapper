@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build && vite build -c vite.relay.config.ts",
     "preview": "vite preview",
+    "test": "vitest run",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json && tsc -p tsconfig.relay.json"
   },
   "devDependencies": {
@@ -15,10 +16,12 @@
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@tsconfig/svelte": "^5.0.8",
     "@types/node": "^24.19.2",
+    "fast-check": "^5.0.1",
     "qrcode-generator": "2.0.4",
     "svelte": "^5.57.3",
     "svelte-check": "^4.7.7",
     "typescript": "~6.0.3",
-    "vite": "^8.3.6"
+    "vite": "^8.3.6",
+    "vitest": "^5.1.2"
   }
 }
