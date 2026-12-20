@@ -20,6 +20,14 @@ const TICK: Duration = Duration::from_millis(100);
 const SOURCE: &str = "simulator";
 
 /// `sim` を `speed` 倍の速さでセッション `session` に流し込む。セッションの終わりまで進んだら戻る。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 pub async fn feed(hub: Arc<Hub>, session: i64, sim: Simulation, speed: f64) -> Result<()> {
     // 運営が途中で手で入れた通過に、これから流す通過の ID を付けさせない（重なると、こちらの通過が捨てられる）
     let last = sim

@@ -217,6 +217,10 @@ async fn passages_are_dropped_while_no_session_is_open() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::cast_possible_wrap,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 async fn passages_go_to_the_open_session() {
     let (hub, stream) = start().await;
     let first = session(&hub);

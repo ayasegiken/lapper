@@ -186,6 +186,14 @@ fn number<T: std::str::FromStr>(s: &str) -> Result<T, String> {
 }
 
 /// 秒（小数も可）をマイクロ秒にする。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 fn duration(s: &str) -> Result<Micros, String> {
     let seconds: f64 = number(s.trim())?;
     if !seconds.is_finite() || seconds < 0.0 {

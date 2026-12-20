@@ -195,6 +195,10 @@ fn print_line(label: &str, t: &Tally) {
     );
 }
 
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 fn print_tally(t: &Tally) {
     let pct = |n: usize| {
         if t.runs == 0 {

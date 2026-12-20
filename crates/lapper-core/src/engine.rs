@@ -826,7 +826,7 @@ fn finish(
             let percent = time * 100 / median.max(1);
             if config
                 .slow_segment_percent
-                .is_some_and(|p| percent > p as i64)
+                .is_some_and(|p| percent > i64::from(p))
             {
                 run.flags.push(RunFlag::SlowSegment {
                     segment,
@@ -836,7 +836,7 @@ fn finish(
             }
             if config
                 .fast_segment_percent
-                .is_some_and(|p| percent < p as i64)
+                .is_some_and(|p| percent < i64::from(p))
             {
                 run.flags.push(RunFlag::FastSegment {
                     segment,
@@ -888,7 +888,7 @@ fn finish(
 }
 
 fn result(config: &Config, run: &Run) -> RunResult {
-    let pylons = run.penalty.pylons as Micros * config.pylon_penalty;
+    let pylons = Micros::from(run.penalty.pylons) * config.pylon_penalty;
     // 入れたタイムがあれば、ゴールの通過がなくても（走行の状態によらず）タイムにする。再出走だけは変えない
     let total = match (run.status, run.entered_time) {
         (

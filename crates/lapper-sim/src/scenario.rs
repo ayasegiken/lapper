@@ -152,6 +152,10 @@ impl Scenario {
     ///
     /// 入力端子（ゲート）は標準の割り当て（[`inputs`]）のまま。
     /// 1 走行の標準タイムは変えず、中間を減らすときは後ろの区間をまとめ、増やすときは最後の区間を等分する。
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     pub fn with_intermediates(mut self, n: usize) -> Scenario {
         assert!(
             n <= inputs::MAX_INTERMEDIATES,
@@ -222,6 +226,14 @@ fn course(intermediates: usize, same_gate: bool) -> Vec<GateId> {
     inputs::course(intermediates, same_gate).gates().to_vec()
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 pub fn seconds(t: f64) -> Micros {
     (t * SECOND as f64).round() as Micros
 }

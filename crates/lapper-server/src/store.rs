@@ -303,6 +303,10 @@ impl Store {
     /// 送り手と番号の組がすでにあるイベント（再送）は飛ばす。
     ///
     /// `first_seq` は、最初に追記するイベントのセッションの中での連番（それまでのイベントの数）。
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     pub fn append(
         &mut self,
         session: i64,
@@ -397,6 +401,10 @@ impl Store {
     }
 
     /// セッションを書き出す（[`SessionExport`]）。
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     pub fn export_session(&self, id: i64, exported_at: i64) -> Result<SessionExport> {
         let info = self.session_info(id)?;
         let mut select = self.conn.prepare(
@@ -439,6 +447,10 @@ impl Store {
 
     /// 書き出したセッションを、新しいセッションとして保存し、その ID を返す（すべて保存するか、何も保存しない）。
     /// 中身は呼ぶ側が確かめる。
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     pub fn import_session(&mut self, export: &SessionExport) -> Result<i64> {
         let tx = self.conn.transaction()?;
         tx.execute(
@@ -678,6 +690,10 @@ impl Store {
     }
 
     /// エントリーリストを置き換える。
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     pub fn set_entries(&mut self, session: i64, entries: &[Entry]) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM entries WHERE session_id = ?1", [session])?;
@@ -700,6 +716,10 @@ impl Store {
     }
 
     /// 自動の列入れの状態を保存する。
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     pub fn set_auto_queue(&self, session: i64, auto: &AutoState) -> Result<()> {
         self.conn.execute(
             "INSERT INTO auto_queue (session_id, enabled, depth, heat, next_index, heat_start)
@@ -720,6 +740,10 @@ impl Store {
     }
 
     /// 練習会の設定と状態を保存する。
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     pub fn set_practice(&mut self, session: i64, practice: &PracticeState) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM withdrawn WHERE session_id = ?1", [session])?;
@@ -738,6 +762,14 @@ impl Store {
         Ok(())
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     fn practice(&self, session: i64) -> Result<PracticeState> {
         let row = self
             .conn
@@ -772,6 +804,14 @@ impl Store {
     }
 
     /// 本人の申告のイベントのログでの位置。
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     fn self_reported(&self, session: i64) -> Result<BTreeSet<usize>> {
         let mut select = self
             .conn
@@ -818,6 +858,14 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     fn auto_queue(&self, session: i64) -> Result<AutoState> {
         let state = self
             .conn

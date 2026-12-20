@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 lapper-core = { path = "../lapper-core" }
 lapper-protocol = { path = "../lapper-protocol" }

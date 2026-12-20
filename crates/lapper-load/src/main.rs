@@ -138,6 +138,15 @@ impl Shared {
 }
 
 /// 中央値、95 パーセンタイル、最大（ミリ秒）。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 fn summary(samples: &mut [Duration]) -> String {
     if samples.is_empty() {
         return "-".into();
@@ -528,6 +537,10 @@ fn seen(shared: &Shared, key: u64) {
 
 /// 計測ボックス。つないで Hello と時計を送り、届いた入力の通過を送って Ack までの時間を測る。
 /// 通過を送る側がすべてなくなったら終える。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 async fn run_box(addr: String, mut passages: mpsc::Receiver<u16>, shared: Arc<Shared>) {
     let started = Instant::now();
     let now = || started.elapsed().as_micros() as Micros;
