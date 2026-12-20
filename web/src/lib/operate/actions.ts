@@ -2,7 +2,7 @@
 
 import type { Run } from '../bindings/Run'
 import type { SessionInfo } from '../bindings/SessionInfo'
-import { positionName } from '../format'
+import { positionOf } from '../format'
 import { carLabel } from '../car.svelte'
 import { outbox } from '../outbox.svelte'
 import { carName, lastPosition } from '../run'
@@ -36,8 +36,8 @@ export function enqueueChecked(session: SessionInfo, queue: number[], car: numbe
 /** 走行中の車を、最後に通過したポジションの後でリタイアしたと報告する（確認あり。結果は DNF）。報告したら `true`。 */
 export function reportOff(session: SessionInfo, run: Run): boolean {
   const last = lastPosition(run)
-  const where = positionName(last, session.config.course.length)
-  if (!confirm(`${carName(run)} を、${where}の後でリタイアしたと報告しますか？\n\nコースから外し、結果は DNF になります。`)) return false
+  const where = positionOf(last, session.config.course.length)
+  if (!confirm(`${carName(run)} を、${where}後でリタイアしたと報告しますか？\n\nコースから外し、結果は DNF になります。`)) return false
   outbox.send(session.id, [{ event: { type: 'ReportOff', run: run.id, last_position: last, at: 0 }, atNow: true }])
   return true
 }

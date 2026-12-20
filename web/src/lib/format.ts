@@ -44,6 +44,12 @@ export function positionName(position: number, positions: number): string {
   return `中間 ${position}`
 }
 
+/** ポジションの名前に「の」を付ける（「スタートの」）。「中間 2」のように数字で終わるなら、数字の後に空白を挟む（「中間 2 の」）。 */
+export function positionOf(position: number, positions: number): string {
+  const name = positionName(position, positions)
+  return /\d$/.test(name) ? `${name} の` : `${name}の`
+}
+
 /** 時間を 0.1 秒単位の `秒.1`（例: `63.0`）にする（切り捨て）。走行中のタイムが進む表示用。 */
 export function formatTenths(micros: number): string {
   const tenths = Math.floor(Math.max(0, micros) / 100_000)

@@ -1,7 +1,7 @@
 // 時間の整形と読み取りの性質。
 import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { formatTime, parseDuration, readSeconds } from './format'
+import { formatTime, parseDuration, positionOf, readSeconds } from './format'
 
 const HOUR = 3_600_000_000
 
@@ -30,5 +30,13 @@ describe('時間の整形と読み取り', () => {
     expect(readSeconds('０.８', 0.1, 10)).toBe(800_000)
     expect(readSeconds('0.05', 0.1, 10)).toBeUndefined()
     expect(readSeconds('abc', 0.1, 10)).toBeUndefined()
+  })
+})
+
+describe('ポジションの名前', () => {
+  it('「の」を付ける。数字で終わる名前（中間 2）は、ほかの文と同じく数字の後に空白を挟む', () => {
+    expect(positionOf(0, 4)).toBe('スタートの')
+    expect(positionOf(2, 4)).toBe('中間 2 の')
+    expect(positionOf(3, 4)).toBe('ゴールの')
   })
 })

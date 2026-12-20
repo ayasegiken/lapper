@@ -3,7 +3,7 @@
   import type { Run } from '../bindings/Run'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
-  import { positionName } from '../format'
+  import { positionOf } from '../format'
   import { outbox } from '../outbox.svelte'
   import EntryName from '../EntryName.svelte'
   import PenaltyEditor from '../PenaltyEditor.svelte'
@@ -55,7 +55,7 @@
       <li>
         <span class="car">{carName(run)}</span>
         <EntryName {snapshot} car={run.car} />
-        <span class="where">{positionName(lastPosition(run), positions)}の後</span>
+        <span class="where">{positionOf(lastPosition(run), positions)}後</span>
         <button type="button" onclick={() => cancelReport(run)}>報告を取り消す</button>
       </li>
     {/each}

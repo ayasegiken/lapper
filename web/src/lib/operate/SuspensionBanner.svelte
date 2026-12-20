@@ -9,7 +9,7 @@
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import EntryName from '../EntryName.svelte'
-  import { formatClock, positionName } from '../format'
+  import { formatClock, positionOf } from '../format'
   import { outbox } from '../outbox.svelte'
   import { carName, lastPosition, stoppedRuns } from '../run'
 
@@ -81,7 +81,7 @@
           <li>
             <span class="car">{carName(run)}</span>
             <EntryName {snapshot} car={run.car} />
-            <span class="where">{positionName(lastPosition(run), positions)}の後で中断</span>
+            <span class="where">{positionOf(lastPosition(run), positions)}後で中断</span>
             {#if requeued(run)}
               <span class="done">列に戻しました（再出走）</span>
             {:else if noRerun(run)}
