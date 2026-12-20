@@ -78,6 +78,10 @@ pub fn config(setup: &SessionSetup) -> Result<Config> {
 }
 
 /// 二重反応の無視時間（[`LOCKOUT`] の範囲。ミリ秒に丸める）を、すべてのゲートに設定する。
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 pub fn set_lockout(config: &mut Config, time: Micros) -> Result<()> {
     let time = round_to_millis(time);
     if !LOCKOUT.contains(&time) {

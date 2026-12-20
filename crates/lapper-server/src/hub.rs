@@ -1077,7 +1077,7 @@ impl Hub {
         for numbered in &mut events {
             if numbered.at_now {
                 // 操作してから送るまでにかかった分（送り直したときなど）を戻す
-                let clock = clock.map(|clock| clock - numbered.age_ms as Micros * MILLISECOND);
+                let clock = clock.map(|clock| clock - Micros::from(numbered.age_ms) * MILLISECOND);
                 match &mut numbered.event {
                     // 通過はその時刻のまま（ほかの通過との前後は計算で並べ直す）
                     Event::Passage(passage) => {

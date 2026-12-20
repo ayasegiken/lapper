@@ -24,3 +24,7 @@ opt-level = 3
 # 直すと `expect` が要らなくなって警告が出るので、そのときに外す
 [workspace.lints.clippy]
 cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+cast_possible_wrap = "warn"
+cast_precision_loss = "warn"
+cast_lossless = "warn"

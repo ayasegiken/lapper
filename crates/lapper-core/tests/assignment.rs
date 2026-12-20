@@ -9,6 +9,10 @@ const G: GateId = GateId(3);
     clippy::cast_possible_truncation,
     reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
 )]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 fn s(seconds: f64) -> Micros {
     (seconds * SECOND as f64).round() as Micros
 }

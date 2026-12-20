@@ -142,6 +142,11 @@ impl Shared {
     clippy::cast_possible_truncation,
     reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
 )]
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+)]
 fn summary(samples: &mut [Duration]) -> String {
     if samples.is_empty() {
         return "-".into();

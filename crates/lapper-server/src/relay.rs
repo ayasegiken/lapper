@@ -762,6 +762,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    )]
     fn diffs_rebuild_every_step_of_a_simulated_session() {
         for preset in ["busy", "single", "long"] {
             let sim = generate(
