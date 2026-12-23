@@ -494,6 +494,8 @@
   }
   .state {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 0.25rem;
   }
   .badge {
@@ -536,12 +538,15 @@
   }
   .actions {
     display: flex;
+    /* 印が多い行でも、ボタンは縮めない（欄の外にはみ出さず、「列へ」が縦に折れないように） */
+    flex: none;
     align-items: center;
     gap: 0.25rem;
   }
   .actions button {
     min-width: 3rem;
     padding: 0 0.5rem;
+    white-space: nowrap;
   }
 
   /* 「ここから列に入れる」の棒: 細い横線と、つかむ取っ手、説明 */
@@ -565,6 +570,7 @@
   }
   .grip {
     display: flex;
+    flex: none;
     align-items: center;
     justify-content: center;
     /* 線は細いが、指でつかめるよう取っ手は大きく取る */
@@ -586,14 +592,35 @@
     cursor: grabbing;
     background: var(--accent-surface);
   }
-  .label {
-    white-space: nowrap;
-  }
   /* 狭い列では、走行の数と「並び済み」「飛ばした」の印（棒の位置と行の色で分かる）を省いて、名前と、出走待ち・DNS の印と操作のボタンを残す */
   @container (max-width: 26rem) {
     .runs,
     .badge.passed {
       display: none;
+    }
+    /* 印が 2 つ以上なら縦に重ねて、名前とボタンの場所を残す */
+    .state {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: flex-end;
+    }
+    /* 印の中の文は、入らなければ折る */
+    .badge {
+      white-space: normal;
+      word-break: keep-all;
+    }
+    .self {
+      display: inline-block;
+    }
+    .entry {
+      gap: 0.25rem;
+    }
+    .order {
+      min-width: 1.25rem;
+    }
+    .who {
+      min-width: 2.75rem;
+      overflow: hidden;
     }
   }
 </style>

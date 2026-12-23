@@ -1,5 +1,6 @@
 <!--
   タイム表の縮小版。直近の走行を、車番、本目、タイム、ペナルティ、結果だけで出す（新しい順）。
+  狭い列では、ペナルティを結果の下に小さく出す。
   行の「⋮」を押すと、その行の下にペナルティの入力、「タイムを変更」、「削除」を開く（もう一度押すか Esc で閉じる）。何度か続けて押せるよう、入力しても閉じない。
   走行中の車には DNF と「削除」を出さない（コース上の車の欄と同じ。外すなら「リタイア（DNF）」）。
   削除した走行も薄く出し、「⋮」から「元に戻す」で戻せる。上の「記録を手で入れる」で、通過記録なしの走行を足す。
@@ -78,10 +79,10 @@
   <table>
     <thead>
       <tr>
-        <th>車番</th>
+        <th><span class="car-head">車番</span></th>
         <th class="num">本目</th>
         <th class="num">タイム</th>
-        <th>ペナルティ</th>
+        <th class="penalty">ペナルティ</th>
         <th class="num">結果</th>
         <th class="more"><span class="visually-hidden">操作</span></th>
       </tr>
@@ -89,18 +90,25 @@
     <tbody>
       {#each rows as { run, heat, deleted } (run.id)}
         {@const time = rawTime(run, positions)}
+        {@const penalty = describePenalty(run.penalty)}
+        {@const result = deleted ? '削除' : resultText(run)}
         <tr class={run.status.type} class:entered={run.entered_time !== null} class:deleted>
           <td class="car">
-            {run.car == null ? '—' : carLabel(run.car)}
-            <EntryName {snapshot} car={run.car} />
+            <div class="who">
+              <span>{run.car == null ? '—' : carLabel(run.car)}</span>
+              <EntryName {snapshot} car={run.car} />
+            </div>
           </td>
           <td class="num">{heat ?? '—'}</td>
-          <td class="num">
+          <td class="num time">
             {time == null ? note(run) : formatTime(time)}
             {#if run.entered_time !== null}<small class="entered-mark">手入力</small>{/if}
           </td>
-          <td>{describePenalty(run.penalty)}</td>
-          <td class="num result">{deleted ? '削除' : resultText(run)}</td>
+          <td class="penalty">{penalty}</td>
+          <td class="num result">
+            {result}
+            {#if penalty !== '' && penalty !== result}<small class="penalty-note">{penalty}</small>{/if}
+          </td>
           <td class="more">
             <button
               type="button"
@@ -171,6 +179,45 @@
   .result {
     font-weight: bold;
     font-variant-numeric: tabular-nums;
+  }
+  /* 名前が長くても結果と「⋮」が欄の外に出ないよう、車番の列はほかの列の残りの幅にして、入らない名前は「…」で切る */
+  .car {
+    width: 100%;
+    max-width: 0;
+  }
+  .car-head {
+    display: inline-block;
+    min-width: 5rem;
+  }
+  .who {
+    display: flex;
+    align-items: baseline;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+  .penalty-note {
+    display: none;
+    font-size: 0.75rem;
+    font-weight: normal;
+  }
+  /* 狭い列では、名前を車番の下に、ペナルティを結果の下に置く（「⋮」の高さがあるので、行はほとんど高くならない） */
+  @container (max-width: 26rem) {
+    .who {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0;
+    }
+    .penalty {
+      display: none;
+    }
+    .penalty-note {
+      display: block;
+    }
+    /* 「リタイア（推定）」は「（」の前で折る */
+    .time {
+      white-space: normal;
+      word-break: keep-all;
+    }
   }
   tr.Off,
   tr.Running {
