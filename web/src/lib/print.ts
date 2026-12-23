@@ -14,6 +14,42 @@ export interface PrintJob {
   landscape: boolean
 }
 
+/** ヘッダーとフッターの文。 */
+export interface PrintTexts {
+  header: string
+  footer: string
+}
+
+type PrintSession = { id: number; name: string }
+
+/**
+ * この端末に覚えた文（{@link savePrintTexts} の結果。なければ `null`）から、`session` の印刷に使う文を決める。
+ * ヘッダーには大会の名前が入るので、同じセッションで覚えたものだけ使い、ほかのセッションではセッションの名前に戻す
+ * （前の大会の名前のまま印刷しないように）。フッターは引き継ぐ。
+ */
+export function printTexts(saved: string | null, session: PrintSession): PrintTexts {
+  let texts: { session?: unknown; header?: unknown; footer?: unknown } | null = null
+  try {
+    texts = JSON.parse(saved ?? 'null')
+  } catch {
+    // 壊れていたら、覚えていないのと同じにする
+  }
+  return {
+    header: texts?.session === sessionKey(session) && typeof texts.header === 'string' ? texts.header : session.name,
+    footer: typeof texts?.footer === 'string' ? texts.footer : '',
+  }
+}
+
+/** この端末に覚える形にする。 */
+export function savePrintTexts(session: PrintSession, header: string, footer: string): string {
+  return JSON.stringify({ session: sessionKey(session), header, footer })
+}
+
+/** 番号だけだと、データベースを作り直したときに別の大会と重なるので、名前も含める。 */
+function sessionKey(session: PrintSession): string {
+  return `${session.id} ${session.name}`
+}
+
 /** 印刷の画面を出す。 */
 export function printTable(job: PrintJob) {
   const frame = document.createElement('iframe')

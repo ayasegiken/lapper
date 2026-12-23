@@ -13,7 +13,7 @@
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
   import { fileName, runsCsv, runsTable, saveText, standingsCsv, standingsTable } from '../csv'
-  import { printTable } from '../print'
+  import { printTable, printTexts, savePrintTexts } from '../print'
   import PosterPanel from './PosterPanel.svelte'
   import SharePanel from './SharePanel.svelte'
 
@@ -46,22 +46,23 @@
   let header = $state('')
   let footer = $state('')
 
-  // 開くたびに、この端末に覚えた文を読む（なければヘッダーはセッションの名前）
+  // 開くたびに、この端末に覚えた文を読む（このセッションで覚えたものがなければ、ヘッダーはセッションの名前）
   $effect(() => {
     if (!open) return
-    let saved: { header?: string; footer?: string } = {}
+    let saved: string | null = null
     try {
-      saved = JSON.parse(localStorage.getItem(PRINT_KEY) ?? '{}')
+      saved = localStorage.getItem(PRINT_KEY)
     } catch {
       // 覚えられない端末では、毎回入れる
     }
-    header = saved.header ?? session.name
-    footer = saved.footer ?? ''
+    const texts = printTexts(saved, session)
+    header = texts.header
+    footer = texts.footer
   })
 
   function print() {
     try {
-      localStorage.setItem(PRINT_KEY, JSON.stringify({ header, footer }))
+      localStorage.setItem(PRINT_KEY, savePrintTexts(session, header, footer))
     } catch {
       // 覚えられなくても印刷はする
     }
