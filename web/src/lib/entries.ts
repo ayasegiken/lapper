@@ -18,6 +18,19 @@ export function entryOf(snapshot: Snapshot, car: number | null | undefined): Ent
   return map.get(car)
 }
 
+/**
+ * 「N 本目を始める」の確認の文。`enabled` は自動の列入れが動いているか（止まっていれば、始めても車は列に入らない）、
+ * `left` は今の本目でまだ列に入れていない次の車（なければ `null`）。
+ */
+export function nextHeatQuestion(heat: number, enabled: boolean, left: string | null): string {
+  const rest = left === null ? '' : `まだ列に入れていないエントリーがあります（次は ${left}）。`
+  if (enabled) return `${rest}${heat} 本目を始めて、エントリーリストの先頭から列に入れますか？`
+  return (
+    `${rest}${heat} 本目を始めますか？\n\n自動の列入れが止まっているので、車は列に入りません。` +
+    '「設定」の「自動で待ち列に入れる」を入れると、エントリーリストの先頭から入ります。'
+  )
+}
+
 /** セッションのエントリーリストを、車番の文字列で（編集やコピーのため）。 */
 export function inputsOf(snapshot: Snapshot): EntryInput[] {
   const numbers = new Map(snapshot.numbers.map((n) => [n.car, n.number]))

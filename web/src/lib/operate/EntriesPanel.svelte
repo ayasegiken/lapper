@@ -16,7 +16,7 @@
   import type { AutoQueueChange } from '../bindings/AutoQueueChange'
   import type { SessionInfo } from '../bindings/SessionInfo'
   import type { Snapshot } from '../bindings/Snapshot'
-  import { entryOf } from '../entries'
+  import { entryOf, nextHeatQuestion } from '../entries'
   import { carLabel, carNumbers } from '../car.svelte'
   import { edgeScroll, scrollParent } from '../dragScroll'
   import { awaitingRerun, dnsByCar, dnsHeat as dnsHeatOf, heatsByCar, rerunHeat as rerunHeatOf } from '../run'
@@ -90,8 +90,8 @@
   }
 
   function nextHeat() {
-    const left = auto.next === null ? '' : `まだ列に入れていないエントリーがあります（次は ${carLabel(auto.next)}）。`
-    if (!confirm(`${left}${auto.heat + 1} 本目を始めて、エントリーリストの先頭から列に入れますか？`)) return
+    const left = auto.next === null ? null : carLabel(auto.next)
+    if (!confirm(nextHeatQuestion(auto.heat + 1, auto.enabled, left))) return
     void change({ type: 'NextHeat', from: auto.heat })
   }
 
