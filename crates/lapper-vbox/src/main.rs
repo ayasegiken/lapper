@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
-use lapper_core::{Micros, SECOND};
+use lapper_core::{Micros, SECOND, micros};
 use lapper_protocol::{BoxMessage, ServerMessage, decode, encode};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::TcpStream;
@@ -113,17 +113,13 @@ enum Key {
 }
 
 /// 押されたキーを操作にする。関係のないキーなら `None`。
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
 fn key_for(code: KeyCode, modifiers: KeyModifiers, inputs: u16, time: Micros) -> Option<Key> {
     match code {
         KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => Some(Key::Quit),
         KeyCode::Char('q') | KeyCode::Esc => Some(Key::Quit),
         KeyCode::Char('d') => Some(Key::ToggleOffline),
         KeyCode::Char(c) => {
-            let n = c.to_digit(10)? as u16;
+            let n = u16::try_from(c.to_digit(10)?).ok()?;
             // then_some だと引数（n - 1）を先に計算してしまい、0 のとき桁あふれするので then にする
             (1..=inputs)
                 .contains(&n)
@@ -164,12 +160,8 @@ impl VBox {
     }
 
     /// ボックスの時計の今の時刻（起動してからのマイクロ秒）。
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     fn now(&self) -> Micros {
-        self.started.elapsed().as_micros() as Micros
+        micros(self.started.elapsed())
     }
 
     /// 通過を記録し、その連番を返す。
@@ -348,10 +340,6 @@ async fn run(args: Args) -> io::Result<()> {
 }
 
 /// キーを読む専用のスレッドを起こす。crossterm のキーの読み取りは待ちっぱなしになるので、async の外で読む。
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
 fn spawn_key_reader(started: Instant, inputs: u16) -> mpsc::UnboundedReceiver<Key> {
     let (tx, rx) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
@@ -362,7 +350,7 @@ fn spawn_key_reader(started: Instant, inputs: u16) -> mpsc::UnboundedReceiver<Ke
                 continue;
             }
             // 押した瞬間に打刻する
-            let time = started.elapsed().as_micros() as Micros;
+            let time = micros(started.elapsed());
             let Some(key) = key_for(key.code, key.modifiers, inputs, time) else {
                 continue;
             };

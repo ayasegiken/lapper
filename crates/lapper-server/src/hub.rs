@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use lapper_core::{
     CarChoice, CarId, CarSource, Config, Event, MILLISECOND, Micros, MissedFinish, Mode, PassageId,
-    PassageSource, RunId, RunStatus, SECOND, compute, missed_finish,
+    PassageSource, RunId, RunStatus, SECOND, compute, micros, missed_finish,
 };
 use tokio::sync::watch;
 
@@ -155,12 +155,8 @@ impl Clock {
     }
 
     /// サーバーの時計で進めた、今のコースの時刻。
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     fn running(&self) -> Micros {
-        self.time + self.known_at.elapsed().as_micros() as Micros
+        self.time + micros(self.known_at.elapsed())
     }
 }
 
@@ -1439,10 +1435,6 @@ impl Hub {
     }
 
     /// 計測ボックスの様子（ボックスの ID の順）。
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     pub fn boxes(&self) -> Vec<BoxStatus> {
         let open = self.open_session().and_then(|id| self.get(id).ok());
         let offsets = open.map(|session| session.state.lock().unwrap().box_offsets.clone());
@@ -1453,7 +1445,7 @@ impl Hub {
             .map(|(box_id, b)| BoxStatus {
                 box_id: box_id.clone(),
                 connected: b.link.is_some(),
-                silent_ms: b.heard_at.elapsed().as_millis() as u64,
+                silent_ms: u64::try_from(b.heard_at.elapsed().as_millis()).unwrap_or(u64::MAX),
                 clock_offset: offsets
                     .as_ref()
                     .and_then(|o| o.get(&box_source(box_id, &b.boot)).copied()),
@@ -1980,14 +1972,10 @@ fn check_export(export: &SessionExport) -> Result<()> {
     Ok(())
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
 pub(crate) fn unix_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 #[cfg(test)]

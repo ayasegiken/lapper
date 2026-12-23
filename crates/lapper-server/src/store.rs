@@ -303,10 +303,6 @@ impl Store {
     /// 送り手と番号の組がすでにあるイベント（再送）は飛ばす。
     ///
     /// `first_seq` は、最初に追記するイベントのセッションの中での連番（それまでのイベントの数）。
-    #[expect(
-        clippy::cast_possible_wrap,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     pub fn append(
         &mut self,
         session: i64,
@@ -330,7 +326,7 @@ impl Store {
                     .map_err(|_| Error::BadRequest(format!("seq is too large: {seq}")))?;
                 let inserted = insert.execute(params![
                     session,
-                    (first_seq + accepted.len()) as i64,
+                    first_seq + accepted.len(),
                     source,
                     seq,
                     received_at,
@@ -401,10 +397,6 @@ impl Store {
     }
 
     /// セッションを書き出す（[`SessionExport`]）。
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     pub fn export_session(&self, id: i64, exported_at: i64) -> Result<SessionExport> {
         let info = self.session_info(id)?;
         let mut select = self.conn.prepare(
@@ -413,7 +405,7 @@ impl Store {
         let rows = select.query_map([id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
+                row.get::<_, u64>(1)?,
                 row.get::<_, i64>(2)?,
                 row.get::<_, String>(3)?,
             ))
@@ -423,7 +415,7 @@ impl Store {
             let (source, source_seq, received_at, event) = row?;
             events.push(ExportedEvent {
                 source,
-                source_seq: source_seq as u64,
+                source_seq,
                 received_at,
                 event: serde_json::from_str(&event)?,
             });
@@ -447,10 +439,6 @@ impl Store {
 
     /// 書き出したセッションを、新しいセッションとして保存し、その ID を返す（すべて保存するか、何も保存しない）。
     /// 中身は呼ぶ側が確かめる。
-    #[expect(
-        clippy::cast_possible_wrap,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     pub fn import_session(&mut self, export: &SessionExport) -> Result<i64> {
         let tx = self.conn.transaction()?;
         tx.execute(
@@ -476,7 +464,7 @@ impl Store {
                 })?;
                 insert.execute(params![
                     id,
-                    seq as i64,
+                    seq,
                     e.source,
                     source_seq,
                     e.received_at,
@@ -487,13 +475,7 @@ impl Store {
                 "INSERT INTO entries (session_id, position, car, name, class) VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             for (position, entry) in export.entries.iter().enumerate() {
-                insert.execute(params![
-                    id,
-                    position as i64,
-                    entry.car.0,
-                    entry.name,
-                    entry.class
-                ])?;
+                insert.execute(params![id, position, entry.car.0, entry.name, entry.class])?;
             }
             let mut insert = tx
                 .prepare("INSERT INTO car_numbers (session_id, number, car) VALUES (?1, ?2, ?3)")?;
@@ -509,8 +491,8 @@ impl Store {
                     auto.enabled,
                     auto.depth,
                     auto.heat,
-                    auto.next_index as i64,
-                    auto.heat_start as i64
+                    auto.next_index,
+                    auto.heat_start
                 ],
             )?;
             let practice = &export.practice;
@@ -519,7 +501,7 @@ impl Store {
                 params![
                     id,
                     serde_json::to_string(&practice.settings)?,
-                    practice.full_auto_since as i64
+                    practice.full_auto_since
                 ],
             )?;
             insert_withdrawn(&tx, id, &practice.withdrawn)?;
@@ -690,10 +672,6 @@ impl Store {
     }
 
     /// エントリーリストを置き換える。
-    #[expect(
-        clippy::cast_possible_wrap,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     pub fn set_entries(&mut self, session: i64, entries: &[Entry]) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM entries WHERE session_id = ?1", [session])?;
@@ -704,7 +682,7 @@ impl Store {
             for (position, entry) in entries.iter().enumerate() {
                 insert.execute(params![
                     session,
-                    position as i64,
+                    position,
                     entry.car.0,
                     entry.name,
                     entry.class
@@ -716,10 +694,6 @@ impl Store {
     }
 
     /// 自動の列入れの状態を保存する。
-    #[expect(
-        clippy::cast_possible_wrap,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     pub fn set_auto_queue(&self, session: i64, auto: &AutoState) -> Result<()> {
         self.conn.execute(
             "INSERT INTO auto_queue (session_id, enabled, depth, heat, next_index, heat_start)
@@ -732,18 +706,14 @@ impl Store {
                 auto.enabled,
                 auto.depth,
                 auto.heat,
-                auto.next_index as i64,
-                auto.heat_start as i64
+                auto.next_index,
+                auto.heat_start
             ],
         )?;
         Ok(())
     }
 
     /// 練習会の設定と状態を保存する。
-    #[expect(
-        clippy::cast_possible_wrap,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     pub fn set_practice(&mut self, session: i64, practice: &PracticeState) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM withdrawn WHERE session_id = ?1", [session])?;
@@ -755,28 +725,20 @@ impl Store {
             params![
                 session,
                 serde_json::to_string(&practice.settings)?,
-                practice.full_auto_since as i64
+                practice.full_auto_since
             ],
         )?;
         tx.commit()?;
         Ok(())
     }
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     fn practice(&self, session: i64) -> Result<PracticeState> {
         let row = self
             .conn
             .query_row(
                 "SELECT settings, full_auto_since FROM practice WHERE session_id = ?1",
                 [session],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                |row| Ok((row.get::<_, String>(0)?, row.get(1)?)),
             )
             .optional()?;
         let mut select = self.conn.prepare(
@@ -793,7 +755,7 @@ impl Store {
         Ok(match row {
             Some((settings, since)) => PracticeState {
                 settings: serde_json::from_str(&settings)?,
-                full_auto_since: since as usize,
+                full_auto_since: since,
                 withdrawn,
             },
             None => PracticeState {
@@ -804,22 +766,12 @@ impl Store {
     }
 
     /// 本人の申告のイベントのログでの位置。
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     fn self_reported(&self, session: i64) -> Result<BTreeSet<usize>> {
         let mut select = self
             .conn
             .prepare("SELECT seq FROM events WHERE session_id = ?1 AND source = ?2")?;
-        let rows = select.query_map(params![session, SELF_SOURCE], |row| row.get::<_, i64>(0))?;
-        Ok(rows
-            .map(|seq| seq.map(|s| s as usize))
-            .collect::<rusqlite::Result<_>>()?)
+        let rows = select.query_map(params![session, SELF_SOURCE], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// 自己登録した車と、その端末に渡した合言葉のハッシュを保存する。
@@ -858,14 +810,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
-    #[expect(
-        clippy::cast_sign_loss,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     fn auto_queue(&self, session: i64) -> Result<AutoState> {
         let state = self
             .conn
@@ -877,8 +821,8 @@ impl Store {
                         enabled: row.get(0)?,
                         depth: row.get(1)?,
                         heat: row.get(2)?,
-                        next_index: row.get::<_, i64>(3)? as usize,
-                        heat_start: row.get::<_, i64>(4)? as usize,
+                        next_index: row.get(3)?,
+                        heat_start: row.get(4)?,
                     })
                 },
             )
@@ -937,6 +881,30 @@ mod tests {
         conn.pragma_update(None, "user_version", VERSION + 1)
             .unwrap();
         assert!(matches!(Store::init(conn, None), Err(Error::DbVersion(v)) if v == VERSION + 1));
+    }
+
+    /// 位置や番号が負になっている（壊れた）データベースは、大きな正の数と読み違えずに断る。
+    #[test]
+    fn negative_positions_are_rejected() {
+        let config = Config::new(lapper_core::Course::new(vec![GateId(0), GateId(1)]).unwrap());
+        for broken in [
+            "UPDATE auto_queue SET next_index = -1",
+            "UPDATE auto_queue SET heat_start = -1",
+            "UPDATE practice SET full_auto_since = -1",
+        ] {
+            let mut store = Store::open_in_memory().unwrap();
+            let id = store
+                .create_session("test", &config, &BTreeMap::new(), 0)
+                .unwrap();
+            store.set_auto_queue(id, &AutoState::default()).unwrap();
+            store.set_practice(id, &PracticeState::default()).unwrap();
+            assert!(store.load_session(id).is_ok());
+            assert_eq!(store.conn.execute(broken, []).unwrap(), 1);
+            assert!(
+                matches!(store.load_session(id), Err(Error::Db(_))),
+                "{broken}"
+            );
+        }
     }
 
     #[test]

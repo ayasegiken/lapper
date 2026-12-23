@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use lapper_core::{Event, Micros, SECOND};
+use lapper_core::{Event, Micros, seconds};
 use lapper_sim::Simulation;
 
 use crate::error::Result;
@@ -20,14 +20,6 @@ const TICK: Duration = Duration::from_millis(100);
 const SOURCE: &str = "simulator";
 
 /// `sim` を `speed` 倍の速さでセッション `session` に流し込む。セッションの終わりまで進んだら戻る。
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
 pub async fn feed(hub: Arc<Hub>, session: i64, sim: Simulation, speed: f64) -> Result<()> {
     // 運営が途中で手で入れた通過に、これから流す通過の ID を付けさせない（重なると、こちらの通過が捨てられる）
     let last = sim
@@ -48,8 +40,7 @@ pub async fn feed(hub: Arc<Hub>, session: i64, sim: Simulation, speed: f64) -> R
     let mut tick = tokio::time::interval(TICK);
     loop {
         tick.tick().await;
-        let elapsed = started.elapsed().as_secs_f64() * speed;
-        let now = (origin + (elapsed * SECOND as f64) as Micros).min(sim.end);
+        let now = course_time(origin, started.elapsed(), speed).min(sim.end);
         let due = sim.arrivals[next..]
             .iter()
             .take_while(|&&at| at <= now)
@@ -80,5 +71,26 @@ pub async fn feed(hub: Arc<Hub>, session: i64, sim: Simulation, speed: f64) -> R
         if now >= sim.end {
             return Ok(());
         }
+    }
+}
+
+/// 流し始めてから `elapsed` たったときの、コースの時刻。
+fn course_time(origin: Micros, elapsed: Duration, speed: f64) -> Micros {
+    // とても速ければ、最後の時刻に寄せる（桁あふれさせない）
+    origin.saturating_add(seconds(elapsed.as_secs_f64() * speed))
+}
+
+#[cfg(test)]
+mod tests {
+    use lapper_core::SECOND;
+
+    use super::*;
+
+    #[test]
+    fn the_course_time_does_not_overflow_at_any_speed() {
+        let at = |speed| course_time(10 * SECOND, Duration::from_millis(1500), speed);
+        assert_eq!(at(1.0), 11_500_000);
+        assert_eq!(at(20.0), 40 * SECOND);
+        assert_eq!(at(1e300), Micros::MAX);
     }
 }

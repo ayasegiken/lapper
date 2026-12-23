@@ -43,10 +43,6 @@ impl Default for AutoState {
 impl AutoState {
     /// 画面に配る形。`log` はこのセッションのイベントのログ（この本目に列に入れた車を調べる）。
     /// `withdrawn` は今日はもう走らない車（DNS と同じく飛ばす）。
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     pub fn view(&self, entries: &[Entry], log: &[Event], withdrawn: &BTreeSet<CarId>) -> AutoQueue {
         let mut this_heat = self.this_heat(log);
         this_heat.extend(self.dns(log));
@@ -55,7 +51,7 @@ impl AutoState {
             enabled: self.enabled,
             depth: self.depth,
             heat: self.heat,
-            next_index: self.next_index.min(entries.len()) as u32,
+            next_index: u32::try_from(self.next_index.min(entries.len())).unwrap_or(u32::MAX),
             next: entries
                 .get(self.next_index..)
                 .unwrap_or_default()

@@ -143,13 +143,10 @@ fn parse_args() -> Result<Args, String> {
             "--simulate" => args.simulate = Some(value()?),
             "--faults" => args.faults = value()?,
             "--seed" => args.seed = number(&value()?)?,
-            "--speed" => args.speed = number(&value()?)?,
+            "--speed" => args.speed = speed(&value()?)?,
             "--help" | "-h" => return Err(String::new()),
             _ => return Err(format!("unknown option: {arg}")),
         }
-    }
-    if args.speed <= 0.0 {
-        return Err("--speed must be positive".into());
     }
     if args.new_session.is_some() && args.simulate.is_some() {
         return Err("use either --new-session or --simulate".into());
@@ -186,20 +183,22 @@ fn number<T: std::str::FromStr>(s: &str) -> Result<T, String> {
 }
 
 /// 秒（小数も可）をマイクロ秒にする。
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
 fn duration(s: &str) -> Result<Micros, String> {
     let seconds: f64 = number(s.trim())?;
     if !seconds.is_finite() || seconds < 0.0 {
         return Err(format!("not a duration in seconds: {s}"));
     }
-    Ok((seconds * SECOND as f64).round() as Micros)
+    // 大きすぎる値は、設定の範囲を確かめるところで断られる
+    Ok(lapper_core::seconds(seconds))
+}
+
+/// 流し込む速さ（1 が実際の速さ）。
+fn speed(s: &str) -> Result<f64, String> {
+    let speed: f64 = number(s)?;
+    if !speed.is_finite() || speed <= 0.0 {
+        return Err("--speed must be positive".into());
+    }
+    Ok(speed)
 }
 
 #[tokio::main]
@@ -411,4 +410,20 @@ fn config(mut config: Config, args: &Args) -> Result<Config, String> {
         config.pylon_penalty = penalty;
     }
     Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_and_speeds_must_be_usable_numbers() {
+        assert_eq!(duration(" 1.5 "), Ok(1_500_000));
+        for bad in ["-1", "NaN", "inf", "x", ""] {
+            assert!(duration(bad).is_err(), "{bad}");
+            assert!(speed(bad).is_err(), "{bad}");
+        }
+        assert_eq!(speed("20"), Ok(20.0));
+        assert!(speed("0").is_err());
+    }
 }

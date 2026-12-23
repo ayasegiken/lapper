@@ -20,8 +20,8 @@ repository = "https://github.com/ayasegiken/lapper"
 [profile.dev.package.sha2]
 opt-level = 3
 
-# 静的解析。今ある箇所は `#[expect(..., reason = "ベースライン…")]` で見逃し、新しいコードだけに効かせる。
-# 直すと `expect` が要らなくなって警告が出るので、そのときに外す
+# 静的解析。数の型の `as` での変換は、大きすぎる値や負の値を黙って別の値にするので使わず、`try_from` などで確かめる。
+# 小数との変換など `as` しかないところだけ、害のない理由を `#[expect(..., reason = "…")]` に書いて使う
 [workspace.lints.clippy]
 cast_possible_truncation = "warn"
 cast_sign_loss = "warn"

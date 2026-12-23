@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 /// コースの時計（計測ボックスの時計）でのマイクロ秒。
 ///
@@ -61,6 +62,22 @@ impl fmt::Display for RunId {
     }
 }
 
+/// 秒（小数も可）を時間にする（1 µs に丸める）。
+///
+/// 大きすぎる値は `Micros` の端の値に、数でない値（NaN）は 0 になる。外から入る値は、呼ぶ側で範囲を確かめる。
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "小数は round で落としてある。範囲の外は、as が端の値に寄せる（上のとおり）"
+)]
+pub fn seconds(t: f64) -> Micros {
+    (t * 1e6).round() as Micros
+}
+
+/// 時計で測った長さを時間にする（1 µs 未満は切り捨て）。`Micros` に収まらない長さ（約 29 万年）なら最大の値。
+pub fn micros(d: Duration) -> Micros {
+    Micros::try_from(d.as_micros()).unwrap_or(Micros::MAX)
+}
+
 /// 正式なタイム: 1/1000 秒未満を切り捨てた時間。順位も差もこれで比べる。
 ///
 /// 時刻はマイクロ秒のまま引き算し、その結果に使う。時刻を先に切り捨てると 1 ミリ秒ずれて、順位が逆になることがある。
@@ -78,6 +95,18 @@ pub fn format_time(t: Micros) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_out_of_range_become_the_nearest_time() {
+        assert_eq!(seconds(63.042), 63_042_000);
+        assert_eq!(seconds(-1.5), -1_500_000);
+        assert_eq!(seconds(0.000_000_6), 1);
+        assert_eq!(seconds(1e300), Micros::MAX);
+        assert_eq!(seconds(f64::NEG_INFINITY), Micros::MIN);
+        assert_eq!(seconds(f64::NAN), 0);
+        assert_eq!(micros(Duration::from_nanos(1_999)), 1);
+        assert_eq!(micros(Duration::MAX), Micros::MAX);
+    }
 
     #[test]
     fn formats_time_in_milliseconds() {

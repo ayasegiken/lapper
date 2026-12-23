@@ -57,13 +57,9 @@ pub mod inputs {
     pub const MAX_INTERMEDIATES: usize = 2;
 
     /// 中間 `n` 番目（1 から）の入力。
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     pub fn intermediate(n: usize) -> GateId {
         assert!((1..=MAX_INTERMEDIATES).contains(&n), "no intermediate {n}");
-        GateId(n as u16)
+        GateId(u16::try_from(n).expect("at most MAX_INTERMEDIATES"))
     }
 
     /// 標準の割り当てでのコース。`same_gate` なら、スタートとゴールが同じ光電管。

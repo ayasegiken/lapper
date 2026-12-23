@@ -78,16 +78,13 @@ pub fn config(setup: &SessionSetup) -> Result<Config> {
 }
 
 /// 二重反応の無視時間（[`LOCKOUT`] の範囲。ミリ秒に丸める）を、すべてのゲートに設定する。
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
 pub fn set_lockout(config: &mut Config, time: Micros) -> Result<()> {
     let time = round_to_millis(time);
     if !LOCKOUT.contains(&time) {
         return Err(Error::BadRequest(format!(
-            "lockout must be {} to {} seconds",
-            *LOCKOUT.start() as f64 / SECOND as f64,
+            "lockout must be {}.{} to {} seconds",
+            LOCKOUT.start() / SECOND,
+            LOCKOUT.start() % SECOND / (100 * MILLISECOND),
             LOCKOUT.end() / SECOND
         )));
     }
@@ -157,7 +154,12 @@ pub fn check_segment_order(min: &[Micros], max: &[Option<Micros>]) -> Result<()>
 
 /// ミリ秒に丸める（画面の小数の秒から作った値の、浮動小数点の端数を落とす）。
 fn round_to_millis(time: Micros) -> Micros {
-    (time + MILLISECOND / 2).div_euclid(MILLISECOND) * MILLISECOND
+    let over = time.rem_euclid(MILLISECOND);
+    if over < MILLISECOND / 2 {
+        time.saturating_sub(over)
+    } else {
+        time.saturating_add(MILLISECOND - over)
+    }
 }
 
 #[cfg(test)]
@@ -296,6 +298,20 @@ mod tests {
         // 範囲外なら変えない
         assert!(set_lockout(&mut config, 50 * MILLISECOND).is_err());
         assert_eq!(config.gate(GateId(1)).lockout, 2 * SECOND);
+    }
+
+    #[test]
+    fn rounding_to_milliseconds_picks_the_nearest_and_does_not_overflow() {
+        for (time, rounded) in [
+            (1_499, 1_000),
+            (1_500, 2_000),
+            (-1_500, -1_000),
+            (-1_501, -2_000),
+            (i64::MAX, i64::MAX),
+            (i64::MIN, i64::MIN),
+        ] {
+            assert_eq!(round_to_millis(time), rounded, "{time}");
+        }
     }
 
     #[test]

@@ -2,11 +2,11 @@
 
 use lapper_core::{
     CarChoice, CarId, Config, Event, GateId, MILLISECOND, Micros, Passage, PassageId,
-    PassageSource, RunId,
+    PassageSource, RunId, seconds,
 };
 
 use crate::rng::Rng;
-use crate::scenario::{Scenario, seconds};
+use crate::scenario::Scenario;
 
 /// 生成したセッション。
 #[derive(Debug, Clone)]
@@ -88,15 +88,24 @@ struct RawPassage {
     noise: bool,
 }
 
+/// 小数を切り捨てた整数。範囲の外は端の値、NaN は 0 になる。
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    reason = "切り捨てるための変換。範囲の外は、as が端の値に寄せる"
 )]
+fn whole(x: f64) -> i64 {
+    x as i64
+}
+
+/// 時間（µs）を、割合を掛けられるように小数にする。
 #[expect(
     clippy::cast_precision_loss,
-    clippy::cast_sign_loss,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    reason = "シミュレーションの時間は、f64 で正確に表せる 2^53 µs（約 285 年）よりずっと短い"
 )]
+fn float(t: Micros) -> f64 {
+    t as f64
+}
+
 pub fn generate(scenario: &Scenario, seed: u64) -> Simulation {
     let mut rng = Rng::new(seed);
     let faults = scenario.faults;
@@ -168,7 +177,7 @@ pub fn generate(scenario: &Scenario, seed: u64) -> Simulation {
                 follow(scenario, &truth, &mut times);
             }
             let left_at = match off_after {
-                Some(l) => times[l].unwrap() + (durations[l] as f64 * off_fraction) as Micros,
+                Some(l) => times[l].unwrap() + whole(float(durations[l]) * off_fraction),
                 None => times[positions - 1].unwrap(),
             };
             // 同時走行の台数を守る
@@ -221,7 +230,7 @@ pub fn generate(scenario: &Scenario, seed: u64) -> Simulation {
                 noise: false,
             });
             if rng.chance(faults.chatter) {
-                let bounce = (rng.uniform(20.0, 300.0) * MILLISECOND as f64) as Micros;
+                let bounce = whole(rng.uniform(20.0, 300.0) * float(MILLISECOND));
                 raw.push(RawPassage {
                     gate,
                     time: time + bounce,
@@ -232,14 +241,14 @@ pub fn generate(scenario: &Scenario, seed: u64) -> Simulation {
         }
     }
     let session_end = ends.iter().copied().max().unwrap_or(0) + seconds(60.0);
-    let hours = session_end as f64 / seconds(3600.0) as f64;
+    let hours = float(session_end) / float(seconds(3600.0));
     let mut gates = scenario.course.clone();
     gates.sort();
     gates.dedup();
-    for _ in 0..(faults.noise_per_hour * hours).round() as usize {
+    for _ in 0..whole((faults.noise_per_hour * hours).round()) {
         raw.push(RawPassage {
             gate: gates[rng.below(gates.len())],
-            time: seconds(rng.uniform(0.0, session_end as f64 / 1e6)),
+            time: seconds(rng.uniform(0.0, float(session_end) / 1e6)),
             truth: None,
             noise: true,
         });

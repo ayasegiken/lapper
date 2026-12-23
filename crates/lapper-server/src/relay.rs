@@ -749,7 +749,7 @@ mod tests {
     use lapper_sim::{Faults, Scenario, generate};
 
     /// 結果だけの、中継の状態に似た JSON（中継と同じく、通過、消した走行、警告を除く）。
-    fn state_of(open: i64, outcome: &lapper_core::Outcome, extra: i64) -> Value {
+    fn state_of(open: i64, outcome: &lapper_core::Outcome, extra: usize) -> Value {
         let mut outcome = outcome.clone();
         outcome.passages.clear();
         outcome.deleted.clear();
@@ -763,10 +763,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::cast_possible_wrap,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     fn diffs_rebuild_every_step_of_a_simulated_session() {
         for preset in ["busy", "single", "long"] {
             let sim = generate(
@@ -777,7 +773,7 @@ mod tests {
             let mut diffs = 0;
             let mut bytes = 0;
             for n in 1..=sim.log.len() {
-                let next = state_of(1, &compute(&sim.config, &sim.log[..n], None), n as i64);
+                let next = state_of(1, &compute(&sim.config, &sim.log[..n], None), n);
                 match diff(&sent, &next) {
                     Change::Same => assert_eq!(sent, next),
                     Change::Full => panic!("a diff was expected at {n}"),

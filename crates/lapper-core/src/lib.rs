@@ -41,5 +41,6 @@ pub use outcome::{
     RunStatus, Slot, Standing, Warning,
 };
 pub use types::{
-    CarId, GateId, MILLISECOND, Micros, PassageId, RunId, SECOND, format_time, official_time,
+    CarId, GateId, MILLISECOND, Micros, PassageId, RunId, SECOND, format_time, micros,
+    official_time, seconds,
 };

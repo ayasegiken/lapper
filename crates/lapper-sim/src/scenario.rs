@@ -1,4 +1,4 @@
-use lapper_core::{Config, Course, GateConfig, GateId, MILLISECOND, Micros, SECOND};
+use lapper_core::{Config, Course, GateConfig, GateId, MILLISECOND, Micros, seconds};
 use lapper_protocol::inputs;
 
 /// シミュレーションの条件。
@@ -182,10 +182,6 @@ impl Scenario {
     ///
     /// 入力端子（ゲート）は標準の割り当て（[`inputs`]）のまま。
     /// 1 走行の標準タイムは変えず、中間を減らすときは後ろの区間をまとめ、増やすときは最後の区間を等分する。
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-    )]
     pub fn with_intermediates(mut self, n: usize) -> Scenario {
         assert!(
             n <= inputs::MAX_INTERMEDIATES,
@@ -200,7 +196,8 @@ impl Scenario {
         if times.len() < n + 1 {
             let last = times.pop().expect("at least one segment");
             let parts = n + 1 - times.len();
-            times.extend(std::iter::repeat_n(last / parts as f64, parts));
+            let each = last / f64::from(u32::try_from(parts).expect("a few parts"));
+            times.extend(std::iter::repeat_n(each, parts));
         }
         self.course = course(n, same_gate);
         self.segment_times = times;
@@ -254,16 +251,4 @@ impl Scenario {
 /// 標準の入力端子の割り当てでのコース（ゲートの並び）。
 fn course(intermediates: usize, same_gate: bool) -> Vec<GateId> {
     inputs::course(intermediates, same_gate).gates().to_vec()
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
-pub fn seconds(t: f64) -> Micros {
-    (t * SECOND as f64).round() as Micros
 }

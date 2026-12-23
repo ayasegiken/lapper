@@ -430,9 +430,13 @@ async fn sessions_can_be_set_up_without_opening_them() {
     assert_eq!(status, StatusCode::OK);
     let changed: SessionInfo = serde_json::from_slice(&body).unwrap();
     assert_eq!(changed.config.default_gate.lockout, 2 * SECOND);
-    let (status, body) = send(&app, "PUT", &path, Some(json!({ "lockout": 0 }))).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(String::from_utf8_lossy(&body).contains("lockout must be 0.1 to 10 seconds"));
+    // 範囲の外は断る（ミリ秒に丸めるときに桁あふれする値も）
+    for lockout in [0, i64::MAX, i64::MIN] {
+        let body = json!({ "lockout": lockout });
+        let (status, body) = send(&app, "PUT", &path, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(String::from_utf8_lossy(&body).contains("lockout must be 0.1 to 10 seconds"));
+    }
 
     let mut bad = setup;
     bad["intermediates"] = json!(5);

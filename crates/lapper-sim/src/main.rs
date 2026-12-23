@@ -1,7 +1,8 @@
 use std::process::ExitCode;
 
-use lapper_core::{Config, Disposition, OffCause, Outcome, Run, RunResult, RunStatus, format_time};
-use lapper_sim::scenario::seconds;
+use lapper_core::{
+    Config, Disposition, OffCause, Outcome, Run, RunResult, RunStatus, format_time, seconds,
+};
 use lapper_sim::{Faults, PRESETS, Scenario, Simulation, Tally, Verdict, check, generate};
 
 const USAGE: &str = "\
@@ -197,7 +198,7 @@ fn print_line(label: &str, t: &Tally) {
 
 #[expect(
     clippy::cast_precision_loss,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
+    reason = "走行の数は、f64 で正確に表せる 2^53 よりずっと少ない"
 )]
 fn print_tally(t: &Tally) {
     let pct = |n: usize| {

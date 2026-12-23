@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt;
-use lapper_core::Micros;
+use lapper_core::micros;
 use lapper_protocol::{BoxMessage, ServerMessage, decode, encode};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -138,26 +138,18 @@ impl Shared {
 }
 
 /// 中央値、95 パーセンタイル、最大（ミリ秒）。
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
-#[expect(
-    clippy::cast_precision_loss,
-    clippy::cast_sign_loss,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
 fn summary(samples: &mut [Duration]) -> String {
     if samples.is_empty() {
         return "-".into();
     }
     samples.sort();
-    let at = |q: f64| samples[((samples.len() - 1) as f64 * q).round() as usize];
+    // 小さい方から percent % の位置（四捨五入）
+    let at = |percent: usize| samples[((samples.len() - 1) * percent + 50) / 100];
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
     format!(
         "p50 {:.0} ms, p95 {:.0} ms, max {:.0} ms",
-        ms(at(0.5)),
-        ms(at(0.95)),
+        ms(at(50)),
+        ms(at(95)),
         ms(*samples.last().unwrap())
     )
 }
@@ -537,13 +529,9 @@ fn seen(shared: &Shared, key: u64) {
 
 /// 計測ボックス。つないで Hello と時計を送り、届いた入力の通過を送って Ack までの時間を測る。
 /// 通過を送る側がすべてなくなったら終える。
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "ベースライン（2026-12-20）。確かめて直すか、理由を書く"
-)]
 async fn run_box(addr: String, mut passages: mpsc::Receiver<u16>, shared: Arc<Shared>) {
     let started = Instant::now();
-    let now = || started.elapsed().as_micros() as Micros;
+    let now = || micros(started.elapsed());
     let stream = match TcpStream::connect(&addr).await {
         Ok(stream) => stream,
         Err(e) => {
