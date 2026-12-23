@@ -1,7 +1,8 @@
 <!--
   タイム表。走行ごとに、区間タイム、タイム、ペナルティ、結果、状態を表示する（新しい順）。
   タイムを入れた走行は、タイムに「手入力」と出し、状態の欄に通過記録のタイムを出す。
-  運営の画面では、行ごとにペナルティの入力、「タイムを変更」、「削除」（走行中の車には出さない）を出し、上に「記録を手で入れる」を出す。
+  運営の画面では、行ごとにペナルティの入力、「タイムを変更」、「リタイアにする」（ゴール済みの走行。リタイアを報告した走行なら
+  「リタイアを取り消す」）、「削除」（走行中の車には出さない）を出し、上に「記録を手で入れる」を出す。
   削除した走行は、運営の画面だけに薄く出し、「元に戻す」で戻せる（見る人の画面には出さない）。
 -->
 <script lang="ts">
@@ -14,11 +15,15 @@
   import { describePenalty } from './penalty.svelte'
   import EnteredTimeDialog from './operate/EnteredTimeDialog.svelte'
   import ManualRunDialog from './operate/ManualRunDialog.svelte'
+  import RetireDialog from './operate/RetireDialog.svelte'
+  import { cancelReport } from './operate/actions'
   import { outbox } from './outbox.svelte'
   import PenaltyEditor from './PenaltyEditor.svelte'
   import {
+    canRetire,
     deleteQuestion,
     flagText,
+    isReportedOff,
     rawTime,
     recordedTime,
     resultText,
@@ -42,6 +47,7 @@
   let rows = $derived(timingRows(snapshot, operating))
   let enteredTime = $state<EnteredTimeDialog>()
   let manualRun = $state<ManualRunDialog>()
+  let retire = $state<RetireDialog>()
 
   function setDeleted(run: Run, deleted: boolean) {
     if (deleted && !confirm(deleteQuestion(run))) return
@@ -142,6 +148,15 @@
                     title="ストップウォッチなどで計ったタイムを、この走行のタイムにする"
                     onclick={() => enteredTime?.forRun(run)}>タイムを変更</button
                   >
+                  {#if canRetire(run)}
+                    <button
+                      type="button"
+                      title="ゴールの反応が抜けた、途中でリタイアしたなど。後ろの車のタイムを計算し直す"
+                      onclick={() => retire?.forRun(run)}>リタイアにする</button
+                    >
+                  {:else if isReportedOff(run)}
+                    <button type="button" onclick={() => cancelReport(session, run)}>リタイアを取り消す</button>
+                  {/if}
                   {#if run.status.type !== 'Running'}
                     <button type="button" title="この走行を結果から外す" onclick={() => setDeleted(run, true)}>削除</button>
                   {/if}
@@ -158,6 +173,7 @@
 {#if operating}
   <EnteredTimeDialog bind:this={enteredTime} {session} {snapshot} />
   <ManualRunDialog bind:this={manualRun} {session} {snapshot} />
+  <RetireDialog bind:this={retire} {session} {snapshot} />
 {/if}
 
 <style>

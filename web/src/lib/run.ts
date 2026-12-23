@@ -267,6 +267,21 @@ export function awaitingRerun(snapshot: Snapshot): Run[] {
   )
 }
 
+/** ゴール済みの走行か（後からリタイアにできる。走行中の車は、コース上の車の「リタイア（DNF）」を使う）。 */
+export function canRetire(run: Run): boolean {
+  return run.status.type === 'Finished'
+}
+
+/** ゴール済みの走行をリタイアにするとき、最後に通過したところとして選べるポジション（ゴールより前で、通過記録があるもの）。 */
+export function lastPassedChoices(run: Run): number[] {
+  return run.passes.slice(0, -1).flatMap((slot, position) => (slot.type === 'Passed' ? [position] : []))
+}
+
+/** リタイアの報告による走行か（報告を取り消せる）。 */
+export function isReportedOff(run: Run): boolean {
+  return run.status.type === 'Off' && run.status.cause.type === 'Reported'
+}
+
 /** ゴールの反応が抜けたかもしれない走行（{@link Snapshot.missed_finish}）の知らせ。 */
 export interface MissedFinishNotice {
   /** 疑わしい走行（削除した走行のこともある）。 */
@@ -300,7 +315,7 @@ export function missedFinishNotice(snapshot: Snapshot): MissedFinishNotice | nul
       `${who}は、ゴールの反応が抜けたか、途中でリタイアしたことにしますか？\n\n` +
       `${carName(run)} の結果を DNF にして、後ろの車のタイムを計算し直します。` +
       'ゴールしていて、手で計ったタイムがあれば、後から「タイムを変更」で入れられます。\n\n' +
-      '間違えたときは、「リタイアを報告済み」の「報告を取り消す」で戻せます。',
+      '間違えたときは、タイム表の「リタイアを取り消す」で戻せます。',
   }
 }
 

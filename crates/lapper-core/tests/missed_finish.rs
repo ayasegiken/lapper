@@ -164,6 +164,34 @@ fn only_for_practice_on_courses_with_separate_gates() {
     assert_eq!(notice(&shared, &log), None);
 }
 
+/// 知らせが出ない大会モードでも、ゴール済みの走行を運営がリタイアにすれば、後ろの車のタイムが直る。
+/// 取り消せば元に戻る。
+#[test]
+fn reporting_a_finished_run_off_repairs_the_rest_in_strict_mode() {
+    for middle in [false, true] {
+        let (config, mut log) = session(Some(4), middle);
+        let config = Config {
+            mode: Mode::Strict,
+            ..config
+        };
+        let shifted = times(&config, &log);
+        assert!(shifted[4].is_some(), "後ろの車のゴールを受け取っている");
+        log.push(Event::ReportOff {
+            run: run_id(4),
+            last_position: usize::from(middle),
+            at: start(11) + 100 * SECOND,
+        });
+        let expected: Vec<Option<Micros>> = TIMES
+            .iter()
+            .enumerate()
+            .map(|(car, &t)| (car != 4).then_some(t))
+            .collect();
+        assert_eq!(times(&config, &log), expected);
+        log.push(Event::CancelReport { run: run_id(4) });
+        assert_eq!(times(&config, &log), shifted);
+    }
+}
+
 fn passages() -> impl Strategy<Value = Vec<(u16, Micros)>> {
     prop::collection::vec((0..3u16, 1..3_000_000_000i64), 0..60)
 }

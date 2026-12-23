@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Run } from './bindings/Run'
 import type { Snapshot } from './bindings/Snapshot'
-import { missedFinishNotice, rawTime } from './run'
+import { canRetire, lastPassedChoices, missedFinishNotice, rawTime } from './run'
 
 const run = (entered: number | null) =>
   ({
@@ -46,5 +46,23 @@ describe('ゴールの抜けの知らせ', () => {
 
   it('なければ出さない', () => {
     expect(missedFinishNotice(snapshot(null))).toBeNull()
+  })
+})
+
+describe('ゴール済みの走行をリタイアにする', () => {
+  const passed = (time: number) => ({ type: 'Passed', passage: time, time })
+  const withPasses = (passes: unknown[], status: unknown = { type: 'Finished' }) => ({ ...run(null), passes, status }) as Run
+
+  it('ゴールより前の、通過記録があるところから選ぶ', () => {
+    expect(lastPassedChoices(withPasses([passed(0), passed(1)]))).toEqual([0])
+    expect(lastPassedChoices(withPasses([passed(0), passed(1), { type: 'Missed' }, passed(3)]))).toEqual([0, 1])
+  })
+
+  it('ゴール済みの走行だけに出す', () => {
+    const passes = [passed(0), passed(1)]
+    expect(canRetire(withPasses(passes))).toBe(true)
+    expect(canRetire(withPasses(passes, { type: 'Running' }))).toBe(false)
+    expect(canRetire(withPasses(passes, { type: 'Manual' }))).toBe(false)
+    expect(canRetire(withPasses(passes, { type: 'Off', cause: { type: 'Reported' }, at: 1 }))).toBe(false)
   })
 })

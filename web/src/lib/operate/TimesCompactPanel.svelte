@@ -1,7 +1,8 @@
 <!--
   タイム表の縮小版。直近の走行を、車番、本目、タイム、ペナルティ、結果だけで出す（新しい順）。
   狭い列では、ペナルティを結果の下に小さく出す。
-  行の「⋮」を押すと、その行の下にペナルティの入力、「タイムを変更」、「削除」を開く（もう一度押すか Esc で閉じる）。何度か続けて押せるよう、入力しても閉じない。
+  行の「⋮」を押すと、その行の下にペナルティの入力、「タイムを変更」、「リタイアにする」（ゴール済みの走行。リタイアを報告した走行なら「リタイアを取り消す」）、
+  「削除」を開く（もう一度押すか Esc で閉じる）。何度か続けて押せるよう、入力しても閉じない。
   走行中の車には DNF と「削除」を出さない（コース上の車の欄と同じ。外すなら「リタイア（DNF）」）。
   削除した走行も薄く出し、「⋮」から「元に戻す」で戻せる。上の「記録を手で入れる」で、通過記録なしの走行を足す。
 -->
@@ -15,15 +16,18 @@
   import { outbox } from '../outbox.svelte'
   import { describePenalty } from '../penalty.svelte'
   import PenaltyEditor from '../PenaltyEditor.svelte'
-  import { carName, deleteQuestion, rawTime, resultText, timingRows } from '../run'
+  import { canRetire, carName, deleteQuestion, isReportedOff, rawTime, resultText, timingRows } from '../run'
+  import { cancelReport } from './actions'
   import EnteredTimeDialog from './EnteredTimeDialog.svelte'
   import ManualRunDialog from './ManualRunDialog.svelte'
+  import RetireDialog from './RetireDialog.svelte'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
   let positions = $derived(session.config.course.length)
   let enteredTime = $state<EnteredTimeDialog>()
   let manualRun = $state<ManualRunDialog>()
+  let retire = $state<RetireDialog>()
 
   /** ペナルティの入力を開いている走行。 */
   let open = $state<number | null>(null)
@@ -113,7 +117,7 @@
             <button
               type="button"
               data-penalty-toggle={run.id}
-              aria-label={deleted ? `削除した ${carName(run)} の走行を元に戻す` : `${carName(run)} のペナルティ・タイム・削除`}
+              aria-label={deleted ? `削除した ${carName(run)} の走行を元に戻す` : `${carName(run)} のペナルティ・タイム・リタイア・削除`}
               aria-expanded={open === run.id}
               aria-controls="penalty-{run.id}"
               onkeydown={closeOnEscape}
@@ -136,6 +140,15 @@
                       title="ストップウォッチなどで計ったタイムを、この走行のタイムにする"
                       onclick={() => enteredTime?.forRun(run)}>タイムを変更</button
                     >
+                    {#if canRetire(run)}
+                      <button
+                        type="button"
+                        title="ゴールの反応が抜けた、途中でリタイアしたなど。後ろの車のタイムを計算し直す"
+                        onclick={() => retire?.forRun(run)}>リタイアにする</button
+                      >
+                    {:else if isReportedOff(run)}
+                      <button type="button" onclick={() => cancelReport(session, run)}>リタイアを取り消す</button>
+                    {/if}
                     {#if run.status.type !== 'Running'}
                       <button type="button" title="この走行を結果から外す" onclick={() => setDeleted(run, true)}
                         >削除</button
@@ -154,6 +167,7 @@
 
 <EnteredTimeDialog bind:this={enteredTime} {session} {snapshot} />
 <ManualRunDialog bind:this={manualRun} {session} {snapshot} />
+<RetireDialog bind:this={retire} {session} {snapshot} />
 
 <style>
   table {
@@ -290,6 +304,7 @@
   }
   .times {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
   }
   .times button {

@@ -42,6 +42,18 @@ export function reportOff(session: SessionInfo, run: Run): boolean {
   return true
 }
 
+/** リタイアの報告を取り消す（確認あり）。取り消したら `true`。 */
+export function cancelReport(session: SessionInfo, run: Run): boolean {
+  const lines = [
+    `${carName(run)}（走行 No.${run.id}）のリタイアを取り消しますか？`,
+    '',
+    'コース上に残っていたものとして計算し直します。後ろの車のタイムも変わることがあります。',
+  ]
+  if (!confirm(lines.join('\n'))) return false
+  outbox.send(session.id, [{ event: { type: 'CancelReport', run: run.id } }])
+  return true
+}
+
 /**
  * 車の `heat` 本目を DNS（出走しない）にする（確認あり）。列にいれば、列から外す。にしたら `true`。
  */
