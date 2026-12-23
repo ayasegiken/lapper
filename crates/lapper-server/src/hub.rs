@@ -29,6 +29,7 @@ use crate::practice::{
 };
 use crate::relay::{LinkState, RelayLink, RelaySettings};
 use crate::setup;
+use crate::sse::Published;
 use crate::store::{Loaded, Store};
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, AutoSkipped, BoxStatus, CarNumber, Entry,
@@ -113,7 +114,7 @@ struct Session {
     hidden: AtomicBool,
     state: Mutex<State>,
     /// 最新の計算結果。画面はこれを購読する。
-    snapshot: watch::Sender<Arc<Snapshot>>,
+    snapshot: watch::Sender<Arc<Published>>,
 }
 
 struct State {
@@ -1527,7 +1528,7 @@ impl Hub {
     }
 
     pub fn snapshot(&self, id: i64) -> Result<Arc<Snapshot>> {
-        Ok(self.get(id)?.snapshot.borrow().clone())
+        Ok(self.get(id)?.snapshot.borrow().snapshot.clone())
     }
 
     /// 結果の購読。最新の結果を持ち、変わるたびに通知される。
@@ -1538,7 +1539,7 @@ impl Hub {
         Ok(state.clock.map(|clock| clock.running()))
     }
 
-    pub fn subscribe(&self, id: i64) -> Result<watch::Receiver<Arc<Snapshot>>> {
+    pub fn subscribe(&self, id: i64) -> Result<watch::Receiver<Arc<Published>>> {
         Ok(self.get(id)?.snapshot.subscribe())
     }
 
@@ -1571,7 +1572,7 @@ impl Session {
             box_offsets: BTreeMap::new(),
             reserved_passage_id: 0,
         };
-        let snapshot = Arc::new(calculate(&info, &state, None));
+        let snapshot = Arc::new(Published::new(calculate(&info, &state, None)));
         Session {
             id: info.id,
             hidden: AtomicBool::new(info.hidden),
@@ -1612,10 +1613,10 @@ impl Session {
     fn publish_with(&self, state: &State, missed: Option<Option<MissedFinish>>) {
         let next = calculate(&self.info.read().unwrap(), state, missed);
         self.snapshot.send_if_modified(|current| {
-            if **current == next {
+            if *current.snapshot == next {
                 return false;
             }
-            *current = Arc::new(next);
+            *current = Arc::new(Published::new(next));
             true
         });
     }

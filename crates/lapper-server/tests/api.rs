@@ -145,6 +145,50 @@ async fn stream_sends_the_current_snapshot_first() {
     assert!(text.starts_with("event: snapshot\ndata: "), "{text}");
 }
 
+/// 結果は 1 回だけ JSON にし、どの見る人にも同じバイト列（写しではなく、同じ場所にあるもの）を送る。
+/// 結果が変われば、新しいものを送る。
+#[tokio::test]
+async fn every_viewer_gets_the_same_bytes() {
+    let app = app();
+    let (_, body) = send(&app, "POST", "/api/sessions", Some(session_body())).await;
+    let session: SessionInfo = serde_json::from_slice(&body).unwrap();
+    let base = format!("/api/sessions/{}", session.id);
+    let mut viewers = Vec::new();
+    for _ in 0..3 {
+        let request = Request::get(format!("{base}/stream"))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/event-stream"
+        );
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+        viewers.push(response.into_body());
+    }
+    let mut sent = Vec::new();
+    for car in [7, 8] {
+        let (_, json) = send(&app, "GET", &format!("{base}/snapshot"), None).await;
+        let mut frames = Vec::new();
+        for body in &mut viewers {
+            frames.push(body.frame().await.unwrap().unwrap().into_data().unwrap());
+        }
+        // 1 行の JSON が、イベントの名前の後に続く
+        let expected = [b"event: snapshot\ndata: ", &json[..], b"\n\n"].concat();
+        for frame in &frames {
+            assert_eq!(frame, &expected);
+            assert_eq!(frame.as_ptr(), frames[0].as_ptr(), "見る人ごとに作っている");
+        }
+        sent.push(frames[0].clone());
+        // 名前に改行があっても、JSON の中では 1 行のまま
+        let entries = json!([{ "number": car.to_string(), "name": "上\n下", "class": "" }]);
+        let body = json!({ "entries": entries });
+        let (status, _) = send(&app, "PUT", &format!("{base}/entries"), Some(body)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    assert_ne!(sent[0], sent[1]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn stream_sends_heartbeats_with_the_course_clock() {
     let app = app();

@@ -12,6 +12,7 @@
 //! - [`setup`] は画面やコマンドで決めるセッションの設定から、計測ロジックの設定を作る
 //! - [`hub`] はメモリー上のセッションと、結果の計算・配信
 //! - [`api`] は HTTP の API
+//! - [`sse`] は画面に配る SSE の形（結果のバイト列を見る人の全員で共有する）
 //! - [`web`] は画面のファイルの配信（実行ファイルへの埋め込みも）
 //! - [`relay`] はインターネットの中継（Cloudflare Workers）とのつながり、[`cloudflare`] は中継を置く API
 //! - [`feed`] はシミュレーターで生成したセッションを、実際の時間の流れで流し込む
@@ -30,6 +31,7 @@ pub mod passcode;
 pub mod practice;
 pub mod relay;
 pub mod setup;
+pub mod sse;
 pub mod store;
 pub mod types;
 pub mod web;

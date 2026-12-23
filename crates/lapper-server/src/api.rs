@@ -52,7 +52,6 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, OriginalUri, Path as UrlPath, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
@@ -68,6 +67,7 @@ use crate::practice::{
     SetWithdrawn,
 };
 use crate::relay::{self, DeployRelay, RelayStatus, SetRelay, SetRelayToken};
+use crate::sse;
 use crate::types::{
     AppendEvents, Appended, AutoQueue, AutoQueueChange, CarNumber, ClockSync, Entry, Heartbeat,
     NewCarNumber, NewSession, Notice, OpenSession, OperatorStatus, SessionExport, SessionInfo,
@@ -693,15 +693,8 @@ async fn get_snapshot(
     Ok(Json(hub.snapshot(id)?))
 }
 
-async fn stream(
-    State(hub): State<Arc<Hub>>,
-    UrlPath(id): UrlPath<i64>,
-) -> Result<Sse<impl tokio_stream::Stream<Item = std::result::Result<SseEvent, Infallible>>>> {
-    let snapshots = WatchStream::new(hub.subscribe(id)?).map(|snapshot| {
-        // Snapshot の JSON への変換は失敗しない
-        let data = serde_json::to_string(&*snapshot).expect("snapshot is serializable");
-        Ok(SseEvent::default().event("snapshot").data(data))
-    });
+async fn stream(State(hub): State<Arc<Hub>>, UrlPath(id): UrlPath<i64>) -> Result<Response> {
+    let snapshots = WatchStream::new(hub.subscribe(id)?).map(|published| published.event());
     // 結果が変わらなくても送る合図。ブラウザーの EventSource は、接続が黙って途絶えたこと（電源断や Wi-Fi の圏外）に
     // 気付けないので、画面はこれが届かなくなったことで判断する
     // 最初の合図は 1 間隔後（接続した直後は snapshot を先に送る）
@@ -719,10 +712,14 @@ async fn stream(
                 boxes: hub.boxes(),
                 notice: hub.notice(),
             };
-            let data = serde_json::to_string(&heartbeat).expect("heartbeat is serializable");
-            Ok(SseEvent::default().event("heartbeat").data(data))
+            sse::event("heartbeat", &heartbeat)
         });
-    Ok(Sse::new(snapshots.merge(heartbeats)))
+    let events = snapshots.merge(heartbeats).map(Ok::<_, Infallible>);
+    let headers = [
+        (header::CONTENT_TYPE, "text/event-stream"),
+        (header::CACHE_CONTROL, "no-cache"),
+    ];
+    Ok((headers, Body::from_stream(events)).into_response())
 }
 
 impl IntoResponse for Error {
