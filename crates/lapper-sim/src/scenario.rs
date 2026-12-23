@@ -27,6 +27,12 @@ pub struct Scenario {
     pub min_gap: f64,
     /// ゲートごとのセンサーの反応の遅れ。打刻にはこれが加わり、計測ロジックの設定で補正する。
     pub delays: Vec<(GateId, Micros)>,
+    /// 走行 1 回ごとの、スピンなどで 1 つの区間が大きく遅れる（1.2〜1.9 倍）確率。
+    pub slow: f64,
+    /// スタートの間隔のばらつき（最小間隔に、0 からこの秒数までを足す）。
+    pub start_jitter: f64,
+    /// 前の車に追い付いたら、その後ろに付いて遅れる。`false` なら、追い付かないようにスタートを遅らせる。
+    pub catch_up: bool,
     pub faults: Faults,
 }
 
@@ -115,6 +121,9 @@ impl Scenario {
             max_on_course: 4,
             min_gap: 3.0,
             delays: vec![(g, 8 * MILLISECOND)],
+            slow: 0.0,
+            start_jitter: 0.0,
+            catch_up: false,
             faults,
         };
         match name {
@@ -146,6 +155,27 @@ impl Scenario {
             }),
             _ => None,
         }
+    }
+
+    /// 練習会の想定。1 周 1 分ほどのコースに、25〜45 秒おきに、速さもまちまちな車が続けて走る。
+    /// 計測ロジックには、同時走行の台数も最大区間タイムも設定しない。中間は `intermediates` か所。
+    pub fn practice(intermediates: usize, faults: Faults) -> Scenario {
+        let base = Scenario::preset("long", faults).expect("known preset");
+        Scenario {
+            name: "practice",
+            segment_times: vec![30.0, 30.0],
+            driver_spread: 0.1,
+            run_jitter: 0.03,
+            cars: 20,
+            heats: 3,
+            start_interval: 25.0,
+            max_on_course: 3,
+            slow: 0.1,
+            start_jitter: 20.0,
+            catch_up: true,
+            ..base
+        }
+        .with_intermediates(intermediates)
     }
 
     /// 中間計測地点の数を `n`（[`inputs::MAX_INTERMEDIATES`] まで）にしたシナリオ。

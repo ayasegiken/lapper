@@ -3,6 +3,7 @@ import type { AutoQueue } from "./AutoQueue";
 import type { AutoSkipped } from "./AutoSkipped";
 import type { CarNumber } from "./CarNumber";
 import type { Entry } from "./Entry";
+import type { MissedFinish } from "./MissedFinish";
 import type { Outcome } from "./Outcome";
 import type { Practice } from "./Practice";
 import type { Standing } from "./Standing";
@@ -34,4 +35,9 @@ numbers: Array<CarNumber>,
 /**
  * 練習会の自己登録とフルオート（[`crate::practice`]）。大会モードのセッションなら `None`。
  */
-practice: Practice | null, };
+practice: Practice | null, 
+/**
+ * ゴールの反応が抜けた（か、途中でリタイアした）かもしれない走行（練習会モードだけ）。結果は変えていない。
+ * 運営の画面で知らせ、人が決める。
+ */
+missed_finish: MissedFinish | null, };

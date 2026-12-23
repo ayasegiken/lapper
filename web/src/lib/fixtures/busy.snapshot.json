@@ -192,6 +192,11 @@
     }
   ],
   "events": 312,
+  "missed_finish": {
+    "last_position": 0,
+    "run": 33,
+    "taken_from": 37
+  },
   "numbers": [],
   "outcome": {
     "deleted": [],

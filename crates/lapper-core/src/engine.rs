@@ -198,6 +198,8 @@ impl Input {
                 Event::SetDeleted { run, deleted } => {
                     input.deleted.insert(run.0, (i, deleted));
                 }
+                // 結果は変えない（`missed_finish` が見る）
+                Event::ConfirmFinish { .. } => {}
             }
         }
         for &id in input.void.keys() {

@@ -27,6 +27,7 @@ mod config;
 mod course;
 mod engine;
 mod event;
+mod missed_finish;
 mod outcome;
 mod types;
 
@@ -34,6 +35,7 @@ pub use config::{Config, GateConfig, Mode};
 pub use course::{Course, CourseError};
 pub use engine::compute;
 pub use event::{CarChoice, Event, Passage, PassageSource, Penalty};
+pub use missed_finish::{MissedFinish, missed_finish};
 pub use outcome::{
     CarSource, Disposition, Dns, OffCause, Outcome, PassageReport, Run, RunFlag, RunResult,
     RunStatus, Slot, Standing, Warning,

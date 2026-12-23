@@ -141,7 +141,7 @@ pub fn generate(scenario: &Scenario, seed: u64) -> Simulation {
     let mut earliest = seconds(60.0);
     for planned in &plan {
         let car = planned.car;
-        let durations: Vec<Micros> = scenario
+        let mut durations: Vec<Micros> = scenario
             .segment_times
             .iter()
             .map(|&t| {
@@ -149,6 +149,11 @@ pub fn generate(scenario: &Scenario, seed: u64) -> Simulation {
                 seconds(t * factor.max(0.7))
             })
             .collect();
+        // 0 のときは乱数を使わない（同じシードで、前と同じセッションになるように）
+        if scenario.slow > 0.0 && rng.chance(scenario.slow) {
+            let segment = rng.below(durations.len());
+            durations[segment] += seconds(scenario.segment_times[segment] * rng.uniform(0.2, 0.9));
+        }
         let off_after = rng
             .chance(faults.course_out)
             .then(|| rng.below(positions - 1));
@@ -158,7 +163,10 @@ pub fn generate(scenario: &Scenario, seed: u64) -> Simulation {
 
         let mut start = earliest;
         let (times, left_at) = loop {
-            let times = schedule(start, &durations, off_after);
+            let mut times = schedule(start, &durations, off_after);
+            if scenario.catch_up {
+                follow(scenario, &truth, &mut times);
+            }
             let left_at = match off_after {
                 Some(l) => times[l].unwrap() + (durations[l] as f64 * off_fraction) as Micros,
                 None => times[positions - 1].unwrap(),
@@ -190,6 +198,9 @@ pub fn generate(scenario: &Scenario, seed: u64) -> Simulation {
         let end = run.end(left_at);
         ends.push(if run.finished() { end } else { end + notice });
         earliest = start + seconds(scenario.start_interval);
+        if scenario.start_jitter > 0.0 {
+            earliest += seconds(rng.uniform(0.0, scenario.start_jitter));
+        }
         truth.push(run);
     }
 
@@ -357,6 +368,22 @@ fn schedule(start: Micros, durations: &[Micros], off_after: Option<usize>) -> Ve
         times[s + 1] = Some(t);
     }
     times
+}
+
+/// 前の車に追い付くなら、後ろに付いて走ったものとして、そのポジションから後を遅らせる。
+fn follow(scenario: &Scenario, earlier: &[TruthRun], times: &mut [Option<Micros>]) {
+    for q in 1..times.len() {
+        let (Some(time), Some(ahead)) = (times[q], earlier.iter().filter_map(|r| r.times[q]).max())
+        else {
+            continue;
+        };
+        let late = ahead + seconds(scenario.min_gap) - time;
+        if late > 0 {
+            for t in times[q..].iter_mut().flatten() {
+                *t += late;
+            }
+        }
+    }
 }
 
 /// 前の走行との衝突があれば、スタートを遅らせる時間。

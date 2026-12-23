@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use lapper_core::{
-    CarChoice, CarId, CarSource, Config, Event, MILLISECOND, Micros, Mode, PassageId,
-    PassageSource, RunId, RunStatus, SECOND, compute,
+    CarChoice, CarId, CarSource, Config, Event, MILLISECOND, Micros, MissedFinish, Mode, PassageId,
+    PassageSource, RunId, RunStatus, SECOND, compute, missed_finish,
 };
 use tokio::sync::watch;
 
@@ -1520,7 +1520,9 @@ impl Hub {
             return Ok(());
         }
         state.clock = Some(Clock::new(time));
-        session.publish(&state);
+        // 通過は増えていないので、ゴールの抜けは見直さない（計算に時間がかかり、時計は 0.1 秒ごとに来る）
+        let missed = session.snapshot.borrow().missed_finish;
+        session.publish_with(&state, Some(missed));
         Ok(())
     }
 
@@ -1569,7 +1571,7 @@ impl Session {
             box_offsets: BTreeMap::new(),
             reserved_passage_id: 0,
         };
-        let snapshot = Arc::new(calculate(&info, &state));
+        let snapshot = Arc::new(calculate(&info, &state, None));
         Session {
             id: info.id,
             hidden: AtomicBool::new(info.hidden),
@@ -1603,7 +1605,12 @@ impl Session {
     }
 
     fn publish(&self, state: &State) {
-        let next = calculate(&self.info.read().unwrap(), state);
+        self.publish_with(state, None);
+    }
+
+    /// `missed` を渡すと、ゴールの抜けはそれを使い、見直さない。
+    fn publish_with(&self, state: &State, missed: Option<Option<MissedFinish>>) {
+        let next = calculate(&self.info.read().unwrap(), state, missed);
         self.snapshot.send_if_modified(|current| {
             if **current == next {
                 return false;
@@ -1790,9 +1797,10 @@ fn at_mut(event: &mut Event) -> Option<&mut Micros> {
     }
 }
 
-fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
+fn calculate(info: &SessionInfo, state: &State, missed: Option<Option<MissedFinish>>) -> Snapshot {
     let outcome = compute(&info.config, &state.log, state.clock.map(|c| c.time));
     let standings = outcome.standings();
+    let missed_finish = missed.unwrap_or_else(|| missed_finish(&info.config, &state.log, &outcome));
     let practice = (info.config.mode == Mode::Auto).then(|| {
         state.practice.view(
             &state.numbers,
@@ -1813,6 +1821,7 @@ fn calculate(info: &SessionInfo, state: &State) -> Snapshot {
         auto_skipped: state.auto_skipped.clone(),
         numbers: state.numbers.list(),
         practice,
+        missed_finish,
     }
 }
 
@@ -1981,7 +1990,7 @@ pub(crate) fn unix_millis() -> i64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use lapper_core::*;
 
     use super::*;
@@ -2028,6 +2037,65 @@ mod tests {
             time,
             source: PassageSource::Sensor,
         })
+    }
+
+    /// 10 台が 60 秒前後で続けて走り、4 台目（ID 4 で始まる走行）のゴールだけ反応しないセッションの通過。
+    pub(crate) fn passes_with_a_missed_finish() -> Vec<Event> {
+        let starts = [0, 30, 58, 99, 124, 157, 194, 223, 258, 289];
+        let times = [60, 64, 58, 62, 66, 59, 61, 63, 57, 65];
+        let mut log = Vec::new();
+        for (id, (&start, &time)) in (1..).zip(starts.iter().zip(&times)) {
+            log.push(pass(id, S, (start + 10) * SECOND));
+            if id != 4 {
+                log.push(pass(id + 100, G, (start + 10 + time) * SECOND));
+            }
+        }
+        log
+    }
+
+    #[test]
+    fn a_missed_finish_is_shown_until_it_is_answered() {
+        let hub = Hub::open(Store::open_in_memory().unwrap()).unwrap();
+        let id = hub.create_session(new_session()).unwrap().id;
+        hub.append(id, numbered(0, passes_with_a_missed_finish()))
+            .unwrap();
+        let missed = || hub.snapshot(id).unwrap().missed_finish;
+        let found = missed().expect("a missed finish");
+        assert_eq!(found.run, RunId(PassageId(4)));
+        assert_eq!(found.last_position, 0);
+
+        // 時計が進んでも、出したままにする
+        hub.set_clock(id, 360 * SECOND).unwrap();
+        assert_eq!(missed(), Some(found));
+
+        let report = Event::ReportOff {
+            run: found.run,
+            last_position: found.last_position,
+            at: 361 * SECOND,
+        };
+        hub.append(id, numbered(100, vec![report])).unwrap();
+        assert_eq!(missed(), None);
+        let runs = &hub.snapshot(id).unwrap().outcome.runs;
+        assert_eq!(runs[3].result, RunResult::Dnf);
+        assert_eq!(runs[4].result, RunResult::Time(66 * SECOND));
+
+        // 報告を取り消して、ゴールしていたと答える
+        let run = found.run;
+        hub.append(
+            id,
+            numbered(
+                101,
+                vec![
+                    Event::CancelReport { run },
+                    Event::ConfirmFinish {
+                        run,
+                        confirmed: true,
+                    },
+                ],
+            ),
+        )
+        .unwrap();
+        assert_ne!(missed().map(|m| m.run), Some(run));
     }
 
     #[test]

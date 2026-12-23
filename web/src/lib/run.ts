@@ -267,6 +267,43 @@ export function awaitingRerun(snapshot: Snapshot): Run[] {
   )
 }
 
+/** ゴールの反応が抜けたかもしれない走行（{@link Snapshot.missed_finish}）の知らせ。 */
+export interface MissedFinishNotice {
+  /** 疑わしい走行（削除した走行のこともある）。 */
+  run: Run
+  /** 最後に通過したと見込まれるポジション（リタイアの報告に使う）。 */
+  lastPosition: number
+  text: string
+  /** 「抜けていた」を押したときの確認の文。 */
+  question: string
+}
+
+/** ゴールの反応が抜けたかもしれない走行の知らせ。なければ `null`。 */
+export function missedFinishNotice(snapshot: Snapshot): MissedFinishNotice | null {
+  const missed = snapshot.missed_finish
+  if (!missed) return null
+  const all = [...snapshot.outcome.runs, ...snapshot.outcome.deleted]
+  const run = all.find((r) => r.id === missed.run)
+  const from = all.find((r) => r.id === missed.taken_from)
+  if (!run || !from) return null
+  // 同じ車が何本も走るので、走行の番号も付ける
+  const who = `${carName(run)}（走行 No.${run.id}）`
+  const time = rawTime(run, run.passes.length)
+  const shown = time === null ? 'いま出ているタイム' : `いま出ているタイム ${formatTime(time)}`
+  return {
+    run,
+    lastPosition: missed.last_position,
+    text:
+      `${who}のゴールの反応が抜けたか、途中でリタイアしたのかもしれません。` +
+      `${shown} は、後ろの ${carName(from)} のゴールで計ったもののようです。そのときは、後ろの車のタイムも順にずれています。`,
+    question:
+      `${who}は、ゴールの反応が抜けたか、途中でリタイアしたことにしますか？\n\n` +
+      `${carName(run)} の結果を DNF にして、後ろの車のタイムを計算し直します。` +
+      'ゴールしていて、手で計ったタイムがあれば、後から「タイムを変更」で入れられます。\n\n' +
+      '間違えたときは、「リタイアを報告済み」の「報告を取り消す」で戻せます。',
+  }
+}
+
 /** 次にポジション `position` を通過すると見込まれる車の説明。 */
 export function expectedAt(snapshot: Snapshot, position: number, positions: number): string {
   if (position === 0) {

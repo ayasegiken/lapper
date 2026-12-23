@@ -80,6 +80,10 @@ pub enum Event {
     /// 削除した走行は結果から外す（[`Outcome::deleted`](crate::Outcome::deleted) に移す）だけで、通過の割り当ても、
     /// 車の割り当ても、ほかの走行も変えない。
     SetDeleted { run: RunId, deleted: bool },
+    /// 走行がゴールしたことを運営が確かめた（`confirmed: true`）か、それを取り消す（`confirmed: false`）。
+    ///
+    /// 結果は変えない。ゴールの抜けの知らせ（[`missed_finish`](crate::missed_finish)）が、この走行を挙げなくなるだけ。
+    ConfirmFinish { run: RunId, confirmed: bool },
 }
 
 /// 通過記録。

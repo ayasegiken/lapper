@@ -6,7 +6,7 @@
 //! - つないだとき、セッションが変わったとき、結果が出た・なくなったときは全部（`full`）を送り、その後は前に送ったものとの
 //!   差（`diff`）だけを送る。どちらにも番号（`version`）を付け、差は 1 つ前の番号のものに当てる。受け取った側は、
 //!   番号が飛んだら全部を取り直す（[`diff`]、画面と中継の `web/src/lib/relay.ts`）。
-//! - 通過、消した走行、警告は送らない（運営の画面だけで使う）。運営の画面は中継しない。
+//! - 通過、消した走行、警告、ゴールの抜けの知らせは送らない（運営の画面だけで使う）。運営の画面は中継しない。
 //! - [`HEARTBEAT`] ごとにコースの時計を送る。中継は、その返事に見ている人の数を返す。返事が [`SILENCE`] の間届かなければ、
 //!   つなぎ直す。
 //! - 参加者の書き込み（自己登録と本人の申告）は、中継から同じ WebSocket で届く。lapper の API にそのまま通し、応答を返す。
@@ -239,7 +239,7 @@ pub fn clean_venue(venue: Venue) -> crate::Result<Venue> {
 }
 
 /// 中継が見る人に配るもの。見る人向けの画面が、lapper から直接読むもの（開いているセッション、その情報と結果、
-/// お知らせ）と同じ。結果からは、通過、消した走行、警告を除く。
+/// お知らせ）と同じ。結果からは、通過、消した走行、警告、ゴールの抜けの知らせを除く。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RelayState {
@@ -321,12 +321,13 @@ impl Source {
     }
 }
 
-/// 見る人向けの画面が使わないもの（通過、消した走行、警告）を除いた結果。
+/// 見る人向けの画面が使わないもの（通過、消した走行、警告、ゴールの抜けの知らせ）を除いた結果。
 fn trim(snapshot: &Snapshot) -> Snapshot {
     let mut snapshot = snapshot.clone();
     snapshot.outcome.passages.clear();
     snapshot.outcome.deleted.clear();
     snapshot.outcome.warnings.clear();
+    snapshot.missed_finish = None;
     snapshot
 }
 

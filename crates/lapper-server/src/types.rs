@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use lapper_core::{CarId, Config, Course, Event, GateId, Micros, Mode, Outcome, Penalty, Standing};
+use lapper_core::{
+    CarId, Config, Course, Event, GateId, Micros, MissedFinish, Mode, Outcome, Penalty, Standing,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -331,6 +333,9 @@ pub struct Snapshot {
     pub numbers: Vec<CarNumber>,
     /// 練習会の自己登録とフルオート（[`crate::practice`]）。大会モードのセッションなら `None`。
     pub practice: Option<crate::practice::Practice>,
+    /// ゴールの反応が抜けた（か、途中でリタイアした）かもしれない走行（練習会モードだけ）。結果は変えていない。
+    /// 運営の画面で知らせ、人が決める。
+    pub missed_finish: Option<MissedFinish>,
 }
 
 /// 自動の列入れが、この本目ですでに列に入れた車を飛ばしたこと（「ここから」をその車より上に置いたまま補充した）。

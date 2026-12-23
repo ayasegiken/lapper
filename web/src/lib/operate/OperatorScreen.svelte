@@ -22,6 +22,7 @@
   import { keyboard } from './keyboard.svelte'
   import KeyboardAdd from './KeyboardAdd.svelte'
   import KeyboardHelp from './KeyboardHelp.svelte'
+  import MissedFinishNotice from './MissedFinishNotice.svelte'
   import PasscodeDialog from './PasscodeDialog.svelte'
   import { queueOrder } from '../queueOrder.svelte'
   import { layout, panels, type PanelId } from './layout.svelte'
@@ -234,10 +235,11 @@
   </main>
 
   {#if session}
-    <!-- 自動の列入れと計算の警告の知らせは、帯のすぐ上に重ねて出す（画面を押し下げると、押そうとしたものがずれるため） -->
+    <!-- ゴールの抜け、自動の列入れ、計算の警告の知らせは、帯のすぐ上に重ねて出す（画面を押し下げると、押そうとしたものがずれるため） -->
     <BottomBar {session} {snapshot} {connection} {timing} onSettings={() => (settingsOpen = true)} onResults={() => (resultsOpen = true)}>
       {#snippet notice()}
         {#if snapshot}
+          {#if session}<MissedFinishNotice {session} {snapshot} />{/if}
           <AutoSkipNotice {snapshot} />
           <WarningNotice {snapshot} />
         {/if}
