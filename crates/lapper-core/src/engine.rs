@@ -817,8 +817,15 @@ fn finish(
 
     for run in runs.iter_mut().chain(deleted.iter_mut()) {
         for (position, slot) in run.passes.iter().enumerate() {
-            if *slot == Slot::Missed {
-                run.flags.push(RunFlag::MissingPass { position });
+            match slot {
+                Slot::Passed { passage, .. } => {
+                    let passage = &input.passages[input.index[passage]];
+                    if passage.source == PassageSource::Manual {
+                        run.flags.push(RunFlag::ManualPass { position });
+                    }
+                }
+                Slot::Missed => run.flags.push(RunFlag::MissingPass { position }),
+                Slot::NotReached => {}
             }
         }
         for (segment, median) in medians.iter().enumerate() {

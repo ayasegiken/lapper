@@ -183,6 +183,8 @@ pub enum RunResult {
 pub enum RunFlag {
     /// 通過記録の抜け（そのポジションを飛ばして割り当てた）。
     MissingPass { position: usize },
+    /// 手動の通過を割り当てた。人が押すので、光電管の通過より大きくずれることがある。
+    ManualPass { position: usize },
     /// 区間タイムが全走行の中央値に比べて長すぎる。取り違えの可能性がある。
     SlowSegment {
         segment: usize,

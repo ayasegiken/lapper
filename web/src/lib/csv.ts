@@ -8,7 +8,7 @@ import type { SessionInfo } from './bindings/SessionInfo'
 import type { Snapshot } from './bindings/Snapshot'
 import { entryOf } from './entries'
 import { formatClock, formatTime } from './format'
-import { flagText, rawTime, recordedTime, resultText, segmentTime, shownFlags, statusText, withHeats } from './run'
+import { flagText, rawTime, recordedTime, resultMark, resultText, segmentTime, shownFlags, statusText, withHeats } from './run'
 import { classes, classOf, NO_CLASS, standingRows } from './standings'
 
 /** 表（行の配列）を CSV の文字列にする（BOM 付き、CRLF）。 */
@@ -101,6 +101,7 @@ function notes(run: Run, positions: number): string {
 
 /**
  * 順位の CSV。1 行が 1 台で、総合の順位の順（タイムのない車は後ろ）。クラスを使っていれば、クラスの中の順位とクラストップとの差も出す。
+ * 最後の「目印」は、ベストのタイムの計り方（「手入力」「手押し」。光電管で計ったタイムなら空）。
  */
 export function standingsCsv(snapshot: Snapshot): string {
   return toCsv(standingsTable(snapshot))
@@ -118,9 +119,11 @@ export function standingsTable(snapshot: Snapshot): (string | number)[][] {
     }
   }
   const header = useClasses
-    ? ['総合順位', '車番', 'クラス', 'クラス順位', 'エントリー名', 'ベスト', 'トップとの差', 'クラストップとの差', '本数', 'ベストの走行 No.']
-    : ['順位', '車番', 'エントリー名', 'ベスト', 'トップとの差', '本数', 'ベストの走行 No.']
+    ? ['総合順位', '車番', 'クラス', 'クラス順位', 'エントリー名', 'ベスト', 'トップとの差', 'クラストップとの差', '本数', 'ベストの走行 No.', '目印']
+    : ['順位', '車番', 'エントリー名', 'ベスト', 'トップとの差', '本数', 'ベストの走行 No.', '目印']
+  const runs = new Map(snapshot.outcome.runs.map((run) => [run.id, run]))
   const rows = standingRows(snapshot).map((row) => {
+    const best = row.best && runs.get(row.best.run)
     const cls = classOf(snapshot, row.car)
     const common = {
       rank: row.rank ?? '',
@@ -130,8 +133,11 @@ export function standingsTable(snapshot: Snapshot): (string | number)[][] {
       gap: time(row.gap),
       runs: row.runs,
       run: row.best?.run ?? '',
+      mark: best ? resultMark(best) : '',
     }
-    if (!useClasses) return [common.rank, common.number, common.name, common.best, common.gap, common.runs, common.run]
+    if (!useClasses) {
+      return [common.rank, common.number, common.name, common.best, common.gap, common.runs, common.run, common.mark]
+    }
     const c = inClass.get(row.car)
     return [
       common.rank,
@@ -144,6 +150,7 @@ export function standingsTable(snapshot: Snapshot): (string | number)[][] {
       time(c?.gap ?? null),
       common.runs,
       common.run,
+      common.mark,
     ]
   })
   return [header, ...rows]

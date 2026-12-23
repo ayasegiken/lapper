@@ -14,7 +14,7 @@ import { numberOf } from './csv'
 import { entryOf } from './entries'
 import { formatTime } from './format'
 import { describePenalty } from './penalty.svelte'
-import { heatCount, heatRun, heatsByCar, heatText, type HeatCell } from './run'
+import { heatCount, heatRun, heatText, heatsByCar, resultMark, type HeatCell } from './run'
 import { classes, classOf, standingRows, type StandingRow } from './standings'
 
 export const SHARE_FORMAT = 'lapper-share'
@@ -113,11 +113,12 @@ export function sharePayload(session: SessionInfo, snapshot: Snapshot, now: Date
   }
 }
 
-/** 本目の欄（結果と、ペナルティ）。運営がタイムを入れた走行は、結果に「（手入力）」を付ける。 */
+/** 本目の欄（結果と、ペナルティ）。運営がタイムを入れた走行は、結果に「（手入力）」、手動の通過で計ったタイムは「（手押し）」を付ける。 */
 function cells(cell: HeatCell | undefined): string[] {
   if (!cell) return ['', '']
   const run = heatRun(cell)
-  const result = heatText(cell) + (run?.entered_time != null ? '（手入力）' : '')
+  const mark = run ? resultMark(run) : ''
+  const result = heatText(cell) + (mark ? `（${mark}）` : '')
   return [result, run ? describePenalty(run.penalty) : '']
 }
 

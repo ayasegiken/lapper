@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { Run } from './bindings/Run'
+import type { RunFlag } from './bindings/RunFlag'
 import type { Snapshot } from './bindings/Snapshot'
-import { canRetire, lastPassedChoices, missedFinishNotice, rawTime } from './run'
+import {
+  canRetire,
+  flagText,
+  isManualSegment,
+  lastPassedChoices,
+  missedFinishNotice,
+  rawTime,
+  shownFlags,
+  timeMark,
+} from './run'
 
 const run = (entered: number | null) =>
   ({
@@ -64,5 +74,45 @@ describe('ゴール済みの走行をリタイアにする', () => {
     expect(canRetire(withPasses(passes, { type: 'Running' }))).toBe(false)
     expect(canRetire(withPasses(passes, { type: 'Manual' }))).toBe(false)
     expect(canRetire(withPasses(passes, { type: 'Off', cause: { type: 'Reported' }, at: 1 }))).toBe(false)
+  })
+})
+
+describe('手動の通過で決まったタイムの印', () => {
+  const manual = (...positions: number[]): RunFlag[] => positions.map((position) => ({ type: 'ManualPass', position }))
+  /** スタート、中間 2 つ、ゴールのコースを走り切った走行。 */
+  const finished = (flags: RunFlag[], more: Partial<Run> = {}) =>
+    ({
+      ...run(null),
+      passes: [0, 1, 2, 3].map((i) => ({ type: 'Passed', passage: i, time: i * 20_000_000 })),
+      flags,
+      ...more,
+    }) as Run
+
+  it('スタートかゴールが手動なら付き、光電管だけか、中間だけが手動なら付かない', () => {
+    expect(timeMark(finished([]))).toBe('')
+    expect(timeMark(finished(manual(0)))).toBe('手押し')
+    expect(timeMark(finished(manual(3)))).toBe('手押し')
+    expect(timeMark(finished(manual(1, 2)))).toBe('')
+  })
+
+  it('区間タイムは、両端のどちらかが手動なら付く', () => {
+    const at = (r: Run) => [0, 1, 2].map((segment) => isManualSegment(r, segment))
+    expect(at(finished(manual(1)))).toEqual([true, true, false])
+    expect(at(finished(manual(3)))).toEqual([false, false, true])
+  })
+
+  it('入れたタイムは「手入力」のまま。目印にも手動の通過を出さない', () => {
+    const entered = finished(manual(3), { entered_time: 60_000_000 })
+    expect(timeMark(entered)).toBe('手入力')
+    expect(shownFlags(entered)).toEqual([])
+  })
+
+  it('ゴールしていない走行には付かない', () => {
+    expect(timeMark(finished(manual(0), { status: { type: 'Running' } }))).toBe('')
+  })
+
+  it('目印の文に、どこの通過かを書く', () => {
+    const flags = shownFlags(finished(manual(2, 3)))
+    expect(flags.map((flag) => flagText(flag, 4))).toEqual(['中間 2 の通過は手押し', 'ゴールの通過は手押し'])
   })
 })

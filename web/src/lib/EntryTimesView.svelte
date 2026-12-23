@@ -2,7 +2,7 @@
   見る人向けの画面の「タイム表」。エントリーリストに、本目ごとの結果の列を足した形。
   - 行はエントリーリストの順。エントリーリストにない車で走ったものは、その後ろに最初に走った順で。車なしの走行は出さない。
   - 本目ごとに、結果とペナルティ（P×回数、MC、DNF）の 2 列。結果の欄は、結果（ペナルティ込みのタイム、MC、DNF、再出走、走行中、DNS）。その下に小さく、ペナルティなしのタイムと
-    パイロンタッチの回数（ペナルティがあるとき）や、リタイアなどの状態。運営がタイムを入れた走行は「手入力」。
+    パイロンタッチの回数（ペナルティがあるとき）や、リタイアなどの状態。運営がタイムを入れた走行は「手入力」、手動の通過で計ったタイムは「手押し」。
   - 時刻（スタートの時刻）や区間タイムは出さない（運営の画面のタイム表にある）。
 -->
 <script lang="ts">
@@ -13,7 +13,7 @@
   import { entryOf } from './entries'
   import { formatTime } from './format'
   import { describePenalty } from './penalty.svelte'
-  import { heatCount, heatRun, heatsByCar, heatText, rawTime } from './run'
+  import { heatCount, heatRun, heatsByCar, heatText, rawTime, resultMark } from './run'
 
   let { session, snapshot }: { session: SessionInfo; snapshot: Snapshot } = $props()
 
@@ -29,7 +29,7 @@
   let showClass = $derived(snapshot.entries.some((e) => e.class !== ''))
   let positions = $derived(session.config.course.length)
 
-  /** 結果の下に小さく出す説明（ペナルティなしのタイムとパイロンタッチの回数、止まった理由、手入力）。 */
+  /** 結果の下に小さく出す説明（ペナルティなしのタイムとパイロンタッチの回数、止まった理由、手入力か手押し）。 */
   function detail(run: Run): string {
     const raw = rawTime(run, positions)
     const pylons = run.penalty.pylons > 0 ? `P×${run.penalty.pylons}` : ''
@@ -50,14 +50,14 @@
       }
     }
     if (raw === null) return ''
-    if (run.result.type === 'Time' && run.result.time === raw) return ''
-    return [formatTime(raw), pylons].filter((s) => s !== '').join(' ')
+    const penalty = run.result.type === 'Time' && run.result.time === raw ? [] : [formatTime(raw), pylons]
+    return [...penalty, resultMark(run)].filter((s) => s !== '').join(' ')
   }
 </script>
 
 <p class="help">
   エントリーリストの順。結果はペナルティ込み（パイロンタッチ 1 回 {session.config.pylon_penalty / 1_000_000}
-  秒）で、ペナルティがあれば下にペナルティなしのタイムと回数を出します。「手入力」は、運営がストップウォッチなどのタイムを入れた走行です。
+  秒）で、ペナルティがあれば下にペナルティなしのタイムと回数を出します。「手入力」は、運営がストップウォッチなどのタイムを入れた走行、「手押し」は、スタートかゴールを光電管でなく人がボタンを押して計った走行です。
 </p>
 
 {#if cars.length === 0}
@@ -188,10 +188,13 @@
     display: block;
     font-weight: bold;
   }
+  /* 長ければ、空白のところで折り返す（隣のペナルティの列にはみ出さないように） */
   small {
     display: block;
     font-size: 0.75rem;
     color: var(--muted);
+    white-space: normal;
+    word-break: keep-all;
   }
   .running .result {
     color: var(--accent);

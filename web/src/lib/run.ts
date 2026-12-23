@@ -106,16 +106,49 @@ export type ShownFlag = Exclude<RunFlag, { type: 'SlowSegment' | 'FastSegment' }
 
 /**
  * 表に出す目印。区間タイムの速い・遅い（`SlowSegment` / `FastSegment`）は、区間タイムの列を見れば分かり、
- * 速い車や遅い車でも付くので出さない。
+ * 速い車や遅い車でも付くので出さない。手動の通過（`ManualPass`）は、入れたタイムがあれば結果に使っていないので出さない。
  */
 export function shownFlags(run: Run): ShownFlag[] {
-  return run.flags.filter((flag): flag is ShownFlag => flag.type !== 'SlowSegment' && flag.type !== 'FastSegment')
+  return run.flags.filter(
+    (flag): flag is ShownFlag =>
+      flag.type !== 'SlowSegment' &&
+      flag.type !== 'FastSegment' &&
+      !(flag.type === 'ManualPass' && run.entered_time !== null),
+  )
+}
+
+/** ポジション `position` の通過が、手動の通過か。 */
+function isManualPass(run: Run, position: number): boolean {
+  return run.flags.some((flag) => flag.type === 'ManualPass' && flag.position === position)
+}
+
+/** 区間 `segment` のタイムが、手動の通過で計ったものか（両端のどちらかが手動の通過）。 */
+export function isManualSegment(run: Run, segment: number): boolean {
+  return isManualPass(run, segment) || isManualPass(run, segment + 1)
+}
+
+/**
+ * ペナルティなしのタイム（{@link rawTime}）に添える印。運営が入れたタイムは「手入力」、スタートかゴールが手動の通過なら「手押し」
+ * （人が押すので、光電管で計ったタイムより大きくずれることがある）。どちらでもなければ空。
+ */
+export function timeMark(run: Run): '手入力' | '手押し' | '' {
+  if (run.entered_time !== null) return '手入力'
+  if (run.status.type !== 'Finished') return ''
+  return isManualPass(run, 0) || isManualPass(run, run.passes.length - 1) ? '手押し' : ''
+}
+
+/** 結果（{@link resultText}）に添える印。{@link timeMark} と同じだが、「手押し」は結果がタイムのときだけ（MC や DNF には要らない）。 */
+export function resultMark(run: Run): '手入力' | '手押し' | '' {
+  const mark = timeMark(run)
+  return mark === '手押し' && run.result.type !== 'Time' ? '' : mark
 }
 
 export function flagText(flag: ShownFlag, positions: number): string {
   switch (flag.type) {
     case 'MissingPass':
       return `${positionOf(flag.position, positions)}通過記録なし`
+    case 'ManualPass':
+      return `${positionOf(flag.position, positions)}通過は手押し`
     case 'Reassigned':
       return `${positionOf(flag.position, positions)}割り当てを付け替えた`
     case 'NoCar':

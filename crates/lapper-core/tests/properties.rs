@@ -7,21 +7,27 @@ use proptest::prelude::*;
 const S: GateId = GateId(0);
 const G: GateId = GateId(1);
 
-/// スタートとゴールの 2 つのゲートに、ばらばらの時刻で届いた通過。ID は届いた順。
+/// スタートとゴールの 2 つのゲートに、ばらばらの時刻で届いた、光電管か手動の通過。ID は届いた順。
 fn passages() -> impl Strategy<Value = Vec<Event>> {
-    prop::collection::vec((prop::bool::ANY, 0..120 * SECOND), 0..60).prop_map(|list| {
-        list.into_iter()
-            .enumerate()
-            .map(|(i, (start, time))| {
-                Event::Passage(Passage {
-                    id: PassageId(i as u64 + 1),
-                    gate: if start { S } else { G },
-                    time,
-                    source: PassageSource::Sensor,
+    prop::collection::vec((prop::bool::ANY, 0..120 * SECOND, prop::bool::ANY), 0..60).prop_map(
+        |list| {
+            list.into_iter()
+                .enumerate()
+                .map(|(i, (start, time, manual))| {
+                    Event::Passage(Passage {
+                        id: PassageId(i as u64 + 1),
+                        gate: if start { S } else { G },
+                        time,
+                        source: if manual {
+                            PassageSource::Manual
+                        } else {
+                            PassageSource::Sensor
+                        },
+                    })
                 })
-            })
-            .collect()
-    })
+                .collect()
+        },
+    )
 }
 
 fn config(lockout: Micros) -> Config {
@@ -39,6 +45,20 @@ fn accepted(outcome: &Outcome, gate: GateId) -> usize {
 }
 
 proptest! {
+    /// 手動の通過の目印は、手動の通過を割り当てたポジションにだけ、必ず付く。
+    #[test]
+    fn manual_passes_are_always_flagged(log in passages(), lockout in 0..5 * SECOND) {
+        let outcome = compute(&config(lockout), &log, None);
+        for run in &outcome.runs {
+            for (position, slot) in run.passes.iter().enumerate() {
+                let manual = slot
+                    .passage()
+                    .is_some_and(|id| outcome.passage(id).unwrap().source == PassageSource::Manual);
+                prop_assert_eq!(run.flags.contains(&RunFlag::ManualPass { position }), manual);
+            }
+        }
+    }
+
     /// 二重反応の無視時間を長くしても、受け付ける通過は（ゲートごとに）増えない。
     #[test]
     fn a_longer_lockout_never_accepts_more_passages(

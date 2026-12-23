@@ -126,6 +126,7 @@
 | 目印 | 意味 |
 |---|---|
 | `MissingPass` | 通過記録の抜けを飛ばして割り当てた |
+| `ManualPass` | 手動の通過を割り当てた（人が押すので、光電管の通過より大きくずれることがある） |
 | `Reassigned` | 矛盾から割り当てを付け替えた |
 | `SlowSegment` | 区間タイムが全走行の中央値の `slow_segment_percent`（既定 150%）を超える |
 | `FastSegment` | 区間タイムが全走行の中央値の `fast_segment_percent`（既定 80%）を下回る |

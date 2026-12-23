@@ -1385,3 +1385,42 @@ fn manual_runs_without_a_time_are_dnf_and_ids_must_be_unique() {
         ]
     );
 }
+
+/// 手動の通過は人が押すので、光電管の通過と見分けられるように目印を付ける。
+#[test]
+fn manual_passes_are_flagged_until_a_sensor_passage_replaces_them() {
+    let manual_positions = |run: &Run| -> Vec<usize> {
+        run.flags
+            .iter()
+            .filter_map(|flag| match flag {
+                RunFlag::ManualPass { position } => Some(*position),
+                _ => None,
+            })
+            .collect()
+    };
+    let config = two_intermediates();
+    let mut log = Log::default();
+    let start = log.pass(S, 10.0);
+    log.pass(I1, 30.0);
+    for (id, gate, time) in [(98, I2, 50.0), (99, G, 70.0)] {
+        log.push(Event::Passage(Passage {
+            id: PassageId(id),
+            gate,
+            time: s(time),
+            source: PassageSource::Manual,
+        }));
+    }
+    let outcome = compute(&config, &log.events, None);
+    assert_eq!(manual_positions(run_of(&outcome, start)), [2, 3]);
+
+    // ゴールの手動の通過を無効にして、光電管の通過に置き換わったら消える
+    log.push(Event::SetVoid {
+        passage: PassageId(99),
+        void: true,
+    });
+    log.pass(G, 70.2);
+    let outcome = compute(&config, &log.events, None);
+    let run = run_of(&outcome, start);
+    assert_eq!(run.total(), Some(s(60.2)));
+    assert_eq!(manual_positions(run), [2]);
+}

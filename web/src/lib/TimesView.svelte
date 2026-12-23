@@ -1,6 +1,7 @@
 <!--
   タイム表。走行ごとに、区間タイム、タイム、ペナルティ、結果、状態を表示する（新しい順）。
   タイムを入れた走行は、タイムに「手入力」と出し、状態の欄に通過記録のタイムを出す。
+  手動の通過で計ったタイムと区間タイムには「手押し」と出し、状態の欄にどこの通過かを出す。
   運営の画面では、行ごとにペナルティの入力、「タイムを変更」、「リタイアにする」（ゴール済みの走行。リタイアを報告した走行なら
   「リタイアを取り消す」）、「削除」（走行中の車には出さない）を出し、上に「記録を手で入れる」を出す。
   削除した走行は、運営の画面だけに薄く出し、「元に戻す」で戻せる（見る人の画面には出さない）。
@@ -23,6 +24,7 @@
     canRetire,
     deleteQuestion,
     flagText,
+    isManualSegment,
     isReportedOff,
     rawTime,
     recordedTime,
@@ -30,6 +32,7 @@
     segmentTime,
     shownFlags,
     statusText,
+    timeMark,
     timingRows,
   } from './run'
 
@@ -58,10 +61,10 @@
     return session.gate_names[gate] ?? `ゲート ${gate}`
   }
 
-  /** 確認が必要な走行か（推定による状態、または表に出す目印がある）。 */
+  /** 確認が必要な走行か（推定による状態、または表に出す目印がある。手動の通過は、割り当ての疑いではないので除く）。 */
   function needsReview(run: Run): boolean {
     const cause = run.status.type === 'Off' ? run.status.cause.type : null
-    return cause === 'PushedOut' || cause === 'TimedOut' || shownFlags(run).length > 0
+    return cause === 'PushedOut' || cause === 'TimedOut' || shownFlags(run).some((flag) => flag.type !== 'ManualPass')
   }
 </script>
 
@@ -114,11 +117,14 @@
             <td class="num">{formatClock(run.start_time)}</td>
             {#each segments as _, i (i)}
               {@const time = segmentTime(run, i)}
-              <td class="num">{time == null ? '' : formatTime(time)}</td>
+              <td class="num">
+                {time == null ? '' : formatTime(time)}
+                {#if time != null && isManualSegment(run, i)}<small>手押し</small>{/if}
+              </td>
             {/each}
             <td class="num">
               {total == null ? '' : formatTime(total)}
-              {#if run.entered_time !== null}<small class="entered-mark">手入力</small>{/if}
+              {#if timeMark(run)}<small>{timeMark(run)}</small>{/if}
             </td>
             <td>
               {#if operating && !deleted}

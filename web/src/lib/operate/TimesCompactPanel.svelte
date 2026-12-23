@@ -16,7 +16,7 @@
   import { outbox } from '../outbox.svelte'
   import { describePenalty } from '../penalty.svelte'
   import PenaltyEditor from '../PenaltyEditor.svelte'
-  import { canRetire, carName, deleteQuestion, isReportedOff, rawTime, resultText, timingRows } from '../run'
+  import { canRetire, carName, deleteQuestion, isReportedOff, rawTime, resultText, timeMark, timingRows } from '../run'
   import { cancelReport } from './actions'
   import EnteredTimeDialog from './EnteredTimeDialog.svelte'
   import ManualRunDialog from './ManualRunDialog.svelte'
@@ -106,7 +106,7 @@
           <td class="num">{heat ?? '—'}</td>
           <td class="num time">
             {time == null ? note(run) : formatTime(time)}
-            {#if run.entered_time !== null}<small class="entered-mark">手入力</small>{/if}
+            {#if timeMark(run)}<small class="time-mark">{timeMark(run)}</small>{/if}
           </td>
           <td class="penalty">{penalty}</td>
           <td class="num result">
@@ -262,7 +262,7 @@
   .muted {
     color: var(--muted);
   }
-  .entered-mark {
+  .time-mark {
     display: block;
     font-size: 0.75rem;
     color: var(--muted);

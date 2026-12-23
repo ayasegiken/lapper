@@ -5,7 +5,7 @@ import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import type { SessionInfo } from './bindings/SessionInfo'
 import type { Snapshot } from './bindings/Snapshot'
-import { runsCsv, standingsCsv, toCsv } from './csv'
+import { runsCsv, standingsCsv, standingsTable, toCsv } from './csv'
 import { parseTable } from './entries'
 import sessionJson from './fixtures/busy.session.json'
 import snapshotJson from './fixtures/busy.snapshot.json'
@@ -20,6 +20,16 @@ describe('結果の CSV', () => {
 
   it('順位', async () => {
     await expect(standingsCsv(snapshot)).toMatchFileSnapshot('./__snapshots__/busy.standings.csv')
+  })
+
+  it('順位に、ベストが手動の通過で計ったタイムかを書く', () => {
+    const [header, first] = standingsTable(snapshot)
+    expect([header!.at(-1), first!.at(-1)]).toEqual(['目印', ''])
+    const best = first![header!.indexOf('ベストの走行 No.')]
+    const runs = snapshot.outcome.runs.map((run) =>
+      run.id === best ? { ...run, flags: [{ type: 'ManualPass' as const, position: 0 }] } : run,
+    )
+    expect(standingsTable({ ...snapshot, outcome: { ...snapshot.outcome, runs } })[1]!.at(-1)).toBe('手押し')
   })
 })
 
