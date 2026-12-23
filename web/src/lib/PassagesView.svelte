@@ -7,7 +7,7 @@
   import type { PassageReport } from './bindings/PassageReport'
   import type { Snapshot } from './bindings/Snapshot'
   import { carLabel } from './car.svelte'
-  import { formatClock, formatTime, positionName } from './format'
+  import { formatClockMicros, formatTime, positionName } from './format'
   import { outbox } from './outbox.svelte'
   import RunCarDialog from './operate/RunCarDialog.svelte'
 
@@ -77,6 +77,10 @@
   {/each}
 </div>
 
+<p class="help">
+  2 つの時刻を引き算して 1/1000 秒未満を切り捨てると、タイムになります。薄い字の 3 桁は、この計算を合わせるためのもので、そこまで正確だという意味ではありません。
+</p>
+
 {#if snapshot.outcome.passages.length === 0}
   <p class="empty">通過記録はまだありません。</p>
 {:else if passages.length === 0}
@@ -99,7 +103,7 @@
           <tr class={p.disposition.type}>
             <td class="num">{p.id}</td>
             <td class="num">
-              {formatClock(p.time)}
+              {formatClockMicros(p.time).slice(0, -3)}<span class="micros">{formatClockMicros(p.time).slice(-3)}</span>
               {#if p.time !== p.raw_time}
                 <small title="センサーの遅れを補正した量">−{formatTime(p.raw_time - p.time)}</small>
               {/if}
@@ -157,6 +161,15 @@
     border-color: var(--text);
     font-weight: bold;
   }
+  .help {
+    margin: 0 0 0.75rem;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+  .micros {
+    font-size: 0.75em;
+    color: var(--muted);
+  }
   .scroll {
     overflow-x: auto;
   }
@@ -181,6 +194,7 @@
   small {
     margin-left: 0.25rem;
     color: var(--muted);
+    white-space: nowrap;
   }
   /* 割り当てられなかった反応を目立たせる */
   tr.Debounced,

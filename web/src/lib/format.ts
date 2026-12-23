@@ -42,6 +42,14 @@ export function formatClock(micros: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${rest}` : `${m}:${rest}`
 }
 
+/**
+ * 通過記録の時刻を、マイクロ秒まで（例: `0:10.000900`）出す。正式なタイムは、マイクロ秒のまま引き算してから切り捨てるので、
+ * {@link formatClock} の時刻を引き算すると 0.001 秒ずれることがある。これなら、手で計算しても合う。
+ */
+export function formatClockMicros(micros: number): string {
+  return formatClock(micros) + String(micros % 1000).padStart(3, '0')
+}
+
 /** コースのポジションの名前（スタート、中間 1、ゴール）。 */
 export function positionName(position: number, positions: number): string {
   if (position === 0) return 'スタート'

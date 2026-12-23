@@ -1,7 +1,7 @@
 // 時間の整形と読み取りの性質。
 import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { formatTime, parseDuration, positionOf, readSeconds } from './format'
+import { formatClock, formatClockMicros, formatTime, parseDuration, positionOf, readSeconds } from './format'
 
 const HOUR = 3_600_000_000
 
@@ -30,6 +30,28 @@ describe('時間の整形と読み取り', () => {
     expect(readSeconds('０.８', 0.1, 10)).toBe(800_000)
     expect(readSeconds('0.05', 0.1, 10)).toBeUndefined()
     expect(readSeconds('abc', 0.1, 10)).toBeUndefined()
+  })
+})
+
+describe('通過記録の時刻', () => {
+  /** 画面に出した時刻（`時:分:秒`）を、手で計算するときのようにマイクロ秒に戻す。 */
+  const read = (text: string) => Math.round(text.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) * 1_000_000)
+
+  it('マイクロ秒まで出す（上の桁は formatClock と同じ）', () => {
+    expect(formatClockMicros(10_000_900)).toBe('0:10.000900')
+    expect(formatClockMicros(3_723_004_005)).toBe('1:02:03.004005')
+  })
+
+  it('画面の 2 つの時刻の差を 1/1000 秒で切り捨てると、いつも正式なタイムになる', async () => {
+    const time = fc.integer({ min: 0, max: 10 * HOUR })
+    await fc.assert(
+      fc.property(time, time, (a, b) => {
+        const [start, finish] = a < b ? [a, b] : [b, a]
+        expect(formatClockMicros(start).startsWith(formatClock(start))).toBe(true)
+        const difference = read(formatClockMicros(finish)) - read(formatClockMicros(start))
+        expect(formatTime(difference)).toBe(formatTime(finish - start))
+      }),
+    )
   })
 })
 
