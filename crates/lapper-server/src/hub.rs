@@ -2057,6 +2057,7 @@ mod tests {
             vec![Standing {
                 car: CarId(7),
                 best: None,
+                second: None,
                 runs: 1
             }]
         );

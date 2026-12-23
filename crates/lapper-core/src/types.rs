@@ -61,6 +61,13 @@ impl fmt::Display for RunId {
     }
 }
 
+/// 正式なタイム: 1/1000 秒未満を切り捨てた時間。順位も差もこれで比べる。
+///
+/// 時刻はマイクロ秒のまま引き算し、その結果に使う。時刻を先に切り捨てると 1 ミリ秒ずれて、順位が逆になることがある。
+pub fn official_time(t: Micros) -> Micros {
+    t / MILLISECOND * MILLISECOND
+}
+
 /// 時間を `秒.ミリ秒`（例: `63.042`）の形にする。負の値にも対応する。
 pub fn format_time(t: Micros) -> String {
     let sign = if t < 0 { "-" } else { "" };

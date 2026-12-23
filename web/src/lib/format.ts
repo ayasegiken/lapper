@@ -1,5 +1,10 @@
 // 表示用の整形。時刻と時間はすべてマイクロ秒（Rust の `Micros`）。
 
+/** 正式なタイム（1/1000 秒未満を切り捨てた時間）。時刻を引き算した結果に使う。Rust の `official_time` と同じ。 */
+export function officialTime(micros: number): number {
+  return Math.trunc(micros / 1000) * 1000
+}
+
 /** 時間を `秒.ミリ秒`（例: `63.042`）にする。Rust の `format_time` と同じ。 */
 export function formatTime(micros: number): string {
   const sign = micros < 0 ? '-' : ''

@@ -5,7 +5,7 @@ import type { Run } from './bindings/Run'
 import type { RunFlag } from './bindings/RunFlag'
 import type { Snapshot } from './bindings/Snapshot'
 import { carLabel } from './car.svelte'
-import { formatTime, positionOf } from './format'
+import { formatTime, officialTime, positionOf } from './format'
 
 /** 走行の車番の表示（`#12`、車番なしなら `車なし`）。 */
 export function carName(run: Run): string {
@@ -66,10 +66,11 @@ export function segmentTime(run: Run, segment: number): number | null {
 
 /**
  * ペナルティなしのタイム。運営が入れたタイム（`entered_time`）があればそれ、なければ通過記録のスタートからゴールまで
- * （ゴールしていなければ `null`）。`positions` はコースのポジションの数。
+ * （ゴールしていなければ `null`）。結果と同じく 1/1000 秒未満を切り捨てる。`positions` はコースのポジションの数。
  */
 export function rawTime(run: Run, positions: number): number | null {
-  return run.entered_time ?? recordedTime(run, positions)
+  const time = run.entered_time ?? recordedTime(run, positions)
+  return time === null ? null : officialTime(time)
 }
 
 /** 通過記録の、スタートからゴールまでのタイム（ゴールしていなければ `null`。入れたタイムは見ない）。 */

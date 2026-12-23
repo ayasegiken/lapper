@@ -3225,7 +3225,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 64514324,
+          "time": 64514000,
           "type": "Time"
         },
         "start_time": 60000000,
@@ -3273,7 +3273,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 55374885,
+          "time": 55374000,
           "type": "Time"
         },
         "start_time": 76000000,
@@ -3316,7 +3316,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 64666310,
+          "time": 64666000,
           "type": "Time"
         },
         "start_time": 92000000,
@@ -3359,7 +3359,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 57689796,
+          "time": 57689000,
           "type": "Time"
         },
         "start_time": 108000000,
@@ -3402,7 +3402,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 66384954,
+          "time": 66384000,
           "type": "Time"
         },
         "start_time": 126514324,
@@ -3445,7 +3445,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 61903933,
+          "time": 61903000,
           "type": "Time"
         },
         "start_time": 142514324,
@@ -3488,7 +3488,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 60394710,
+          "time": 60394000,
           "type": "Time"
         },
         "start_time": 158514324,
@@ -3531,7 +3531,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 67082704,
+          "time": 67082000,
           "type": "Time"
         },
         "start_time": 174514324,
@@ -3574,7 +3574,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 68373208,
+          "time": 68373000,
           "type": "Time"
         },
         "start_time": 194899278,
@@ -3624,7 +3624,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 81575661,
+          "time": 81575000,
           "type": "Time"
         },
         "start_time": 210899278,
@@ -3708,7 +3708,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 68467181,
+          "time": 68467000,
           "type": "Time"
         },
         "start_time": 242899278,
@@ -3751,7 +3751,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 68493536,
+          "time": 68493000,
           "type": "Time"
         },
         "start_time": 258899278,
@@ -3794,7 +3794,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 63694188,
+          "time": 63694000,
           "type": "Time"
         },
         "start_time": 274899278,
@@ -3837,7 +3837,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 65483674,
+          "time": 65483000,
           "type": "Time"
         },
         "start_time": 294474939,
@@ -3880,7 +3880,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 60156930,
+          "time": 60156000,
           "type": "Time"
         },
         "start_time": 313366459,
@@ -3923,7 +3923,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 62389646,
+          "time": 62389000,
           "type": "Time"
         },
         "start_time": 329366459,
@@ -3966,7 +3966,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 63114024,
+          "time": 63114000,
           "type": "Time"
         },
         "start_time": 345366459,
@@ -4009,7 +4009,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 64994291,
+          "time": 64994000,
           "type": "Time"
         },
         "start_time": 361366459,
@@ -4052,7 +4052,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 61890224,
+          "time": 61890000,
           "type": "Time"
         },
         "start_time": 377366459,
@@ -4095,7 +4095,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 61816676,
+          "time": 61816000,
           "type": "Time"
         },
         "start_time": 393366459,
@@ -4138,7 +4138,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 64113943,
+          "time": 64113000,
           "type": "Time"
         },
         "start_time": 409366459,
@@ -4181,7 +4181,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 67553144,
+          "time": 67553000,
           "type": "Time"
         },
         "start_time": 428360750,
@@ -4269,7 +4269,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 73576028,
+          "time": 73576000,
           "type": "Time"
         },
         "start_time": 460360750,
@@ -4312,7 +4312,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 67528448,
+          "time": 67528000,
           "type": "Time"
         },
         "start_time": 476360750,
@@ -4355,7 +4355,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 69141701,
+          "time": 69141000,
           "type": "Time"
         },
         "start_time": 497913894,
@@ -4398,7 +4398,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 68160457,
+          "time": 68160000,
           "type": "Time"
         },
         "start_time": 513913894,
@@ -4441,7 +4441,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 67308391,
+          "time": 67308000,
           "type": "Time"
         },
         "start_time": 535936778,
@@ -4484,7 +4484,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 72667034,
+          "time": 72667000,
           "type": "Time"
         },
         "start_time": 551936778,
@@ -4527,7 +4527,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 64535390,
+          "time": 64535000,
           "type": "Time"
         },
         "start_time": 567936778,
@@ -4570,7 +4570,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 55409578,
+          "time": 55409000,
           "type": "Time"
         },
         "start_time": 583936778,
@@ -4658,7 +4658,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 56959361,
+          "time": 56959000,
           "type": "Time"
         },
         "start_time": 626603812,
@@ -4701,7 +4701,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 66500107,
+          "time": 66500000,
           "type": "Time"
         },
         "start_time": 642603812,
@@ -4744,7 +4744,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 60506878,
+          "time": 60506000,
           "type": "Time"
         },
         "start_time": 658603812,
@@ -4787,7 +4787,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 61168602,
+          "time": 61168000,
           "type": "Time"
         },
         "start_time": 674603812,
@@ -4830,7 +4830,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 67531127,
+          "time": 67531000,
           "type": "Time"
         },
         "start_time": 690603812,
@@ -4873,7 +4873,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 66941717,
+          "time": 66941000,
           "type": "Time"
         },
         "start_time": 711103919,
@@ -4916,7 +4916,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 69344287,
+          "time": 69344000,
           "type": "Time"
         },
         "start_time": 727103919,
@@ -4959,7 +4959,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 67619017,
+          "time": 67619000,
           "type": "Time"
         },
         "start_time": 743103919,
@@ -5002,7 +5002,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 65787878,
+          "time": 65787000,
           "type": "Time"
         },
         "start_time": 759103919,
@@ -5045,7 +5045,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 66873685,
+          "time": 66873000,
           "type": "Time"
         },
         "start_time": 780045636,
@@ -5088,7 +5088,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 63803455,
+          "time": 63803000,
           "type": "Time"
         },
         "start_time": 798448206,
@@ -5131,7 +5131,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 66373799,
+          "time": 66373000,
           "type": "Time"
         },
         "start_time": 814448206,
@@ -5174,7 +5174,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 60640866,
+          "time": 60640000,
           "type": "Time"
         },
         "start_time": 830448206,
@@ -5217,7 +5217,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 61711680,
+          "time": 61711000,
           "type": "Time"
         },
         "start_time": 848919321,
@@ -5260,7 +5260,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 62363449,
+          "time": 62363000,
           "type": "Time"
         },
         "start_time": 864919321,
@@ -5303,7 +5303,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 65046293,
+          "time": 65046000,
           "type": "Time"
         },
         "start_time": 880919321,
@@ -5346,7 +5346,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 61703763,
+          "time": 61703000,
           "type": "Time"
         },
         "start_time": 896919321,
@@ -5389,7 +5389,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 63243465,
+          "time": 63243000,
           "type": "Time"
         },
         "start_time": 912919321,
@@ -5432,7 +5432,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 63350621,
+          "time": 63350000,
           "type": "Time"
         },
         "start_time": 928919321,
@@ -5475,7 +5475,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 69719004,
+          "time": 69719000,
           "type": "Time"
         },
         "start_time": 947965614,
@@ -5518,7 +5518,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 67673674,
+          "time": 67673000,
           "type": "Time"
         },
         "start_time": 963965614,
@@ -5561,7 +5561,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 71548196,
+          "time": 71548000,
           "type": "Time"
         },
         "start_time": 979965614,
@@ -5604,7 +5604,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 67584704,
+          "time": 67584000,
           "type": "Time"
         },
         "start_time": 995965614,
@@ -5647,7 +5647,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 69649240,
+          "time": 69649000,
           "type": "Time"
         },
         "start_time": 1019684618,
@@ -5690,7 +5690,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 68190053,
+          "time": 68190000,
           "type": "Time"
         },
         "start_time": 1035684618,
@@ -5733,7 +5733,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 68655842,
+          "time": 68655000,
           "type": "Time"
         },
         "start_time": 1051684618,
@@ -5776,7 +5776,7 @@
           "pylons": 0
         },
         "result": {
-          "time": 71139601,
+          "time": 71139000,
           "type": "Time"
         },
         "start_time": 1067684618,
@@ -5808,242 +5808,272 @@
     {
       "best": [
         3,
-        55374885
+        55374000
       ],
       "car": 2,
-      "runs": 2
+      "runs": 2,
+      "second": 55409000
     },
     {
       "best": [
         135,
-        56959361
+        56959000
       ],
       "car": 4,
-      "runs": 2
+      "runs": 2,
+      "second": 57689000
     },
     {
       "best": [
         54,
-        60156930
+        60156000
       ],
       "car": 16,
-      "runs": 2
+      "runs": 2,
+      "second": 60640000
     },
     {
       "best": [
         20,
-        60394710
+        60394000
       ],
       "car": 7,
-      "runs": 2
+      "runs": 2,
+      "second": 61168000
     },
     {
       "best": [
         141,
-        60506878
+        60506000
       ],
       "car": 6,
-      "runs": 2
+      "runs": 2,
+      "second": 61903000
     },
     {
       "best": [
         199,
-        61703763
+        61703000
       ],
       "car": 20,
-      "runs": 2
+      "runs": 2,
+      "second": 61890000
     },
     {
       "best": [
         187,
-        61711680
+        61711000
       ],
       "car": 17,
-      "runs": 2
+      "runs": 2,
+      "second": 62389000
     },
     {
       "best": [
         77,
-        61816676
+        61816000
       ],
       "car": 21,
-      "runs": 2
+      "runs": 2,
+      "second": 63243000
     },
     {
       "best": [
         191,
-        62363449
+        62363000
       ],
       "car": 18,
-      "runs": 2
+      "runs": 2,
+      "second": 63114000
     },
     {
       "best": [
         208,
-        63350621
+        63350000
       ],
       "car": 22,
-      "runs": 2
+      "runs": 2,
+      "second": 64113000
     },
     {
       "best": [
         46,
-        63694188
+        63694000
       ],
       "car": 14,
-      "runs": 2
+      "runs": 2,
+      "second": 63803000
     },
     {
       "best": [
         1,
-        64514324
+        64514000
       ],
       "car": 1,
-      "runs": 2
+      "runs": 2,
+      "second": 64535000
     },
     {
       "best": [
         5,
-        64666310
+        64666000
       ],
       "car": 3,
-      "runs": 2
+      "runs": 2,
+      "second": null
     },
     {
       "best": [
         68,
-        64994291
+        64994000
       ],
       "car": 19,
-      "runs": 2
+      "runs": 2,
+      "second": 65046000
     },
     {
       "best": [
         50,
-        65483674
+        65483000
       ],
       "car": 15,
-      "runs": 2
+      "runs": 2,
+      "second": 66373000
     },
     {
       "best": [
         165,
-        65787878
+        65787000
       ],
       "car": 11,
-      "runs": 2
+      "runs": 2,
+      "second": null
     },
     {
       "best": [
         12,
-        66384954
+        66384000
       ],
       "car": 5,
-      "runs": 2
+      "runs": 2,
+      "second": 66500000
     },
     {
       "best": [
         170,
-        66873685
+        66873000
       ],
       "car": 13,
-      "runs": 2
+      "runs": 2,
+      "second": 68493000
     },
     {
       "best": [
         153,
-        66941717
+        66941000
       ],
       "car": 9,
-      "runs": 2
+      "runs": 2,
+      "second": 68373000
     },
     {
       "best": [
         24,
-        67082704
+        67082000
       ],
       "car": 8,
-      "runs": 2
+      "runs": 2,
+      "second": 67531000
     },
     {
       "best": [
         113,
-        67308391
+        67308000
       ],
       "car": 29,
-      "runs": 2
+      "runs": 2,
+      "second": 68655000
     },
     {
       "best": [
         99,
-        67528448
+        67528000
       ],
       "car": 26,
-      "runs": 2
+      "runs": 2,
+      "second": 67584000
     },
     {
       "best": [
         86,
-        67553144
+        67553000
       ],
       "car": 23,
-      "runs": 2
+      "runs": 2,
+      "second": 69719000
     },
     {
       "best": [
         161,
-        67619017
+        67619000
       ],
       "car": 12,
-      "runs": 2
+      "runs": 2,
+      "second": 68467000
     },
     {
       "best": [
         216,
-        67673674
+        67673000
       ],
       "car": 24,
-      "runs": 2
+      "runs": 2,
+      "second": null
     },
     {
       "best": [
         106,
-        68160457
+        68160000
       ],
       "car": 28,
-      "runs": 2
+      "runs": 2,
+      "second": 68190000
     },
     {
       "best": [
         104,
-        69141701
+        69141000
       ],
       "car": 27,
-      "runs": 2
+      "runs": 2,
+      "second": 69649000
     },
     {
       "best": [
         157,
-        69344287
+        69344000
       ],
       "car": 10,
-      "runs": 2
+      "runs": 2,
+      "second": 81575000
     },
     {
       "best": [
         241,
-        71139601
+        71139000
       ],
       "car": 30,
-      "runs": 2
+      "runs": 2,
+      "second": 72667000
     },
     {
       "best": [
         220,
-        71548196
+        71548000
       ],
       "car": 25,
-      "runs": 2
+      "runs": 2,
+      "second": 73576000
     }
   ]
 }

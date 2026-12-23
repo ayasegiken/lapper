@@ -165,7 +165,7 @@ impl RunStatus {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum RunResult {
     Running,
-    /// ペナルティを加えたタイム。
+    /// ペナルティを加えた正式なタイム（1/1000 秒未満は切り捨て。[`official_time`](crate::official_time)）。
     Time(Micros),
     MissCourse,
     Dnf,
@@ -310,6 +310,8 @@ pub struct Standing {
     pub car: CarId,
     /// ベストタイムの走行とタイム（ペナルティ込み）。
     pub best: Option<(RunId, Micros)>,
+    /// 2 番目に良いタイム（ペナルティ込み。セカンドタイム）。同タイムの車の順位を決めるのに使う。
+    pub second: Option<Micros>,
     /// 走行の数。
     pub runs: usize,
 }
@@ -336,6 +338,7 @@ impl Outcome {
     }
 
     /// 車ごとのベストタイム。タイムのある車をタイム順に、その後にタイムのない車を車の順に並べる。
+    /// 同タイムなら 2 番目に良いタイムの順（ない車は後ろ）。それも同じなら同じ順位で、ベストを先に出した車から並べる。
     /// 再出走になった走行は数えない。
     pub fn standings(&self) -> Vec<Standing> {
         let mut by_car: Vec<Standing> = Vec::new();
@@ -350,6 +353,7 @@ impl Outcome {
                     by_car.push(Standing {
                         car,
                         best: None,
+                        second: None,
                         runs: 0,
                     });
                     by_car.len() - 1
@@ -357,15 +361,21 @@ impl Outcome {
             };
             let standing = &mut by_car[index];
             standing.runs += 1;
-            if let RunResult::Time(t) = run.result
-                && standing.best.is_none_or(|(_, best)| t < best)
-            {
-                standing.best = Some((run.id, t));
+            if let RunResult::Time(t) = run.result {
+                match standing.best {
+                    Some((_, best)) if t >= best => {
+                        standing.second = Some(standing.second.map_or(t, |second| second.min(t)));
+                    }
+                    before => {
+                        standing.second = before.map(|(_, best)| best);
+                        standing.best = Some((run.id, t));
+                    }
+                }
             }
         }
         by_car.sort_by_key(|s| match s.best {
-            Some((run, t)) => (0, t, run.0.0, 0),
-            None => (1, 0, 0, s.car.0),
+            Some((run, t)) => (0, t, s.second.unwrap_or(Micros::MAX), run.0.0, 0),
+            None => (1, 0, 0, 0, s.car.0),
         });
         by_car
     }

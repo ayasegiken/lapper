@@ -11,6 +11,10 @@ export type Standing = { car: CarId,
  */
 best: [RunId, number] | null, 
 /**
+ * 2 番目に良いタイム（ペナルティ込み。セカンドタイム）。同タイムの車の順位を決めるのに使う。
+ */
+second: number | null, 
+/**
  * 走行の数。
  */
 runs: number, };

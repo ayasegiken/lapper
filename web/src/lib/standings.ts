@@ -10,9 +10,11 @@ export interface StandingRow {
   entry: Entry | undefined
   /** ベストタイム（ペナルティ込み）とその走行。タイムがなければ `null`。 */
   best: { run: number; time: number } | null
+  /** 2 番目に良いタイム（ペナルティ込み）。なければ `null`。 */
+  second: number | null
   /** 走行の数（再出走になった走行は数えない）。 */
   runs: number
-  /** 順位（同じタイムなら同じ順位）。タイムがなければ `null`。 */
+  /** 順位（同タイムなら 2 番目に良いタイムで決め、それも同じなら同じ順位）。タイムがなければ `null`。 */
   rank: number | null
   /** トップとの差（トップなら 0）。タイムがなければ `null`。 */
   gap: number | null
@@ -36,6 +38,7 @@ export function standingRows(snapshot: Snapshot, filter: (car: number) => boolea
       car: s.car,
       entry: entryOf(snapshot, s.car),
       best: s.best ? { run: s.best[0], time: s.best[1] } : null,
+      second: s.second,
       runs: s.runs,
       rank: null,
       gap: null,
@@ -44,19 +47,26 @@ export function standingRows(snapshot: Snapshot, filter: (car: number) => boolea
   // まだ走っていないエントリーも、エントリー順に後ろへ
   for (const entry of snapshot.entries) {
     if (seen.has(entry.car) || !filter(entry.car)) continue
-    rows.push({ car: entry.car, entry, best: null, runs: 0, rank: null, gap: null })
+    rows.push({ car: entry.car, entry, best: null, second: null, runs: 0, rank: null, gap: null })
   }
   for (const car of rerunOnly(snapshot)) {
     if (!filter(car)) continue
-    rows.push({ car, entry: undefined, best: null, runs: 0, rank: null, gap: null })
+    rows.push({ car, entry: undefined, best: null, second: null, runs: 0, rank: null, gap: null })
   }
   const top = rows[0]?.best?.time
   for (const row of rows) {
     if (!row.best || top === undefined) continue
-    row.rank = 1 + rows.filter((r) => r.best !== null && r.best.time < row.best!.time).length
+    row.rank = 1 + rows.filter((r) => ahead(r, row)).length
     row.gap = row.best.time - top
   }
   return rows
+}
+
+/** `a` が `b` より上の順位か（ベスト、同タイムなら 2 番目に良いタイム。タイムのない方が下）。 */
+function ahead(a: StandingRow, b: StandingRow): boolean {
+  const best = (row: StandingRow) => row.best?.time ?? Infinity
+  const second = (row: StandingRow) => row.second ?? Infinity
+  return best(a) < best(b) || (best(a) === best(b) && second(a) < second(b))
 }
 
 /** エントリーリストにない車で、走行が再出走だけの車（サーバーの順位にない）。最初に走った順。 */

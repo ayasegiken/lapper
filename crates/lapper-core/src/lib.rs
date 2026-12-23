@@ -38,4 +38,6 @@ pub use outcome::{
     CarSource, Disposition, Dns, OffCause, Outcome, PassageReport, Run, RunFlag, RunResult,
     RunStatus, Slot, Standing, Warning,
 };
-pub use types::{CarId, GateId, MILLISECOND, Micros, PassageId, RunId, SECOND, format_time};
+pub use types::{
+    CarId, GateId, MILLISECOND, Micros, PassageId, RunId, SECOND, format_time, official_time,
+};

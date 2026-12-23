@@ -72,4 +72,35 @@ proptest! {
             }
         }
     }
+
+    /// 正式なタイムは、引き算した時間の 1/1000 秒未満だけを落としたもの。
+    /// だから、実際に速かった走行のタイムが、遅かった走行より大きくなることはない。
+    #[test]
+    fn official_times_never_reverse_the_order(
+        runs in prop::collection::vec((0..SECOND, 59 * SECOND..59 * SECOND + 5_000), 2..6),
+    ) {
+        let mut log = Vec::new();
+        for (i, &(start, time)) in (0..).zip(&runs) {
+            let start = i * 100 * SECOND + start;
+            for (gate, time) in [(S, start), (G, start + time)] {
+                log.push(Event::Passage(Passage {
+                    id: PassageId(log.len() as u64 + 1),
+                    gate,
+                    time,
+                    source: PassageSource::Sensor,
+                }));
+            }
+        }
+        let outcome = compute(&config(SECOND), &log, None);
+        let mut times = Vec::new();
+        for (run, &(_, time)) in outcome.runs.iter().zip(&runs) {
+            let RunResult::Time(official) = run.result else { panic!("{:?}", run.result) };
+            prop_assert_eq!(official % MILLISECOND, 0);
+            prop_assert!((0..MILLISECOND).contains(&(time - official)));
+            times.push((time, official));
+        }
+        prop_assert_eq!(times.len(), runs.len());
+        times.sort();
+        prop_assert!(times.is_sorted_by_key(|&(_, official)| official));
+    }
 }

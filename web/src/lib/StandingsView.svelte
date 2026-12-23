@@ -60,7 +60,7 @@
     </div>
   {/if}
   {#if !compact}
-    <p class="help">ベストタイム（ペナルティ込み）の順。同じタイムは同じ順位。本目ごとの結果もペナルティ込みで、太字がベストです。「手入力」は、運営がストップウォッチなどのタイムを入れた走行です。</p>
+    <p class="help">ベストタイム（ペナルティ込み）の順。同じタイムなら、2 番目に良いタイムで決めます（それも同じなら同じ順位）。本目ごとの結果もペナルティ込みで、太字がベストです。「手入力」は、運営がストップウォッチなどのタイムを入れた走行です。</p>
   {/if}
   {#each groups as group (group.name)}
     <section aria-label={group.name ?? '総合'}>
@@ -103,7 +103,7 @@
                 {#if group.name === null && !single}<td>{row.entry?.class ?? ''}</td>{/if}
                 <td class="entry">{row.entry?.name ?? ''}</td>
                 <td class="num best">{row.best ? formatTime(row.best.time) : '—'}</td>
-                <td class="num">{row.gap === null || row.gap === 0 ? '' : `+${formatTime(row.gap)}`}</td>
+                <td class="num">{row.gap === null || row.rank === 1 ? '' : `+${formatTime(row.gap)}`}</td>
                 {#each heatColumns as i (i)}
                   {@const cell = list[i]}
                   {@const run = heatRun(cell)}

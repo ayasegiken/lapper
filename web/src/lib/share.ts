@@ -62,7 +62,7 @@ export function sharePayload(session: SessionInfo, snapshot: Snapshot, now: Date
     ...(withClass ? [row.entry?.class ?? ''] : []),
     row.entry?.name ?? '',
     row.best ? formatTime(row.best.time) : '',
-    row.gap === null || row.gap === 0 ? '' : `+${formatTime(row.gap)}`,
+    row.gap === null || row.rank === 1 ? '' : `+${formatTime(row.gap)}`,
     ...heatCells(row.car),
   ]
   const standingHeader = (withClass: boolean) => [

@@ -612,6 +612,64 @@ fn penalties_and_standings() {
     assert_eq!(standings[1].runs, 2);
 }
 
+/// 計測した時刻はマイクロ秒のまま引き算し、その結果を 1/1000 秒に切り捨てたものを正式なタイムにする。
+#[test]
+fn results_are_truncated_to_milliseconds_after_subtracting() {
+    let config = Config::new(Course::new(vec![S, G]).unwrap());
+    let mut log = Log::default();
+    // 時刻を先に切り捨てると 60.001、四捨五入だと 60.001 になる
+    let r1 = log.pass(S, 0.000_9);
+    log.pass(G, 60.001_8);
+    // 入れたタイムも同じ
+    let r2 = log.pass(S, 100.0);
+    log.push(Event::SetTime {
+        run: RunId(r2),
+        time: Some(s(61.234_9)),
+    });
+    log.push(Event::SetPenalty {
+        run: RunId(r2),
+        penalty: Penalty {
+            pylons: 1,
+            ..Penalty::default()
+        },
+    });
+
+    let outcome = compute(&config, &log.events, None);
+    assert_eq!(run_of(&outcome, r1).result, RunResult::Time(s(60.0)));
+    // 通過の時刻は切り捨てない
+    assert_eq!(run_of(&outcome, r1).total(), Some(s(60.000_9)));
+    assert_eq!(run_of(&outcome, r2).result, RunResult::Time(s(66.234)));
+}
+
+/// 同タイムは、2 番目に良いタイム（ペナルティ込み）が良い車を上にする。2 番目のタイムがない車は下。
+#[test]
+fn ties_are_ordered_by_the_second_best_time() {
+    let config = Config::new(Course::new(vec![S, G]).unwrap());
+    let mut log = Log::default();
+    let mut at = 0.0;
+    // 1: ベストだけ。2: 2 番目が 62。3: 3 本走って 2 番目が 61（1 本目は 70）。4: ベストが 1/1000 秒速い
+    for (car, time) in [
+        (1, 60.000_1),
+        (2, 60.000_4),
+        (3, 70.0),
+        (4, 59.999),
+        (2, 62.0),
+        (3, 61.0),
+        (3, 60.000_9),
+    ] {
+        log.queue(car, at);
+        log.pass(S, at);
+        log.pass(G, at + time);
+        at += 100.0;
+    }
+
+    let standings = compute(&config, &log.events, None).standings();
+    let cars: Vec<_> = standings.iter().map(|st| st.car.0).collect();
+    assert_eq!(cars, [4, 3, 2, 1]);
+    let seconds: Vec<_> = standings.iter().map(|st| st.second).collect();
+    assert_eq!(seconds, [None, Some(s(61.0)), Some(s(62.0)), None]);
+}
+
 #[test]
 fn warns_about_corrections_without_run() {
     let config = Config::new(Course::new(vec![S, G]).unwrap());

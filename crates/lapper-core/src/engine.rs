@@ -16,7 +16,7 @@ use crate::outcome::{
     CarSource, Disposition, Dns, OffCause, Outcome, PassageReport, Run, RunFlag, RunResult,
     RunStatus, Slot, Warning,
 };
-use crate::types::{CarId, GateId, Micros, PassageId, RunId};
+use crate::types::{CarId, GateId, Micros, PassageId, RunId, official_time};
 
 /// ログから割り当てを計算する。
 ///
@@ -910,6 +910,6 @@ fn result(config: &Config, run: &Run) -> RunResult {
     } else if run.penalty.miss_course {
         RunResult::MissCourse
     } else {
-        RunResult::Time(total + pylons)
+        RunResult::Time(official_time(total + pylons))
     }
 }
